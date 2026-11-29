@@ -32,6 +32,19 @@ export interface RpcEnvelope {
   _meta?: RpcMeta
 }
 
+/** Common fields of a host stream frame; each method fills a subset. */
+export interface StreamFrame {
+  type?: string
+  chunk?: string
+  serialized?: string
+  streamId?: string
+  message?: string
+  displayMode?: string
+  outputAck?: boolean
+  streamToken?: string
+  resumed?: boolean
+}
+
 export interface RpcCallResult<T> {
   result: T
   meta?: RpcMeta
@@ -51,6 +64,8 @@ export interface OrcaRpcClientOptions {
   randomBytes: RandomSource
   socket: OrcaSocket
   onLog?: (level: string, message: string) => void
+  /** Called once when the session ends without close() being asked for. */
+  onClosed?: (reason: string) => void
 }
 
 export class OrcaRpcClient {
@@ -65,6 +80,9 @@ export class OrcaRpcClient {
   private handshakeReject: ((error: Error) => void) | null = null
   private readonly pending: Map<string, (envelope: RpcEnvelope) => void> = new Map()
   private readonly pendingReject: Map<string, (error: Error) => void> = new Map()
+  private readonly streams: Map<string, (envelope: RpcEnvelope) => void> = new Map()
+  private readonly onClosed: (reason: string) => void
+  private closedNotified: boolean = false
   private handshakeTimer: number = -1
 
   constructor(options: OrcaRpcClientOptions) {
@@ -74,6 +92,9 @@ export class OrcaRpcClient {
     this.onLog = options.onLog !== undefined
       ? options.onLog
       : (level: string, message: string): void => {}
+    this.onClosed = options.onClosed !== undefined
+      ? options.onClosed
+      : (reason: string): void => {}
     this.session = E2EESession.create({
       hostPublicKeyB64: options.hostPublicKeyB64,
       transport: 'direct',
@@ -145,7 +166,30 @@ export class OrcaRpcClient {
     })
   }
 
+  /**
+   * Opens a host stream (terminal.subscribe / nativeChat.subscribe). The host answers every
+   * frame with the request id, including the final `{type:'end'|'error'}` frame.
+   */
+  subscribe(method: string, params: Object, onFrame: (envelope: RpcEnvelope) => void): string {
+    if (this.state !== 'ready') {
+      throw new Error('not connected: ' + this.state)
+    }
+    const id = 'stream-' + (++this.requestCounter) + '-' + Date.now()
+    const request: OrcaRequest = { id: id, deviceToken: this.deviceToken, method: method, params: params }
+    this.streams.set(id, onFrame)
+    this.socket.send(this.session.sealText(JSON.stringify(request))).catch((error: Error) => {
+      this.streams.delete(id)
+      this.failAll(error)
+    })
+    return id
+  }
+
+  unsubscribeStream(id: string): void {
+    this.streams.delete(id)
+  }
+
   close(): void {
+    this.closedNotified = true
     this.state = 'closed'
     this.socket.close()
     this.failAll(new Error('client closed'))
@@ -246,13 +290,23 @@ export class OrcaRpcClient {
       this.log('warn', 'dropped a non-JSON payload')
       return
     }
-    const settle = this.pending.get(envelope.id)
-    if (settle === undefined) {
-      // Host-initiated event; phase 1 does not subscribe to any.
-      return
-    }
     this.pending.delete(envelope.id)
     this.pendingReject.delete(envelope.id)
+    const settleStream = this.streams.get(envelope.id)
+    if (settleStream !== undefined) {
+      const frame = envelope.result as StreamFrame
+      const isEnd = !envelope.ok || frame.type === 'end' || frame.type === 'error'
+      if (isEnd) {
+        this.streams.delete(envelope.id)
+      }
+      settleStream(envelope)
+      return
+    }
+    const settle = this.pending.get(envelope.id)
+    if (settle === undefined) {
+      // Host-initiated event we did not subscribe to.
+      return
+    }
     settle(envelope)
   }
 
@@ -261,6 +315,7 @@ export class OrcaRpcClient {
       clearTimeout(this.handshakeTimer)
       this.handshakeTimer = -1
     }
+    const wasLive = this.state !== 'closed'
     if (this.state !== 'closed') {
       this.state = 'closed'
     }
@@ -271,10 +326,15 @@ export class OrcaRpcClient {
       rejectHandshake(error)
     }
     this.pending.clear()
+    this.streams.clear()
     const rejecters = this.pendingReject
     rejecters.forEach((reject: (error: Error) => void) => reject(error))
     this.pendingReject.clear()
     this.log('error', error.message)
+    if (wasLive && !this.closedNotified) {
+      this.closedNotified = true
+      this.onClosed(error.message)
+    }
   }
 
   private log(level: string, message: string): void {
