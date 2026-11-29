@@ -1,16 +1,23 @@
 import { common } from '@kit.AbilityKit';
-import { curves, uiMaterial } from '@kit.ArkUI';
+import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HdsNavigation, HdsNavigationTitleMode, HdsTabs, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
-import { AgentSession, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
+import { HdsNavigation, HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
+import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
+import { SessionRef } from '../orca/app/WorkspaceModels';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop } from '../orca/ui/Chrome';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
 import { ChatPage } from './ChatPage';
 import { FilesPage } from './FilesPage';
 import { FilePreviewPage } from './FilePreviewPage';
+import { SettingsPage } from './SettingsPage';
+import { OverviewTab } from './home/OverviewTab';
+import { BotsTab } from './home/BotsTab';
+import { SessionsTab } from './home/SessionsTab';
+import { WorkspacesTab } from './home/WorkspacesTab';
+import { BotDetailPage } from './home/BotDetailPage';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -39,9 +46,8 @@ struct Index {
   @Local runtimeId: string = '';
   @Local endpoint: string = '';
   @Local rows: WorkspaceRow[] = [];
+  @Local bots: BotRow[] = [];
   @Local repos: RepoInfo[] = [];
-  @Local revealed: boolean = false;
-  @Local pressedIndex: number = -1;
   @Local connectPressed: boolean = false;
   @Local activeTab: number = 0;
   @Local refreshing: boolean = false;
@@ -51,6 +57,7 @@ struct Index {
   @Local creating: boolean = false;
 
   @Local selected: WorkspaceRow = new WorkspaceRow();
+  @Local selectedBot: BotRow = new BotRow();
   @Local detailSessions: AgentSession[] = [];
   @Local detailTerminals: TerminalInfo[] = [];
   @Local detailLoading: boolean = false;
@@ -63,15 +70,11 @@ struct Index {
   private paths: NavPathStack = new NavPathStack();
   private service: ConnectionService = new ConnectionService();
   private store: OfferStore | undefined = undefined;
-  private scroller: Scroller = new Scroller();
   private savedLink: string = '';
   private wantConnection: boolean = false;
   private dropCount: number = 0;
 
   aboutToAppear(): void {
-    // Recorded so the report can say whether this device actually renders immersive material.
-    hilog.info(DOMAIN, TAG, 'uiMaterial supported=%{public}s level=%{public}d',
-      uiMaterial.isImmersiveMaterialSupported() ? 'true' : 'false', uiMaterial.getGlobalMaterialLevel());
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.store = new OfferStore(ctx);
     this.service.onDrop = (): void => { this.handleDrop(); };
@@ -119,10 +122,10 @@ struct Index {
         this.applyResult(result);
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
-        this.revealed = false;
-        setTimeout((): void => { this.revealed = true; }, 40);
         Haptics.success();
-        hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces', result.rows.length);
+        hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots',
+          result.rows.length, result.bots.bots.length);
+        this.loadAvatars();
         return;
       } catch (err) {
         lastError = err instanceof Error ? err.message : '连接失败';
@@ -139,7 +142,41 @@ struct Index {
     this.endpoint = result.endpoint;
     this.rows = result.rows;
     this.repos = result.repos;
+    this.bots = this.mergeBotFacts(result.bots);
     this.errorText = '';
+  }
+
+  /** Bots draw their line and clock from their home workspace, when worktree.ps carries it. */
+  private mergeBotFacts(snapshot: BotsSnapshot): BotRow[] {
+    const out: BotRow[] = [];
+    for (let i = 0; i < snapshot.bots.length; i++) {
+      const bot = snapshot.bots[i];
+      for (let j = 0; j < this.rows.length; j++) {
+        if (this.rows[j].id === bot.homeId) {
+          bot.lastActivityAt = this.rows[j].lastActivityAt;
+          bot.preview = this.rows[j].preview;
+          break;
+        }
+      }
+      out.push(bot);
+    }
+    return out;
+  }
+
+  /** Uploaded faces are read one RPC at a time, only when the row needs one. */
+  private async loadAvatars(): Promise<void> {
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      if (bot.avatar.indexOf('upload:') === 0 && !bot.pngLoaded) {
+        try {
+          bot.png = await this.service.readBotAvatar(bot.id);
+          bot.pngLoaded = true;
+        } catch (err) {
+          hilog.warn(DOMAIN, TAG, 'bots.avatar.read failed for %{public}s', bot.id);
+        }
+      }
+    }
+    this.bots = this.bots.slice();
   }
 
   private handleDrop(): void {
@@ -185,8 +222,12 @@ struct Index {
       this.refreshing = false;
       return;
     }
+    this.refreshing = true;
     try {
       this.rows = await this.service.refresh();
+      const snapshot = await this.service.refreshBots();
+      this.bots = this.mergeBotFacts(snapshot);
+      this.loadAvatars();
       Haptics.soft();
     } catch (err) {
       this.errorText = '刷新失败';
@@ -210,6 +251,16 @@ struct Index {
     this.detailLoading = false;
   }
 
+  private openBot(bot: BotRow): void {
+    this.selectedBot = bot;
+    this.paths.pushPath({ name: 'bot' });
+  }
+
+  private openSession(ref: SessionRef): void {
+    this.selectedChat = ref.agent;
+    this.paths.pushPath({ name: 'chat' });
+  }
+
   private openTerminal(terminal: TerminalInfo): void {
     this.selectedTerminal = terminal;
     this.paths.pushPath({ name: 'terminal' });
@@ -228,6 +279,21 @@ struct Index {
     this.previewPath = relativePath;
     this.previewName = name;
     this.paths.pushPath({ name: 'preview' });
+  }
+
+  private openSettings(): void {
+    this.paths.pushPath({ name: 'settings' });
+  }
+
+  /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
+  private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
+    isPinned: boolean | undefined): Promise<void> {
+    try {
+      await this.service.setWorkspaceFlags(row.id, isUnread, isPinned);
+      this.rows = await this.service.refresh();
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'worktree.set failed');
+    }
   }
 
   private async deleteSelected(): Promise<void> {
@@ -274,8 +340,8 @@ struct Index {
     } else {
       this.input = this.savedLink;
     }
-    this.revealed = false;
     this.rows = [];
+    this.bots = [];
     this.repos = [];
     this.runtimeId = '';
     this.endpoint = '';
@@ -329,6 +395,44 @@ struct Index {
             onRefresh: (): void => { this.openWorkspace(this.selected); },
             onOpenFiles: (): void => { this.openFiles(); },
             onDelete: (): void => { this.deleteSelected(); },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'bot') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          BotDetailPage({
+            bot: this.selectedBot,
+            rows: this.rows,
+            onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
+            onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'settings') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          SettingsPage({
+            statusText: this.statusText(),
+            endpoint: this.endpoint,
+            runtimeId: this.runtimeId,
+            workspaceCount: this.rows.length,
+            botCount: this.bots.length,
+            onReconnect: (): void => { this.retryNow(); },
+            onDisconnectKeep: (): void => { this.disconnect(false); },
+            onChangeLink: (): void => { this.disconnect(true); },
             onBack: (): void => { this.paths.pop(); }
           })
         }
@@ -408,37 +512,21 @@ struct Index {
   }
 
   @Builder
-  statusPill() {
-    Row({ space: 8 }) {
-      Circle({ width: 9, height: 9 })
-        .fill(this.statusColor())
-        .scale({ x: this.status === STATUS_CONNECTING ? 1.5 : 1, y: this.status === STATUS_CONNECTING ? 1.5 : 1 })
-        .animation({ curve: curves.springMotion(0.5, 0.6) })
-      Text(this.statusText())
-        .fontSize(12)
-        .fontColor($r('app.color.ink_soft'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.status === STATUS_ERROR) {
-        Text('重试')
-          .fontSize(12)
-          .fontColor($r('app.color.primary_action'))
-          .fontWeight(FontWeight.Medium)
-          .onClick((): void => { this.retryNow(); })
-      }
-    }
-    .padding({ left: 12, right: 14, top: 7, bottom: 7 })
-    .borderRadius(20)
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
-    .systemMaterial(glassThin())
-    .border({ width: 1, color: $r('app.color.card_border') })
-    .animation({ curve: curves.springMotion(0.5, 0.8) })
-  }
-
-  @Builder
   pairView() {
     Column({ space: 14 }) {
-      this.statusPill()
+      Row({ space: 8 }) {
+        Circle({ width: 9, height: 9 })
+          .fill(this.statusColor())
+        Text(this.statusText())
+          .fontSize(12)
+          .fontColor($r('app.color.ink_soft'))
+      }
+      .padding({ left: 12, right: 14, top: 7, bottom: 7 })
+      .borderRadius(20)
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
+      .border({ width: 1, color: $r('app.color.card_border') })
+
       Column({ space: 14 }) {
         Text('Orca 原生客户端')
           .fontSize(22)
@@ -508,237 +596,60 @@ struct Index {
     .height('100%')
     .padding({ left: 22, right: 22 })
     .justifyContent(FlexAlign.Center)
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
-      .animation({ curve: curves.springMotion(0.5, 0.85) }))
-  }
-
-  @Builder
-  workspaceRow(row: WorkspaceRow, index: number) {
-    Column({ space: 5 }) {
-      Row() {
-        Text(row.name)
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(row.sessions + ' 个会话')
-          .fontSize(11)
-          .fontColor(row.sessions > 0 ? $r('app.color.running') : $r('app.color.faint'))
-      }
-      .width('100%')
-      Text(row.path)
-        .fontSize(11)
-        .fontColor($r('app.color.muted'))
-        .width('100%')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Row({ space: 6 }) {
-        if (row.branch.length > 0) {
-          Text(row.branch)
-            .fontSize(10)
-            .fontColor($r('app.color.ink_soft'))
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .borderRadius(8)
-            .backgroundColor($r('app.color.subtle'))
-        }
-        if (row.repo.length > 0) {
-          Text(row.repo)
-            .fontSize(10)
-            .fontColor($r('app.color.faint'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-        }
-      }
-      .width('100%')
-    }
-    .padding(15)
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    .borderRadius(20)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
-    .scale({ x: this.pressedIndex === index ? 0.97 : 1, y: this.pressedIndex === index ? 0.97 : 1 })
-    .animation({ curve: curves.responsiveSpringMotion(0.25, 0.7) })
-    .opacity(this.revealed ? 1 : 0)
-    .offset({ y: this.revealed ? 0 : 30 })
-    .animation({ curve: curves.springMotion(0.55, 0.85), delay: index * 40 })
-    .onClick((): void => { this.openWorkspace(row); })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) {
-        this.pressedIndex = index;
-        Haptics.soft();
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedIndex = -1;
-      }
-    })
-  }
-
-  @Builder
-  workspacesTab() {
-    Stack({ alignContent: Alignment.BottomEnd }) {
-      Column() {
-        Row() {
-          this.statusPill()
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ top: 4, bottom: 8 })
-        Refresh({ refreshing: this.refreshing!! }) {
-          List({ space: 10, scroller: this.scroller }) {
-            ForEach(this.rows, (row: WorkspaceRow, index: number): void => {
-              ListItem() {
-                this.workspaceRow(row, index);
-              }
-            }, (row: WorkspaceRow, index: number): string => index + '|' + row.id + '|' + row.name)
-          }
-          .width('100%')
-          .height('100%')
-          .padding({ left: 16, right: 16, bottom: 130 })
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .onRefreshing((): void => {
-          this.refreshing = true;
-          this.doRefresh();
-        })
-      }
-      .width('100%')
-      .height('100%')
-      Button('＋ 新建工作区')
-        .height(46)
-        .padding({ left: 20, right: 20 })
-        .fontSize(13)
-        .fontColor($r('app.color.on_primary_action'))
-        .backgroundColor($r('app.color.primary_action'))
-        .borderRadius(23)
-        .margin({ right: 18, bottom: 112 })
-        .shadow({ radius: 16, color: $r('app.color.shadow'), offsetY: 6 })
-        .onClick((): void => {
-          Haptics.soft();
-          this.showCreate = true;
-        })
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  settingsTab() {
-    Scroll() {
-      Column({ space: 12 }) {
-        Column({ space: 8 }) {
-          Text('连接')
-            .fontSize(12)
-            .fontColor($r('app.color.muted'))
-            .width('100%')
-          Row() {
-            Text('状态')
-              .fontSize(12)
-              .fontColor($r('app.color.faint'))
-              .width(70)
-            Text(this.statusText())
-              .fontSize(13)
-              .fontColor($r('app.color.ink'))
-              .layoutWeight(1)
-          }
-          .width('100%')
-          Row() {
-            Text('主机')
-              .fontSize(12)
-              .fontColor($r('app.color.faint'))
-              .width(70)
-            Text(this.endpoint.length > 0 ? this.endpoint : '—')
-              .fontSize(12)
-              .fontColor($r('app.color.ink_soft'))
-              .layoutWeight(1)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .width('100%')
-          Row() {
-            Text('运行时')
-              .fontSize(12)
-              .fontColor($r('app.color.faint'))
-              .width(70)
-            Text(this.runtimeId.length > 0 ? this.runtimeId : '—')
-              .fontSize(12)
-              .fontColor($r('app.color.ink_soft'))
-              .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .padding(18)
-        .borderRadius(22)
-        .backgroundBlurStyle(GLASS_BLUR)
-        .systemMaterial(glassSurface())
-        .border({ width: 1, color: $r('app.color.card_border') })
-
-        Button('重新连接')
-          .width('100%')
-          .height(46)
-          .fontSize(14)
-          .fontColor($r('app.color.ink'))
-          .backgroundColor(Color.Transparent)
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .borderRadius(18)
-          .onClick((): void => { this.retryNow(); })
-        Button('断开连接（保留配对）')
-          .width('100%')
-          .height(46)
-          .fontSize(14)
-          .fontColor($r('app.color.ink'))
-          .backgroundColor(Color.Transparent)
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .borderRadius(18)
-          .onClick((): void => { this.disconnect(false); })
-        Button('更换配对链接')
-          .width('100%')
-          .height(46)
-          .fontSize(14)
-          .fontColor($r('app.color.danger'))
-          .backgroundColor(Color.Transparent)
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .border({ width: 1, color: $r('app.color.danger') })
-          .borderRadius(18)
-          .onClick((): void => { this.disconnect(true); })
-        Text('Orca Native · 原生鸿蒙客户端')
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .margin({ top: 8 })
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 140 })
-    }
-    .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
   }
 
   @Builder
   tabsView() {
     HdsTabs({ barPosition: BarPosition.End }) {
       TabContent() {
-        this.workspacesTab()
+        OverviewTab({
+          bots: this.bots,
+          rows: this.rows,
+          refreshing: this.refreshing,
+          onRefresh: (): void => { this.doRefresh(); },
+          onSettings: (): void => { this.openSettings(); },
+          onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
+          onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
+          onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
+          onNewWorkspace: (): void => {
+            Haptics.soft();
+            this.showCreate = true;
+          }
+        })
+      }
+      .tabBar('总览')
+      TabContent() {
+        BotsTab({
+          bots: this.bots,
+          refreshing: this.refreshing,
+          onRefresh: (): void => { this.doRefresh(); },
+          onSettings: (): void => { this.openSettings(); },
+          onOpenBot: (bot: BotRow): void => { this.openBot(bot); }
+        })
+      }
+      .tabBar('机器人')
+      TabContent() {
+        SessionsTab({
+          rows: this.rows,
+          refreshing: this.refreshing,
+          onRefresh: (): void => { this.doRefresh(); },
+          onSettings: (): void => { this.openSettings(); },
+          onOpenSession: (ref: SessionRef): void => { this.openSession(ref); }
+        })
+      }
+      .tabBar('会话')
+      TabContent() {
+        WorkspacesTab({
+          rows: this.rows,
+          refreshing: this.refreshing,
+          onRefresh: (): void => { this.doRefresh(); },
+          onSettings: (): void => { this.openSettings(); },
+          onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
+          onTogglePin: (row: WorkspaceRow): void => { this.setFlags(row, undefined, !row.isPinned); },
+          onToggleRead: (row: WorkspaceRow): void => { this.setFlags(row, !row.unread, undefined); }
+        })
       }
       .tabBar('工作区')
-      TabContent() {
-        this.settingsTab()
-      }
-      .tabBar('设置')
     }
     .vertical(false)
     .barOverlap(true)
@@ -834,8 +745,6 @@ struct Index {
       .systemMaterial(glassSurface())
       .border({ width: 1, color: $r('app.color.card_border') })
       .shadow({ radius: 40, color: $r('app.color.shadow'), offsetY: 18 })
-      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.94, y: 0.94 }))
-        .animation({ curve: curves.springMotion(0.5, 0.85) }))
     }
     .width('100%')
     .height('100%')
@@ -855,13 +764,7 @@ struct Index {
             .height(40)
             .color($r('app.color.ink'))
         } else if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
-          Column() {
-            this.tabsView()
-          }
-          .width('100%')
-          .height('100%')
-          // The HdsNavigation title bar floats over the body here; inset the tabs under it.
-          .padding({ top: 104 })
+          this.tabsView()
         } else {
           this.pairView()
         }
@@ -874,32 +777,8 @@ struct Index {
     }
     .navDestination(this.destination)
     .mode(NavigationMode.Stack)
-    .titleBar({
-      content: {
-        title: {
-          mainTitle: this.activeTab === 1 && (this.status === STATUS_CONNECTED || this.rows.length > 0)
-            ? '设置'
-            : (this.status === STATUS_CONNECTED || this.rows.length > 0 ? '工作区' : 'Orca'),
-          subTitle: ''
-        }
-      },
-      style: {
-        scrollEffectOpts: {
-          enableScrollEffect: true,
-          scrollEffectType: ScrollEffectType.GRADIENT_BLUR
-        },
-        systemMaterialEffect: {
-          materialType: hdsMaterial.MaterialType.ADAPTIVE,
-          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-        }
-      },
-      avoidLayoutSafeArea: false,
-      enableComponentSafeArea: false
-    })
-    .bindToScrollable([this.scroller])
+    .hideTitleBar(true)
     .hideBackButton(true)
-    .titleMode(HdsNavigationTitleMode.FREE)
-    // Only the bottom floats over content: the top title bar keeps its own space so cards never slide under it.
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
   }
 }

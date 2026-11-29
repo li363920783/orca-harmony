@@ -302,6 +302,12 @@ class WorktreeRemoveParams {
   force: boolean = false;
 }
 
+class WorktreeSetParams {
+  worktree: string = '';
+  isUnread: boolean | undefined = undefined;
+  isPinned: boolean | undefined = undefined;
+}
+
 // Row models live in WorkspaceModels.ets; re-exported so existing pages keep importing them here.
 export { AgentSession, WorkspaceRow, BotRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo };
 
@@ -658,6 +664,18 @@ export class ConnectionService {
     params.worktree = 'id:' + id;
     await client.call<Object>('worktree.rm', params);
     hilog.info(DOMAIN, TAG, 'worktree.rm ok for %{public}s', id);
+  }
+
+  /** Pin or read marks; `worktree.set` takes only the fields the phone changed. */
+  async setWorkspaceFlags(id: string, isUnread: boolean | undefined,
+    isPinned: boolean | undefined): Promise<void> {
+    const client = this.requireClient();
+    const params = new WorktreeSetParams();
+    params.worktree = 'id:' + id;
+    params.isUnread = isUnread;
+    params.isPinned = isPinned;
+    await client.call<Object>('worktree.set', params);
+    hilog.info(DOMAIN, TAG, 'worktree.set ok for %{public}s', id);
   }
 
   async defaultTuiAgent(): Promise<string> {

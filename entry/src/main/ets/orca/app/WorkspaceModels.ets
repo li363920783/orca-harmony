@@ -184,3 +184,71 @@ export function isBusyState(state: string): boolean {
 export function isEmptyId(id: string): boolean {
   return id.length === 0;
 }
+
+/** One agent row and the workspace it lives in, for the sessions tab. */
+export class SessionRef {
+  workspaceId: string = '';
+  workspaceName: string = '';
+  repo: string = '';
+  agent: AgentSession = new AgentSession();
+}
+
+/** Projects are headers, workspaces rows: same `repo` groups together, `parentWorktreeId` nests. */
+export function groupProjects(rows: WorkspaceRow[]): ProjectGroup[] {
+  const groups: ProjectGroup[] = [];
+  const byRepo: Map<string, number> = new Map<string, number>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.botHome) {
+      continue;
+    }
+    let at = byRepo.get(row.repo);
+    if (at === undefined) {
+      const group = new ProjectGroup();
+      group.repo = row.repo.length > 0 ? row.repo : '(无仓库)';
+      group.repoId = row.repoId;
+      byRepo.set(row.repo, groups.length);
+      groups.push(group);
+      at = groups.length - 1;
+    }
+    if (row.parentWorktreeId.length > 0) {
+      groups[at].children.push(row);
+    } else {
+      groups[at].rows.push(row);
+    }
+  }
+  return groups;
+}
+
+/** Every agent row once, newest first; empty sessions filtered. */
+export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
+  const out: SessionRef[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    for (let j = 0; j < row.agents.length; j++) {
+      const agent = row.agents[j];
+      if (agent.sessionId.length === 0 && agent.paneKey.length === 0) {
+        continue;
+      }
+      const ref = new SessionRef();
+      ref.workspaceId = row.id;
+      ref.workspaceName = rowTitle(row);
+      ref.repo = row.repo;
+      ref.agent = agent;
+      out.push(ref);
+    }
+  }
+  out.sort((a: SessionRef, b: SessionRef): number => b.agent.updatedAt - a.agent.updatedAt);
+  return out;
+}
+
+/** Agents of one workspace the bot owns, and its child chats. */
+export function botWorkspaces(rows: WorkspaceRow[], bot: BotRow): WorkspaceRow[] {
+  const out: WorkspaceRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].bot === bot.id || rows[i].id === bot.homeId) {
+      out.push(rows[i]);
+    }
+  }
+  return out;
+}

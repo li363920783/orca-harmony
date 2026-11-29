@@ -1,0 +1,144 @@
+/** Bot tab: one 64pt row per bot — face, name, specialty line, needs-you count, relative age. */
+import { curves } from '@kit.ArkUI';
+import { BotRow, relativeTime } from '../../orca/app/WorkspaceModels';
+import { BotAvatar } from '../../orca/ui/BotAvatar';
+import { CountBadge } from '../../orca/ui/StatusDot';
+import { HomeHeader } from '../../orca/ui/HomeHeader';
+import { GLASS_BLUR, glassSurface, SPRING } from '../../orca/ui/Chrome';
+
+/** needs-you first, then newest activity, then name. */
+function sortBots(list: BotRow[]): BotRow[] {
+  const out: BotRow[] = [];
+  for (let i = 0; i < list.length; i++) {
+    out.push(list[i]);
+  }
+  out.sort((a: BotRow, b: BotRow): number => {
+    if (a.needsYou !== b.needsYou) {
+      return b.needsYou - a.needsYou;
+    }
+    if (a.lastActivityAt !== b.lastActivityAt) {
+      return b.lastActivityAt - a.lastActivityAt;
+    }
+    return a.name.localeCompare(b.name);
+  });
+  return out;
+}
+
+@ComponentV2
+export struct BotsTab {
+  @Param bots: BotRow[] = [];
+  @Param refreshing: boolean = false;
+  @Event onRefresh: () => void = (): void => {};
+  @Event onSettings: () => void = (): void => {};
+  @Event onOpenBot: (bot: BotRow) => void = (bot: BotRow): void => {};
+
+  @Local pressedId: string = '';
+
+  private line(bot: BotRow): string {
+    if (bot.specialty.length > 0) {
+      return bot.specialty;
+    }
+    if (bot.preview.length > 0) {
+      return bot.preview;
+    }
+    return bot.paused ? '已暂停' : bot.agent;
+  }
+
+  @Builder
+  botRow(bot: BotRow) {
+    Row({ space: 12 }) {
+      BotAvatar({ bot: bot, diameter: 32, surface: $r('app.color.canvas'), showStatus: true })
+      Column({ space: 3 }) {
+        Text(bot.name.length > 0 ? bot.name : '未命名机器人')
+          .fontSize(15)
+          .fontWeight(bot.needsYou > 0 ? FontWeight.Bold : FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.line(bot))
+          .fontSize(13)
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Column({ space: 6 }) {
+        CountBadge({ count: bot.needsYou })
+        Text(relativeTime(bot.lastActivityAt))
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+      }
+      .alignItems(HorizontalAlign.End)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 64 })
+    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+    .opacity(bot.paused ? 0.6 : (this.pressedId === bot.id ? 0.7 : 1))
+    .animation({ curve: SPRING })
+    .onClick((): void => { this.onOpenBot(bot); })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedId = bot.id;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedId = '';
+      }
+    })
+  }
+
+  build() {
+    Column() {
+      HomeHeader({
+        title: '机器人',
+        subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
+        refreshing: this.refreshing,
+        showRefresh: true,
+        showSettings: true,
+        onRefresh: this.onRefresh,
+        onSettings: this.onSettings
+      })
+      if (this.bots.length === 0) {
+        Column({ space: 8 }) {
+          Text('还没有机器人')
+            .fontSize(15)
+            .fontColor($r('app.color.muted'))
+          Text('在桌面端创建一个机器人后，这里会显示它的头像、状态和待你处理数')
+            .fontSize(12)
+            .fontColor($r('app.color.faint'))
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .padding({ left: 42, right: 42 })
+      } else {
+        List() {
+          ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
+            ListItem() {
+              this.botRow(bot);
+            }
+          }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .divider({
+          strokeWidth: 1,
+          color: $r('app.color.divider'),
+          startMargin: 62,
+          endMargin: 18
+        })
+        .padding({ bottom: 120 })
+        .backgroundBlurStyle(GLASS_BLUR)
+        .systemMaterial(glassSurface())
+        .margin({ left: 12, right: 12, bottom: 8 })
+        .borderRadius(22)
+        .animation({ curve: curves.springMotion(0.5, 0.85) })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
