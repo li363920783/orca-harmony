@@ -1,0 +1,132 @@
+// Known-answer tests for the hand-ported crypto. Run at app start (logged to hilog) and
+// from the Node harness. If any vector fails, the build must not trust the channel.
+
+import {
+  decodeBase64,
+  encodeBase64,
+  utf8Encode
+} from './bytes'
+import { boxSharedKey, secretboxOpen, secretboxSeal, x25519 } from './nacl'
+import { hkdfSha256, sha256 } from './sha256'
+
+export interface SelfTestResult {
+  ok: boolean
+  lines: string[]
+}
+
+export function runSelfTests(): SelfTestResult {
+  const lines: string[] = []
+  let ok = true
+
+  ok = check(lines, 'secretbox seal (tweetnacl probe)', () => {
+    const key = Uint8Array.from(SEQUENCE_32)
+    const nonce = Uint8Array.from(SEQUENCE_24)
+    const sealed = secretboxSeal(utf8Encode('ok'), nonce, key)
+    return encodeBase64(sealed) === SECRETBOX_PROBE
+  })
+
+  ok = check(lines, 'secretbox open (tweetnacl probe)', () => {
+    const key = Uint8Array.from(SEQUENCE_32)
+    const nonce = Uint8Array.from(SEQUENCE_24)
+    const opened = secretboxOpen(decodeBase64(SECRETBOX_PROBE), nonce, key)
+    return opened !== null && opened.length === 2 && opened[0] === 0x6f && opened[1] === 0x6b
+  }) && ok
+
+  ok = check(lines, 'x25519 RFC 7748 public keys', () => {
+    const aliceSecret = hexToBytes('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a')
+    const alicePublic = x25519(aliceSecret, NINE)
+    const bobSecret = hexToBytes('5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb')
+    const bobPublic = x25519(bobSecret, NINE)
+    const alicePubExpected = hexToBytes('8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a')
+    const bobPubExpected = hexToBytes('de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f')
+    return bytesEqual(alicePublic, alicePubExpected) && bytesEqual(bobPublic, bobPubExpected)
+  }) && ok
+
+  ok = check(lines, 'x25519 RFC 7748 shared secret', () => {
+    const aliceSecret = hexToBytes('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a')
+    const bobPublic = hexToBytes('de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f')
+    const shared = x25519(aliceSecret, bobPublic)
+    const expected = hexToBytes('4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742')
+    return bytesEqual(shared, expected)
+  }) && ok
+
+  ok = check(lines, 'nacl box.before (HSalsa20 of X25519, tweetnacl probe)', () => {
+    const aliceSecret = hexToBytes('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a')
+    const bobPublic = hexToBytes('de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f')
+    const shared = boxSharedKey(aliceSecret, bobPublic)
+    return bytesToHex(shared) === '1b27556473e985d462cd51197a9a46c76009549eac6474f206c4ee0844f68389'
+  }) && ok
+
+  ok = check(lines, 'sha256 "abc"', () => {
+    const digest = sha256(utf8Encode('abc'))
+    return bytesToHex(digest) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  }) && ok
+
+  ok = check(lines, 'hkdf-sha256 RFC 5869 case 1', () => {
+    const ikm = hexToBytes('0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b')
+    const salt = hexToBytes('000102030405060708090a0b0c')
+    const info = hexToBytes('f0f1f2f3f4f5f6f7f8f9')
+    const okm = hkdfSha256(ikm, salt, info, 42)
+    return bytesToHex(okm) ===
+      '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865'
+  }) && ok
+
+  return { ok: ok, lines: lines }
+}
+
+const NINE = new Uint8Array(32)
+NINE[0] = 9
+
+// tweetnacl's own probe: secretbox("ok") under key 0..31 and nonce 0..23.
+const SECRETBOX_PROBE = 'sqQBX9c2fQaZ4F6j8gHDpjGU'
+
+const SEQUENCE_32: number[] = range(32)
+const SEQUENCE_24: number[] = range(24)
+
+function range(count: number): number[] {
+  const values: number[] = []
+  for (let i = 0; i < count; i++) {
+    values.push(i)
+  }
+  return values
+}
+
+function check(lines: string[], name: string, run: () => boolean): boolean {
+  let passed = false
+  try {
+    passed = run()
+  } catch (err) {
+    passed = false
+  }
+  lines.push((passed ? 'PASS ' : 'FAIL ') + name)
+  return passed
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) {
+      return false
+    }
+  }
+  return true
+}
+
+export function bytesToHex(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    const value = bytes[i]
+    out += (value < 16 ? '0' : '') + value.toString(16)
+  }
+  return out
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16)
+  }
+  return out
+}

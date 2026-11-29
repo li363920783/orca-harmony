@@ -1,0 +1,62 @@
+import { webSocket } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { OrcaSocket } from '../protocol/rpc';
+
+/** OrcaSocket backed by @ohos.net.webSocket. Text frames only: the v2 channel is base64 text. */
+export class WsAdapter implements OrcaSocket {
+  private ws: webSocket.WebSocket = webSocket.createWebSocket();
+  private openHandler: () => void = (): void => {};
+  private messageHandler: (data: string | ArrayBuffer) => void = (data: string | ArrayBuffer): void => {};
+  private errorHandler: (message: string) => void = (message: string): void => {};
+  private closeHandler: (code: number, reason: string) => void = (code: number, reason: string): void => {};
+
+  connect(url: string): Promise<void> {
+    this.ws.on('open', (err: BusinessError, value: Object): void => {
+      this.openHandler();
+    });
+    this.ws.on('message', (err: BusinessError, data: string | ArrayBuffer): void => {
+      if (err === undefined || err === null) {
+        this.messageHandler(data);
+      }
+    });
+    this.ws.on('error', (err: BusinessError): void => {
+      this.errorHandler(err.code + ' ' + err.message);
+    });
+    this.ws.on('close', (err: BusinessError, res: webSocket.CloseResult): void => {
+      this.closeHandler(res.code, res.reason);
+    });
+    return this.ws.connect(url).then((ok: boolean): void => {
+      if (!ok) {
+        throw new Error('websocket connect refused');
+      }
+    });
+  }
+
+  send(data: string): Promise<void> {
+    return this.ws.send(data).then((ok: boolean): void => {
+      if (!ok) {
+        throw new Error('websocket send failed');
+      }
+    });
+  }
+
+  close(): void {
+    this.ws.close().then((ok: boolean): void => {}, (err: BusinessError): void => {});
+  }
+
+  onOpen(handler: () => void): void {
+    this.openHandler = handler;
+  }
+
+  onMessage(handler: (data: string | ArrayBuffer) => void): void {
+    this.messageHandler = handler;
+  }
+
+  onError(handler: (message: string) => void): void {
+    this.errorHandler = handler;
+  }
+
+  onClose(handler: (code: number, reason: string) => void): void {
+    this.closeHandler = handler;
+  }
+}

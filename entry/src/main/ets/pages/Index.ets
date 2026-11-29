@@ -1,163 +1,102 @@
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
-import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ConnectionService, ConnectResult, WorkspaceRow } from '../orca/app/ConnectionService';
+import { OfferStore } from '../orca/platform/OfferStore';
 
 const DOMAIN: number = 0x0000;
-const TAG: string = 'OrcaShell';
-const PREFS_NAME: string = 'orca_shell';
-const URL_KEY: string = 'last_url';
+const TAG: string = 'OrcaNative';
 
 /**
- * Orca 鸿蒙壳：首次启动粘贴桌面端生成的 Web 客户端链接，
- * 之后全屏 ArkWeb 加载该链接；配对由网页自己完成。
+ * Orca native entry: paste the desktop pairing link (orca://pair?code=...), connect over E2EE,
+ * list workspaces. The saved link is reused on the next launch; 「更换连接」 clears it.
  */
 @Entry
 @ComponentV2
 struct Index {
-  @Local url: string = '';
   @Local input: string = '';
   @Local loading: boolean = false;
-  @Local errorText: string = '';
   @Local restoring: boolean = true;
+  @Local connected: boolean = false;
+  @Local errorText: string = '';
+  @Local runtimeId: string = '';
+  @Local endpoint: string = '';
+  @Local rows: WorkspaceRow[] = [];
 
-  private controller: webview.WebviewController = new webview.WebviewController();
-  private prefs: preferences.Preferences | undefined = undefined;
-  // 当前这次加载的主框架是否已报错；报错时不把 URL 记为"成功"。
-  private loadFailed: boolean = false;
+  private service: ConnectionService = new ConnectionService();
+  private store: OfferStore | undefined = undefined;
 
   aboutToAppear(): void {
-    webview.WebviewController.setWebDebuggingAccess(true);
-    this.restoreLastUrl();
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.store = new OfferStore(ctx);
+    this.restore();
   }
 
-  onBackPress(): boolean {
-    if (this.url.length === 0) {
-      return false;
-    }
-    try {
-      if (this.controller.accessBackward()) {
-        this.controller.backward();
-        return true;
-      }
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'backward failed: %{public}s', JSON.stringify(err));
-    }
-    return false;
+  aboutToDisappear(): void {
+    this.service.close();
   }
 
-  private async restoreLastUrl(): Promise<void> {
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const p = await preferences.getPreferences(ctx, PREFS_NAME);
-      this.prefs = p;
-      const saved = await p.get(URL_KEY, '') as string;
-      if (saved.length > 0) {
-        this.input = saved;
-        this.loadFailed = false;
-        this.loading = true;
-        this.url = saved;
-      }
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'restore last url failed: %{public}s', JSON.stringify(err));
-    } finally {
-      this.restoring = false;
+  private async restore(): Promise<void> {
+    let saved: string = '';
+    if (this.store !== undefined) {
+      saved = await this.store.load();
+    }
+    this.restoring = false;
+    if (saved.length > 0) {
+      this.input = saved;
+      await this.connect(saved);
     }
   }
 
-  private async saveUrl(value: string): Promise<void> {
-    try {
-      if (this.prefs === undefined) {
-        return;
-      }
-      await this.prefs.put(URL_KEY, value);
-      await this.prefs.flush();
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'save url failed: %{public}s', JSON.stringify(err));
-    }
-  }
-
-  private connect(): void {
-    const next: string = this.input.trim();
-    if (!next.startsWith('http://') && !next.startsWith('https://')) {
-      this.errorText = '链接需以 http:// 或 https:// 开头';
+  private async connect(link: string): Promise<void> {
+    const trimmed: string = link.trim();
+    if (trimmed.length === 0) {
+      this.errorText = '请粘贴 orca://pair?code=... 配对链接';
       return;
     }
     this.errorText = '';
-    this.loadFailed = false;
-    this.loading = true;
-    this.url = next;
-  }
-
-  private retry(): void {
-    this.errorText = '';
-    this.loadFailed = false;
     this.loading = true;
     try {
-      this.controller.refresh();
+      const result: ConnectResult = await this.service.connect(trimmed);
+      this.runtimeId = result.runtimeId;
+      this.endpoint = result.endpoint;
+      this.rows = result.rows;
+      this.connected = true;
+      if (this.store !== undefined) {
+        await this.store.save(trimmed);
+      }
+      hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces', result.rows.length);
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'refresh failed: %{public}s', JSON.stringify(err));
+      const message: string = err instanceof Error ? err.message : JSON.stringify(err);
+      hilog.error(DOMAIN, TAG, 'connect failed: %{public}s', message);
+      this.errorText = message;
+      this.connected = false;
+      this.service.close();
+    } finally {
       this.loading = false;
-      this.errorText = '重试失败，请更换连接';
     }
   }
 
   private async disconnect(): Promise<void> {
-    try {
-      if (this.prefs !== undefined) {
-        await this.prefs.delete(URL_KEY);
-        await this.prefs.flush();
-      }
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'clear url failed: %{public}s', JSON.stringify(err));
+    this.service.close();
+    if (this.store !== undefined) {
+      await this.store.clear();
     }
-    this.url = '';
+    this.connected = false;
+    this.rows = [];
+    this.runtimeId = '';
+    this.endpoint = '';
     this.input = '';
     this.errorText = '';
-    this.loading = false;
-  }
-
-  private fail(message: string): void {
-    this.loadFailed = true;
-    this.loading = false;
-    this.errorText = message;
   }
 
   @Builder
-  errorOverlay() {
-    Column({ space: 12 }) {
-      Text('无法加载')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-      Text(this.errorText)
-        .fontSize(13)
-        .fontColor($r('app.color.error_text'))
-        .textAlign(TextAlign.Center)
-      Row({ space: 12 }) {
-        Button('重试')
-          .layoutWeight(1)
-          .onClick(() => this.retry())
-        Button('更换连接')
-          .layoutWeight(1)
-          .onClick(() => this.disconnect())
-      }
-      .width('100%')
-    }
-    .padding(20)
-    .width('86%')
-    .backgroundColor($r('app.color.raised'))
-    .borderRadius(12)
-    .shadow({ radius: 16, color: $r('app.color.shadow') })
-  }
-
-  @Builder
-  loadingOverlay() {
+  loadingView(text: string) {
     Column({ space: 12 }) {
       LoadingProgress()
         .width(40)
         .height(40)
         .color($r('app.color.ink'))
-      Text('正在连接 Orca…')
+      Text(text)
         .fontSize(13)
         .fontColor($r('app.color.muted'))
     }
@@ -168,17 +107,17 @@ struct Index {
   }
 
   @Builder
-  connectPage() {
+  pairView() {
     Column({ space: 16 }) {
       Text('Orca')
         .fontSize(32)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.ink'))
-      Text('粘贴 Orca 桌面生成的 Web 客户端链接')
+      Text('粘贴 Orca 桌面生成的配对链接')
         .fontSize(14)
         .fontColor($r('app.color.muted'))
 
-      TextInput({ text: this.input, placeholder: 'http://<host>:6768/web-index.html#pairing=...' })
+      TextInput({ text: this.input, placeholder: 'orca://pair?code=...' })
         .width('100%')
         .height(48)
         .fontSize(13)
@@ -196,9 +135,13 @@ struct Index {
       Button('连接')
         .width('100%')
         .height(44)
-        .onClick(() => this.connect())
+        .backgroundColor($r('app.color.ink'))
+        .fontColor($r('app.color.canvas'))
+        .onClick(() => {
+          this.connect(this.input);
+        })
 
-      Text('在 Orca 桌面 → 设置 → 运行环境/配对 里复制 Web 客户端链接（手机需能访问该主机地址）')
+      Text('在 Orca 桌面端运行 orca pair 获取链接（手机需能访问该主机地址）')
         .fontSize(12)
         .fontColor($r('app.color.faint'))
         .textAlign(TextAlign.Center)
@@ -212,66 +155,96 @@ struct Index {
   }
 
   @Builder
-  webPage() {
-    Stack({ alignContent: Alignment.TopEnd }) {
-      Web({ src: this.url, controller: this.controller })
-        .width('100%')
-        .height('100%')
-        .domStorageAccess(true)
-        .javaScriptAccess(true)
-        .databaseAccess(true)
-        .onlineImageAccess(true)
-        .fileAccess(false)
-        .onPageBegin((event) => {
-          hilog.info(DOMAIN, TAG, 'pageBegin: %{public}s', event !== undefined ? event.url : '?');
-        })
-        .onConsole((event) => {
-          if (event !== undefined) {
-            const msg = event.message;
-            hilog.info(DOMAIN, TAG, 'console: %{public}s (%{public}s:%{public}d)',
-              msg.getMessage(), msg.getSourceId(), msg.getLineNumber());
-          }
-          return false;
-        })
-        .onPageEnd(() => {
-          this.loading = false;
-          if (!this.loadFailed) {
-            this.saveUrl(this.url);
-          }
-        })
-        .onErrorReceive((event) => {
-          if (event !== undefined && event.request.isMainFrame()) {
-            this.fail('网络错误：' + event.error.getErrorInfo() + '（' + event.error.getErrorCode() + '）');
-          }
-        })
-        .onHttpErrorReceive((event) => {
-          if (event !== undefined && event.request.isMainFrame()) {
-            this.fail('服务端返回 HTTP ' + event.response.getResponseCode() + '，请确认 Orca 桌面端和端口可访问');
-          }
-        })
-
-      if (this.loading) {
-        this.loadingOverlay()
+  workspaceRow(row: WorkspaceRow) {
+    Column({ space: 4 }) {
+      Row() {
+        Text(row.name)
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(row.sessions + ' 个会话')
+          .fontSize(12)
+          .fontColor(row.sessions > 0 ? $r('app.color.running') : $r('app.color.faint'))
       }
+      .width('100%')
+      Text(row.path)
+        .fontSize(12)
+        .fontColor($r('app.color.muted'))
+        .width('100%')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (row.repo.length > 0) {
+        Text(row.repo)
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .padding(14)
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .backgroundColor($r('app.color.raised'))
+    .borderRadius(12)
+    .border({ width: 1, color: $r('app.color.border') })
+  }
 
-      if (this.errorText.length > 0) {
-        Column() {
-          this.errorOverlay()
+  @Builder
+  workspaceView() {
+    Column() {
+      Row() {
+        Column({ space: 2 }) {
+          Text('工作区')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink'))
+          Text('已连接 · ' + this.endpoint + ' · ' + this.rows.length + ' 个')
+            .fontSize(11)
+            .fontColor($r('app.color.muted'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text('runtime ' + this.runtimeId)
+            .fontSize(10)
+            .fontColor($r('app.color.faint'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor('#66000000')
-      }
-
-      if (!this.loading && this.errorText.length === 0) {
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
         Button('更换连接')
           .fontSize(12)
           .height(32)
-          .margin(8)
-          .backgroundColor('#CCFFFFFF')
+          .backgroundColor($r('app.color.raised'))
           .fontColor($r('app.color.ink'))
-          .onClick(() => this.disconnect())
+          .border({ width: 1, color: $r('app.color.border') })
+          .onClick(() => {
+            this.disconnect();
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 12 })
+
+      if (this.rows.length === 0) {
+        Text('桌面端还没有工作区')
+          .fontSize(14)
+          .fontColor($r('app.color.muted'))
+          .margin({ top: 48 })
+      } else {
+        List({ space: 10 }) {
+          ForEach(this.rows, (row: WorkspaceRow) => {
+            ListItem() {
+              this.workspaceRow(row)
+            }
+          }, (row: WorkspaceRow, index: number) => index + '|' + row.path + '|' + row.name)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 16 })
+        .scrollBar(BarState.Off)
       }
     }
     .width('100%')
@@ -282,11 +255,13 @@ struct Index {
   build() {
     Stack() {
       if (this.restoring) {
-        this.loadingOverlay()
-      } else if (this.url.length === 0) {
-        this.connectPage()
+        this.loadingView('正在读取配对信息…')
+      } else if (this.loading) {
+        this.loadingView('正在连接 Orca…')
+      } else if (this.connected) {
+        this.workspaceView()
       } else {
-        this.webPage()
+        this.pairView()
       }
     }
     .width('100%')

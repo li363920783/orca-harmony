@@ -1,0 +1,283 @@
+// Orca direct-rpc over the E2EE v2 channel.
+//
+// Socket access is injected so this file stays platform-free: the app supplies an
+// @ohos.net.webSocket adapter, the Node harness supplies a WebSocket adapter.
+
+import { E2EESession, E2EReadyLike, parseReady, RandomSource } from './e2ee'
+
+export interface OrcaSocket {
+  connect(url: string): Promise<void>
+  send(data: string): Promise<void>
+  close(): void
+  onOpen(handler: () => void): void
+  onMessage(handler: (data: string | ArrayBuffer) => void): void
+  onError(handler: (message: string) => void): void
+  onClose(handler: (code: number, reason: string) => void): void
+}
+
+export interface RpcErrorBody {
+  code: string
+  message: string
+}
+
+export interface RpcMeta {
+  runtimeId: string
+}
+
+export interface RpcEnvelope {
+  id: string
+  ok: boolean
+  result?: Object
+  error?: RpcErrorBody
+  _meta?: RpcMeta
+}
+
+export interface RpcCallResult<T> {
+  result: T
+  meta?: RpcMeta
+}
+
+export interface OrcaRequest {
+  id: string
+  deviceToken: string
+  method: string
+  params?: Object
+}
+
+export interface OrcaRpcClientOptions {
+  endpoint: string
+  deviceToken: string
+  hostPublicKeyB64: string
+  randomBytes: RandomSource
+  socket: OrcaSocket
+  onLog?: (level: string, message: string) => void
+}
+
+export class OrcaRpcClient {
+  private readonly endpointUrl: string
+  private readonly session: E2EESession
+  private readonly socket: OrcaSocket
+  private readonly deviceToken: string
+  private readonly onLog: (level: string, message: string) => void
+  private state: string = 'idle'
+  private requestCounter: number = 0
+  private handshakeResolve: (() => void) | null = null
+  private handshakeReject: ((error: Error) => void) | null = null
+  private readonly pending: Map<string, (envelope: RpcEnvelope) => void> = new Map()
+  private readonly pendingReject: Map<string, (error: Error) => void> = new Map()
+  private handshakeTimer: number = -1
+
+  constructor(options: OrcaRpcClientOptions) {
+    this.endpointUrl = options.endpoint
+    this.deviceToken = options.deviceToken
+    this.socket = options.socket
+    this.onLog = options.onLog !== undefined
+      ? options.onLog
+      : (level: string, message: string): void => {}
+    this.session = E2EESession.create({
+      hostPublicKeyB64: options.hostPublicKeyB64,
+      transport: 'direct',
+      randomBytes: options.randomBytes
+    })
+  }
+
+  get connectionState(): string {
+    return this.state
+  }
+
+  get transcriptHashBase64(): string {
+    return this.session.isReady ? this.session.transcriptHashB64 : ''
+  }
+
+  connect(): Promise<void> {
+    if (this.state !== 'idle') {
+      return Promise.reject(new Error('client already started'))
+    }
+    this.state = 'connecting'
+    this.socket.onOpen(() => this.handleOpen())
+    this.socket.onMessage((data: string | ArrayBuffer) => this.handleMessage(data))
+    this.socket.onError((message: string) => this.failAll(new Error('socket error: ' + message)))
+    this.socket.onClose((code: number, reason: string) =>
+      this.failAll(new Error('socket closed: ' + code + ' ' + reason))
+    )
+
+    return new Promise<void>((resolve, reject) => {
+      this.handshakeResolve = resolve
+      this.handshakeReject = reject
+      this.handshakeTimer = setTimeout(() => {
+        this.failAll(new Error('handshake timed out'))
+      }, 15000)
+      // Only onOpen advances the handshake: a native adapter's connect() can resolve
+      // before the socket is writable, and sending then throws.
+      this.socket.connect(this.endpointUrl).catch((error: Error) => reject(error))
+    })
+  }
+
+  call<T>(method: string, params?: Object): Promise<RpcCallResult<T>> {
+    if (this.state !== 'ready') {
+      return Promise.reject(new Error('not connected: ' + this.state))
+    }
+    const id = 'rpc-' + (++this.requestCounter) + '-' + Date.now()
+    const request: OrcaRequest = { id: id, deviceToken: this.deviceToken, method: method }
+    if (params !== undefined) {
+      request.params = params
+    }
+    const sealed = this.session.sealText(JSON.stringify(request))
+    const sent = this.socket.send(sealed)
+    return new Promise<RpcCallResult<T>>((resolve, reject) => {
+      this.pending.set(id, (envelope: RpcEnvelope) => {
+        if (envelope.ok) {
+          const result = envelope.result !== undefined ? (envelope.result as T) : ({} as T)
+          resolve({ result: result, meta: envelope._meta })
+        } else {
+          reject(new Error(this.errorText(envelope)))
+        }
+      })
+      this.pendingReject.set(id, reject)
+      sent.then(
+        () => {},
+        (error: Error) => {
+          this.pending.delete(id)
+          this.pendingReject.delete(id)
+          reject(error)
+        }
+      )
+    })
+  }
+
+  close(): void {
+    this.state = 'closed'
+    this.socket.close()
+    this.failAll(new Error('client closed'))
+  }
+
+  private errorText(envelope: RpcEnvelope): string {
+    const error = envelope.error
+    if (error === undefined) {
+      return 'rpc failed'
+    }
+    return error.code + ': ' + error.message
+  }
+
+  private handleOpen(): void {
+    if (this.state !== 'connecting') {
+      return
+    }
+    this.state = 'awaiting-ready'
+    this.log('info', 'socket open, sending e2ee_hello')
+    this.socket.send(JSON.stringify(this.session.hello)).catch((error: Error) => {
+      this.failAll(error)
+    })
+  }
+
+  private handleMessage(data: string | ArrayBuffer): void {
+    if (typeof data !== 'string') {
+      // Phase 1 advertises no compressed frames, so the host never sends binary here.
+      this.log('warn', 'ignored a binary frame')
+      return
+    }
+    if (this.state === 'awaiting-ready') {
+      this.handleReady(data)
+      return
+    }
+    if (this.state === 'authenticating') {
+      this.handleAuthReply(data)
+      return
+    }
+    if (this.state === 'ready') {
+      this.handleSealedResponse(data)
+    }
+  }
+
+  private handleReady(raw: string): void {
+    let parsed: E2EReadyLike | null = null
+    try {
+      parsed = JSON.parse(raw) as E2EReadyLike
+    } catch (err) {
+      this.failAll(new Error('invalid e2ee_ready JSON'))
+      return
+    }
+    const ready = parseReady(parsed)
+    if (ready === null || !this.session.acceptReady(ready)) {
+      this.failAll(new Error('invalid e2ee_ready'))
+      return
+    }
+    this.state = 'authenticating'
+    this.log('info', 'e2ee_ready accepted, sending device token')
+    this.socket.send(this.session.sealAuth(this.deviceToken)).catch((error: Error) => {
+      this.failAll(error)
+    })
+  }
+
+  private handleAuthReply(raw: string): void {
+    const plaintext = this.session.openText(raw)
+    if (plaintext === null) {
+      this.failAll(new Error('e2ee auth reply failed to open'))
+      return
+    }
+    if (!this.session.classifyAuthReply(plaintext)) {
+      this.failAll(new Error('e2ee device authentication rejected'))
+      return
+    }
+    this.state = 'ready'
+    this.log('info', 'e2ee authenticated')
+    if (this.handshakeTimer !== -1) {
+      clearTimeout(this.handshakeTimer)
+      this.handshakeTimer = -1
+    }
+    const resolve = this.handshakeResolve
+    this.handshakeResolve = null
+    this.handshakeReject = null
+    if (resolve !== null) {
+      resolve()
+    }
+  }
+
+  private handleSealedResponse(raw: string): void {
+    const plaintext = this.session.openText(raw)
+    if (plaintext === null) {
+      this.log('warn', 'dropped a frame that failed to open')
+      return
+    }
+    let envelope: RpcEnvelope
+    try {
+      envelope = JSON.parse(plaintext) as RpcEnvelope
+    } catch (err) {
+      this.log('warn', 'dropped a non-JSON payload')
+      return
+    }
+    const settle = this.pending.get(envelope.id)
+    if (settle === undefined) {
+      // Host-initiated event; phase 1 does not subscribe to any.
+      return
+    }
+    this.pending.delete(envelope.id)
+    this.pendingReject.delete(envelope.id)
+    settle(envelope)
+  }
+
+  private failAll(error: Error): void {
+    if (this.handshakeTimer !== -1) {
+      clearTimeout(this.handshakeTimer)
+      this.handshakeTimer = -1
+    }
+    if (this.state !== 'closed') {
+      this.state = 'closed'
+    }
+    const rejectHandshake = this.handshakeReject
+    this.handshakeResolve = null
+    this.handshakeReject = null
+    if (rejectHandshake !== null) {
+      rejectHandshake(error)
+    }
+    this.pending.clear()
+    const rejecters = this.pendingReject
+    rejecters.forEach((reject: (error: Error) => void) => reject(error))
+    this.pendingReject.clear()
+    this.log('error', error.message)
+  }
+
+  private log(level: string, message: string): void {
+    this.onLog(level, message)
+  }
+}
