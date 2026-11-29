@@ -26,6 +26,9 @@ import { BotConnectorsPage } from './bots/BotConnectorsPage';
 import { BotToolsPage } from './bots/BotToolsPage';
 import { BotComputerPage } from './bots/BotComputerPage';
 import { BotAgentPage } from './bots/BotAgentPage';
+import { TasksPage } from './tasks/TasksPage';
+import { TaskDetailPage } from './tasks/TaskDetailPage';
+import { LinearIssueInfo } from '../orca/app/tasksApi';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -86,6 +89,7 @@ struct Index {
   @Local selectedChat: AgentSession = new AgentSession();
   @Local previewPath: string = '';
   @Local previewName: string = '';
+  @Local taskIssue: LinearIssueInfo = new LinearIssueInfo();
 
   private paths: NavPathStack = new NavPathStack();
   @Local private insets: WindowInsets = windowInsets();
@@ -355,6 +359,15 @@ struct Index {
     this.paths.pushPath({ name: 'settings' });
   }
 
+  private openTasks(): void {
+    this.paths.pushPath({ name: 'tasks' });
+  }
+
+  private openTaskDetail(issue: LinearIssueInfo): void {
+    this.taskIssue = issue;
+    this.paths.pushPath({ name: 'task-detail' });
+  }
+
   /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
   private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
     isPinned: boolean | undefined): Promise<void> {
@@ -561,6 +574,7 @@ struct Index {
             onReconnect: (): void => { this.retryNow(); },
             onDisconnectKeep: (): void => { this.disconnect(false); },
             onChangeLink: (): void => { this.disconnect(true); },
+            onOpenTasks: (): void => { this.openTasks(); },
             onBack: (): void => { this.paths.pop(); }
           })
         }
@@ -632,6 +646,38 @@ struct Index {
             fileName: this.previewName,
             executionHost: this.selected.hostId,
             service: this.service,
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'tasks') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          TasksPage({
+            service: this.service,
+            hostId: '',
+            onOpenIssue: (issue: LinearIssueInfo): void => { this.openTaskDetail(issue); },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'task-detail') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          TaskDetailPage({
+            issue: this.taskIssue,
+            service: this.service,
+            hostId: '',
             onBack: (): void => { this.paths.pop(); }
           })
         }
@@ -752,6 +798,7 @@ struct Index {
             Haptics.soft();
             this.showCreate = true;
           },
+          onOpenTasks: (): void => { this.openTasks(); },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }

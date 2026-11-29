@@ -20,8 +20,10 @@ export const FONT_LARGE: number = 2;
 export class AppearancePrefs {
   @Trace mode: string = MODE_SYSTEM;
   @Trace fontScale: number = FONT_NORMAL;
-  @Trace notifySessions: boolean = true;
-  @Trace notifyTerminals: boolean = true;
+  /** Master switch; the two toggles below only matter while it is on. */
+  @Trace notifyEnabled: boolean = true;
+  @Trace notifyApprovals: boolean = true;
+  @Trace notifyTasksDone: boolean = true;
 }
 
 export function appearanceStore(): AppearancePrefs {
@@ -88,13 +90,17 @@ export function loadAppearance(context: common.Context): void {
     if (typeof scale === 'number') {
       store.fontScale = scale;
     }
-    const sessions = pref.getSync('notify_sessions', true);
-    if (typeof sessions === 'boolean') {
-      store.notifySessions = sessions;
+    const enabled = pref.getSync('notify_enabled', true);
+    if (typeof enabled === 'boolean') {
+      store.notifyEnabled = enabled;
     }
-    const terminals = pref.getSync('notify_terminals', true);
-    if (typeof terminals === 'boolean') {
-      store.notifyTerminals = terminals;
+    const approvals = pref.getSync('notify_approvals', true);
+    if (typeof approvals === 'boolean') {
+      store.notifyApprovals = approvals;
+    }
+    const tasksDone = pref.getSync('notify_tasks_done', true);
+    if (typeof tasksDone === 'boolean') {
+      store.notifyTasksDone = tasksDone;
     }
     applyAppearanceMode(context, store.mode);
   } catch (err) {
@@ -110,8 +116,9 @@ export function persistAppearance(context: common.Context): void {
     const pref = preferences.getPreferencesSync(context, options);
     pref.putSync('appearance_mode', store.mode);
     pref.putSync('font_scale', store.fontScale);
-    pref.putSync('notify_sessions', store.notifySessions);
-    pref.putSync('notify_terminals', store.notifyTerminals);
+    pref.putSync('notify_enabled', store.notifyEnabled);
+    pref.putSync('notify_approvals', store.notifyApprovals);
+    pref.putSync('notify_tasks_done', store.notifyTasksDone);
     pref.flush();
   } catch (err) {
     hilog.warn(DOMAIN, TAG, 'appearance prefs save failed: %{public}s',

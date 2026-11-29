@@ -7,7 +7,7 @@ import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GlassChip } from './PageChips';
 import {
   applyAppearanceMode, AppearancePrefs, appearanceStore, FONT_LARGE, FONT_NORMAL, FONT_SMALL, fontLabel,
-  loadAppearance, MODE_DARK, MODE_LIGHT, MODE_SYSTEM, modeLabel, persistAppearance
+  loadAppearance, MODE_DARK, MODE_LIGHT, MODE_SYSTEM, modeLabel, persistAppearance, scaled
 } from './AppearancePrefs';
 
 const DOMAIN: number = 0x0000;
@@ -27,11 +27,13 @@ export struct SettingsPage {
   @Event onReconnect: () => void = (): void => {};
   @Event onDisconnectKeep: () => void = (): void => {};
   @Event onChangeLink: () => void = (): void => {};
+  @Event onOpenTasks: () => void = (): void => {};
 
   @Local newLink: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local versionName: string = '';
   @Local versionCode: number = 0;
+  @Local isDebug: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
@@ -41,11 +43,13 @@ export struct SettingsPage {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
       this.versionName = info.versionName;
       this.versionCode = info.versionCode;
+      this.isDebug = info.appInfo.debug;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'bundle info unavailable: %{public}s',
         err instanceof Error ? err.message : 'unknown');
       this.versionName = '未知';
       this.versionCode = 0;
+      this.isDebug = false;
     }
   }
 
@@ -68,14 +72,23 @@ export struct SettingsPage {
     persistAppearance(this.context());
   }
 
-  private setSessionsNotify(on: boolean): void {
-    this.prefs.notifySessions = on;
+  private setNotifyEnabled(on: boolean): void {
+    this.prefs.notifyEnabled = on;
     persistAppearance(this.context());
   }
 
-  private setTerminalsNotify(on: boolean): void {
-    this.prefs.notifyTerminals = on;
+  private setNotifyApprovals(on: boolean): void {
+    this.prefs.notifyApprovals = on;
     persistAppearance(this.context());
+  }
+
+  private setNotifyTasksDone(on: boolean): void {
+    this.prefs.notifyTasksDone = on;
+    persistAppearance(this.context());
+  }
+
+  private fs(base: number): number {
+    return scaled(base, this.prefs.fontScale);
   }
 
   private fontPreviewSize(): number {
@@ -92,11 +105,11 @@ export struct SettingsPage {
   metaRow(label: string, value: string) {
     Row() {
       Text(label)
-        .fontSize(12)
+        .fontSize(this.fs(12))
         .fontColor($r('app.color.faint'))
         .width(70)
       Text(value.length > 0 ? value : '—')
-        .fontSize(12)
+        .fontSize(this.fs(12))
         .fontColor($r('app.color.ink_soft'))
         .layoutWeight(1)
         .maxLines(2)
@@ -108,21 +121,22 @@ export struct SettingsPage {
   @Builder
   cardTitle(title: string) {
     Text(title)
-      .fontSize(12)
+      .fontSize(this.fs(12))
       .fontColor($r('app.color.muted'))
       .width('100%')
   }
 
   @Builder
-  toggleRow(label: string, hint: string, value: boolean, onChanged: (on: boolean) => void) {
+  toggleRow(label: string, hint: string, value: boolean, enabled: boolean,
+    onChanged: (on: boolean) => void) {
     Row({ space: 10 }) {
       Column({ space: 2 }) {
         Text(label)
-          .fontSize(13)
+          .fontSize(this.fs(13))
           .fontColor($r('app.color.ink_soft'))
           .width('100%')
         Text(hint)
-          .fontSize(10)
+          .fontSize(this.fs(10))
           .fontColor($r('app.color.faint'))
           .width('100%')
           .maxLines(1)
@@ -131,9 +145,12 @@ export struct SettingsPage {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
       Toggle({ type: ToggleType.Switch, isOn: value })
+        .enabled(enabled)
+        .opacity(enabled ? 1 : 0.4)
         .onChange((isOn: boolean): void => { onChanged(isOn); })
     }
     .width('100%')
+    .opacity(enabled ? 1 : 0.55)
   }
 
   build() {
@@ -237,11 +254,51 @@ export struct SettingsPage {
           .systemMaterial(glassSurface())
           .border({ width: 1, color: $r('app.color.card_border') })
 
+          // 任务
+          Column({ space: 10 }) {
+            this.cardTitle('任务')
+            Row({ space: 12 }) {
+              Stack() {
+                Text('☑')
+                  .fontSize(18)
+                  .fontColor($r('app.color.ink_soft'))
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(11)
+              .backgroundColor($r('app.color.subtle'))
+              Column({ space: 2 }) {
+                Text('Linear 任务')
+                  .fontSize(this.fs(14))
+                  .fontColor($r('app.color.ink'))
+                  .width('100%')
+                Text('团队、问题列表、详情与评论')
+                  .fontSize(this.fs(10))
+                  .fontColor($r('app.color.faint'))
+                  .width('100%')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([$r('app.color.faint')])
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 52 })
+            .onClick((): void => { this.onOpenTasks(); })
+          }
+          .width('100%')
+          .padding(18)
+          .borderRadius(22)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+
           // 外观
           Column({ space: 12 }) {
             this.cardTitle('外观')
             Text('主题')
-              .fontSize(11)
+              .fontSize(this.fs(11))
               .fontColor($r('app.color.faint'))
               .width('100%')
             Row({ space: 8 }) {
@@ -263,7 +320,7 @@ export struct SettingsPage {
             }
             .width('100%')
             Text('字号')
-              .fontSize(11)
+              .fontSize(this.fs(11))
               .fontColor($r('app.color.faint'))
               .width('100%')
             Row({ space: 8 }) {
@@ -302,13 +359,16 @@ export struct SettingsPage {
           // 通知
           Column({ space: 12 }) {
             this.cardTitle('通知')
-            this.toggleRow('会话完成提醒', 'Agent 会话结束时提醒', this.prefs.notifySessions,
-              (on: boolean): void => { this.setSessionsNotify(on); })
+            this.toggleRow('允许提醒', '总开关；关闭后下面两项都不再推送', this.prefs.notifyEnabled, true,
+              (on: boolean): void => { this.setNotifyEnabled(on); })
             Divider().color($r('app.color.divider'))
-            this.toggleRow('终端输出提醒', '后台终端产生新输出时提醒', this.prefs.notifyTerminals,
-              (on: boolean): void => { this.setTerminalsNotify(on); })
-            Text('偏好保存在本机；系统通知渠道由桌面端与手机系统决定。')
-              .fontSize(10)
+            this.toggleRow('Agent 需要你批准时提醒', '桌面端收到批准请求时推送', this.prefs.notifyApprovals,
+              this.prefs.notifyEnabled, (on: boolean): void => { this.setNotifyApprovals(on); })
+            Divider().color($r('app.color.divider'))
+            this.toggleRow('任务完成时提醒', 'Agent 会话或任务完成时推送', this.prefs.notifyTasksDone,
+              this.prefs.notifyEnabled, (on: boolean): void => { this.setNotifyTasksDone(on); })
+            Text('偏好保存在本机。提醒需桌面端在线，由桌面端推送；本客户端不接入系统通知渠道。')
+              .fontSize(this.fs(10))
               .fontColor($r('app.color.faint'))
               .width('100%')
           }
@@ -325,6 +385,8 @@ export struct SettingsPage {
             this.metaRow('应用', 'Orca Native')
             this.metaRow('版本', this.versionName.length > 0 ? this.versionName : '未知')
             this.metaRow('构建号', this.versionCode > 0 ? '' + this.versionCode : '未知')
+            this.metaRow('构建类型', this.isDebug ? '调试' : '发布')
+            this.metaRow('开源许可', 'MIT（Orca 仓库 LICENSE）')
             this.metaRow('客户端', '原生 ArkTS / ArkUI')
           }
           .width('100%')
