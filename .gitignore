@@ -1,0 +1,15 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+
+# AGC 配置：含密钥材料，且与应用签名绑定，不进版本库
+**/rawfile/agconnect-services.json

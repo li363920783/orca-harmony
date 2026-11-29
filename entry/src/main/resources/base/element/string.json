@@ -1,0 +1,700 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Orca 鸿蒙壳：加载桌面端 Web 客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Orca"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Orca"
+    },
+    {
+      "name": "internet_permission_reason",
+      "value": "需要联网才能加载 Orca 桌面端的 Web 客户端"
+    },
+    {
+      "name": "network_info_permission_reason",
+      "value": "用于判断当前网络是否可用并在断线后重连"
+    },
+    {
+      "name": "vibrate_permission_reason",
+      "value": "发送指令、审批操作等关键时刻提供轻微的触觉反馈"
+    },
+    {
+      "name": "app_title",
+      "value": "工作台"
+    },
+    {
+      "name": "app_eyebrow",
+      "value": "CLAUDE RELAY / MOBILE"
+    },
+    {
+      "name": "status_connected",
+      "value": "电脑已连接"
+    },
+    {
+      "name": "status_connecting",
+      "value": "连接中…"
+    },
+    {
+      "name": "status_idle",
+      "value": "等待连接"
+    },
+    {
+      "name": "sessions_title",
+      "value": "会话"
+    },
+    {
+      "name": "sessions_empty",
+      "value": "还没有会话"
+    },
+    {
+      "name": "sessions_search_placeholder",
+      "value": "搜索会话或项目"
+    },
+    {
+      "name": "sessions_count_suffix",
+      "value": " 个"
+    },
+    {
+      "name": "message_empty",
+      "value": "还没有消息，发一句试试"
+    },
+    {
+      "name": "onboard_title",
+      "value": "手机上接管电脑的 Claude Code"
+    },
+    {
+      "name": "onboard_subtitle",
+      "value": "离开电脑时也能看进度、接着推进任务"
+    },
+    {
+      "name": "onboard_step1_title",
+      "value": "在电脑上运行电脑端程序"
+    },
+    {
+      "name": "onboard_step1_desc",
+      "value": "程序会显示一个二维码，并读取电脑上已有的 Claude Code 会话"
+    },
+    {
+      "name": "onboard_step2_title",
+      "value": "手机扫码配对"
+    },
+    {
+      "name": "onboard_step2_desc",
+      "value": "扫一次即可，之后自动连接，不用重复输入地址和密钥"
+    },
+    {
+      "name": "onboard_step3_title",
+      "value": "随时查看与审批"
+    },
+    {
+      "name": "onboard_step3_desc",
+      "value": "任务进度实时同步；需要授权时会推送到手机，可直接批准或拒绝"
+    },
+    {
+      "name": "onboard_demo",
+      "value": "先看看演示"
+    },
+    {
+      "name": "onboard_connect",
+      "value": "连接电脑"
+    },
+    {
+      "name": "demo_banner",
+      "value": "演示模式 · 数据为示例，不会真的执行"
+    },
+    {
+      "name": "demo_exit",
+      "value": "退出"
+    },
+    {
+      "name": "menu_copy_session_id",
+      "value": "复制打开命令（到电脑用）"
+    },
+    {
+      "name": "menu_copy_cwd",
+      "value": "复制项目路径"
+    },
+    {
+      "name": "refresh_done",
+      "value": "已刷新"
+    },
+    {
+      "name": "group_by_project",
+      "value": "按项目"
+    },
+    {
+      "name": "group_by_time",
+      "value": "按时间"
+    },
+    {
+      "name": "group_unknown_project",
+      "value": "未知项目"
+    },
+    {
+      "name": "time_today",
+      "value": "今天"
+    },
+    {
+      "name": "time_yesterday",
+      "value": "昨天"
+    },
+    {
+      "name": "time_week",
+      "value": "7 天内"
+    },
+    {
+      "name": "time_month",
+      "value": "30 天内"
+    },
+    {
+      "name": "time_older",
+      "value": "更早"
+    },
+    {
+      "name": "current_session",
+      "value": "当前会话"
+    },
+    {
+      "name": "no_session_selected",
+      "value": "未选择会话"
+    },
+    {
+      "name": "tab_chat",
+      "value": "对话"
+    },
+    {
+      "name": "tab_activity",
+      "value": "活动"
+    },
+    {
+      "name": "role_you",
+      "value": "你"
+    },
+    {
+      "name": "role_claude",
+      "value": "Claude"
+    },
+    {
+      "name": "block_thinking",
+      "value": "思考过程"
+    },
+    {
+      "name": "tool_call_prefix",
+      "value": "工具调用 · "
+    },
+    {
+      "name": "tool_result_prefix",
+      "value": "工具结果"
+    },
+    {
+      "name": "tool_result_failed",
+      "value": "工具结果 · 失败"
+    },
+    {
+      "name": "streaming_hint",
+      "value": "正在接收…"
+    },
+    {
+      "name": "thinking_hint",
+      "value": "已送达，电脑端正在处理…"
+    },
+    {
+      "name": "permission_title",
+      "value": "需要你的确认"
+    },
+    {
+      "name": "permission_allow",
+      "value": "允许"
+    },
+    {
+      "name": "permission_always_allow",
+      "value": "总是允许"
+    },
+    {
+      "name": "permission_deny",
+      "value": "拒绝"
+    },
+    {
+      "name": "activity_title",
+      "value": "本轮活动"
+    },
+    {
+      "name": "activity_empty",
+      "value": "还没有活动。发一条指令试试。"
+    },
+    {
+      "name": "activity_running",
+      "value": "进行中"
+    },
+    {
+      "name": "activity_done",
+      "value": "已完成"
+    },
+    {
+      "name": "composer_placeholder",
+      "value": "继续这次任务…"
+    },
+    {
+      "name": "composer_placeholder_disabled",
+      "value": "先连接电脑端…"
+    },
+    {
+      "name": "composer_hint",
+      "value": "回车发送"
+    },
+    {
+      "name": "composer_hint_running",
+      "value": "执行中"
+    },
+    {
+      "name": "connect_title",
+      "value": "连接桌面 Server"
+    },
+    {
+      "name": "connect_label_url",
+      "value": "Server 地址"
+    },
+    {
+      "name": "connect_label_token",
+      "value": "Token（也可直接粘贴配对码）"
+    },
+    {
+      "name": "connect_placeholder_url",
+      "value": "http://100.x.x.x:3456（电脑端启动时打印）"
+    },
+    {
+      "name": "connect_placeholder_token",
+      "value": "clauderelay://pair?… 或 token"
+    },
+    {
+      "name": "connect_hint",
+      "value": "电脑端启动时终端会打印二维码，扫码即可自动填好。手机需与电脑在同一 Tailscale 网络内。"
+    },
+    {
+      "name": "connect_submit",
+      "value": "测试并连接"
+    },
+    {
+      "name": "connect_scan",
+      "value": "扫电脑上的二维码"
+    },
+    {
+      "name": "connect_submitting",
+      "value": "连接中…"
+    },
+    {
+      "name": "connect_paired",
+      "value": "已从配对码读取"
+    },
+    {
+      "name": "nav_sessions",
+      "value": "会话"
+    },
+    {
+      "name": "nav_activity",
+      "value": "活动"
+    },
+    {
+      "name": "nav_settings",
+      "value": "设置"
+    },
+    {
+      "name": "error_empty_prompt",
+      "value": "内容不能为空"
+    },
+    {
+      "name": "error_not_connected",
+      "value": "尚未连接到电脑端"
+    },
+    {
+      "name": "error_token_invalid",
+      "value": "Token 无效，请重新从电脑上复制"
+    },
+    {
+      "name": "error_ws_failed",
+      "value": "与电脑端的连接失败"
+    },
+    {
+      "name": "permission_label",
+      "value": "权限级别"
+    },
+    {
+      "name": "permission_ask",
+      "value": "每次询问"
+    },
+    {
+      "name": "permission_safe",
+      "value": "只读自动"
+    },
+    {
+      "name": "permission_all",
+      "value": "全部允许"
+    },
+    {
+      "name": "permission_hint_ask",
+      "value": "每条审批都要你在手机上点确认。人不在手机旁时任务会卡住等超时。"
+    },
+    {
+      "name": "permission_hint_safe",
+      "value": "读文件、搜索、联网查询直接放行；写文件、跑命令仍然问你。"
+    },
+    {
+      "name": "permission_hint_all",
+      "value": "全部直接放行，包括在你电脑上写文件和执行命令。只在自己信任的网络里开。"
+    },
+    {
+      "name": "login_title",
+      "value": "Agents Anywhere"
+    },
+    {
+      "name": "login_subtitle",
+      "value": "手机远程管理电脑上的 AI Agent 会话"
+    },
+    {
+      "name": "login_cloud",
+      "value": "登录 Agents Anywhere Cloud"
+    },
+    {
+      "name": "login_or",
+      "value": "或"
+    },
+    {
+      "name": "login_self_host",
+      "value": "自建服务地址"
+    },
+    {
+      "name": "login_placeholder",
+      "value": "https://your-server.example.com"
+    },
+    {
+      "name": "login_connect",
+      "value": "连接"
+    },
+    {
+      "name": "login_connecting",
+      "value": "检查中…"
+    },
+    {
+      "name": "login_web_title",
+      "value": "登录"
+    },
+    {
+      "name": "login_hint",
+      "value": "登录后可查看账号下的设备、项目和会话。Agent 跑在你的电脑上，手机负责查看进度、发指令和审批。"
+    },
+    {
+      "name": "home_title",
+      "value": "工作台"
+    },
+    {
+      "name": "home_online",
+      "value": "在线"
+    },
+    {
+      "name": "home_offline",
+      "value": "离线"
+    },
+    {
+      "name": "home_no_device",
+      "value": "还没有连接任何设备"
+    },
+    {
+      "name": "home_no_device_hint",
+      "value": "在电脑上安装桌面端或运行 Connector 并完成配对，这里就会出现。"
+    },
+    {
+      "name": "home_no_session",
+      "value": "这个项目下还没有会话"
+    },
+    {
+      "name": "home_archived",
+      "value": "归档"
+    },
+    {
+      "name": "home_active",
+      "value": "进行中"
+    },
+    {
+      "name": "home_pick_device",
+      "value": "选择设备"
+    },
+    {
+      "name": "session_running",
+      "value": "执行中"
+    },
+    {
+      "name": "session_idle",
+      "value": "空闲"
+    },
+    {
+      "name": "session_waiting_approval",
+      "value": "等待审批"
+    },
+    {
+      "name": "session_error",
+      "value": "出错了"
+    },
+    {
+      "name": "timeline_loading",
+      "value": "正在读取会话…"
+    },
+    {
+      "name": "timeline_empty",
+      "value": "还没有消息，发一条开始吧"
+    },
+    {
+      "name": "timeline_load_earlier",
+      "value": "加载更早的消息"
+    },
+    {
+      "name": "composer_mode_send",
+      "value": "发送"
+    },
+    {
+      "name": "composer_mode_steer",
+      "value": "插话"
+    },
+    {
+      "name": "composer_attach",
+      "value": "图片 / 文件"
+    },
+    {
+      "name": "composer_uploading",
+      "value": "上传中…"
+    },
+    {
+      "name": "notice_title",
+      "value": "需要你的确认"
+    },
+    {
+      "name": "notice_approve",
+      "value": "同意"
+    },
+    {
+      "name": "notice_reject",
+      "value": "拒绝"
+    },
+    {
+      "name": "notice_processing",
+      "value": "提交中…"
+    },
+    {
+      "name": "settings_title",
+      "value": "设置"
+    },
+    {
+      "name": "settings_account",
+      "value": "账号"
+    },
+    {
+      "name": "settings_server",
+      "value": "服务地址"
+    },
+    {
+      "name": "settings_sign_out",
+      "value": "退出登录"
+    },
+    {
+      "name": "settings_about",
+      "value": "关于"
+    },
+    {
+      "name": "settings_about_hint",
+      "value": "Agents Anywhere 鸿蒙客户端 · 会话在电脑上执行，手机只做查看与审批。"
+    },
+    {
+      "name": "action_archive",
+      "value": "归档会话"
+    },
+    {
+      "name": "action_unarchive",
+      "value": "取消归档"
+    },
+    {
+      "name": "action_refresh",
+      "value": "刷新"
+    },
+    {
+      "name": "action_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "status_reconnecting",
+      "value": "重连中…"
+    },
+    {
+      "name": "error_prefix",
+      "value": "出错了"
+    },
+    {
+      "name": "terminal_title",
+      "value": "终端"
+    },
+    {
+      "name": "terminal_new",
+      "value": "新建终端"
+    },
+    {
+      "name": "terminal_input",
+      "value": "输入命令…"
+    },
+    {
+      "name": "terminal_empty",
+      "value": "还没有终端，新建一个吧"
+    },
+    {
+      "name": "files_title",
+      "value": "文件"
+    },
+    {
+      "name": "files_empty",
+      "value": "这个目录是空的"
+    },
+    {
+      "name": "role_agent",
+      "value": "Agent"
+    },
+    {
+      "name": "block_command",
+      "value": "命令"
+    },
+    {
+      "name": "block_changes",
+      "value": "文件变更"
+    },
+    {
+      "name": "block_artifact",
+      "value": "产物"
+    },
+    {
+      "name": "block_tool",
+      "value": "工具调用"
+    },
+    {
+      "name": "tool_running",
+      "value": "执行中…"
+    },
+    {
+      "name": "brand_wordmark",
+      "value": "Agents Anywhere"
+    },
+    {
+      "name": "home_device",
+      "value": "设备"
+    },
+    {
+      "name": "home_devices",
+      "value": "设备"
+    },
+    {
+      "name": "home_projects",
+      "value": "项目"
+    },
+    {
+      "name": "home_ungrouped",
+      "value": "未分组"
+    },
+    {
+      "name": "home_search",
+      "value": "搜索会话…"
+    },
+    {
+      "name": "session_created",
+      "value": "会话已创建"
+    },
+    {
+      "name": "new_session_title",
+      "value": "新建会话"
+    },
+    {
+      "name": "new_session_prompt",
+      "value": "第一条指令"
+    },
+    {
+      "name": "new_session_runtime",
+      "value": "运行时"
+    },
+    {
+      "name": "new_session_project",
+      "value": "项目"
+    },
+    {
+      "name": "new_session_create",
+      "value": "创建并发送"
+    },
+    {
+      "name": "settings_appearance",
+      "value": "外观"
+    },
+    {
+      "name": "appearance_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "appearance_light",
+      "value": "浅色"
+    },
+    {
+      "name": "appearance_dark",
+      "value": "深色"
+    },
+    {
+      "name": "action_expand",
+      "value": "展开"
+    },
+    {
+      "name": "action_collapse",
+      "value": "收起"
+    },
+    {
+      "name": "session_detail_files",
+      "value": "文件与终端"
+    },
+    {
+      "name": "login_continue",
+      "value": "继续使用"
+    },
+    {
+      "name": "login_self_host_entry",
+      "value": "自建服务地址"
+    },
+    {
+      "name": "composer_placeholder_readonly",
+      "value": "只读模式 - 开启接管后可发送消息"
+    },
+    {
+      "name": "takeover_enable",
+      "value": "开启接管"
+    },
+    {
+      "name": "takeover_disable",
+      "value": "关闭接管"
+    },
+    {
+      "name": "takeover_enable_title",
+      "value": "开启接管？"
+    },
+    {
+      "name": "takeover_enable_message",
+      "value": "开启后你可以在这个会话里发送消息。如果同时在电脑端操作同一会话，可能出现意料外的结果。"
+    },
+    {
+      "name": "takeover_disable_title",
+      "value": "关闭接管？"
+    },
+    {
+      "name": "takeover_disable_message",
+      "value": "关闭后会话回到只读模式，无法继续发送消息。"
+    },
+    {
+      "name": "takeover_banner",
+      "value": "只读模式，开启接管后才能发送消息"
+    }
+  ]
+}

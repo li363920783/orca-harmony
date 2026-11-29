@@ -1,0 +1,10 @@
+{
+  "backup": [
+    {
+      "name": "preferences",
+      "parameters": [
+        "orca_shell"
+      ]
+    }
+  ]
+}

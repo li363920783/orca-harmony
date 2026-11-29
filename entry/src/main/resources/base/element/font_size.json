@@ -1,0 +1,152 @@
+{
+  "float": [
+    {
+      "name": "font_wordmark_login",
+      "value": "42fp"
+    },
+    {
+      "name": "font_wordmark_home",
+      "value": "31fp"
+    },
+    {
+      "name": "font_login_title",
+      "value": "24fp"
+    },
+    {
+      "name": "font_dialog_title",
+      "value": "18fp"
+    },
+    {
+      "name": "font_message_user",
+      "value": "16.5fp"
+    },
+    {
+      "name": "font_markdown",
+      "value": "17fp"
+    },
+    {
+      "name": "font_markdown_compact",
+      "value": "14fp"
+    },
+    {
+      "name": "font_button",
+      "value": "16fp"
+    },
+    {
+      "name": "font_header_title",
+      "value": "15.5fp"
+    },
+    {
+      "name": "font_list_title",
+      "value": "15fp"
+    },
+    {
+      "name": "font_flat_session_title",
+      "value": "16fp"
+    },
+    {
+      "name": "font_section_header",
+      "value": "13.2fp"
+    },
+    {
+      "name": "font_tool_mono",
+      "value": "13fp"
+    },
+    {
+      "name": "font_error_bar",
+      "value": "13.5fp"
+    },
+    {
+      "name": "font_caption",
+      "value": "12fp"
+    },
+    {
+      "name": "font_pill",
+      "value": "11fp"
+    },
+    {
+      "name": "font_timestamp",
+      "value": "10.8fp"
+    },
+    {
+      "name": "font_composer",
+      "value": "16fp"
+    },
+    {
+      "name": "font_row_subtitle",
+      "value": "11.2fp"
+    },
+    {
+      "name": "font_notice_title",
+      "value": "14fp"
+    },
+    {
+      "name": "font_notice_body",
+      "value": "13fp"
+    },
+    {
+      "name": "font_notice_action",
+      "value": "12fp"
+    },
+    {
+      "name": "font_badge",
+      "value": "12.5fp"
+    },
+    {
+      "name": "font_body",
+      "value": "16fp"
+    },
+    {
+      "name": "font_body_small",
+      "value": "15fp"
+    },
+    {
+      "name": "font_label",
+      "value": "13fp"
+    },
+    {
+      "name": "font_micro",
+      "value": "11fp"
+    },
+    {
+      "name": "line_markdown",
+      "value": "27vp"
+    },
+    {
+      "name": "line_user_bubble",
+      "value": "24vp"
+    },
+    {
+      "name": "line_compact",
+      "value": "21vp"
+    },
+    {
+      "name": "line_tight",
+      "value": "18vp"
+    },
+    {
+      "name": "line_body",
+      "value": "24vp"
+    },
+    {
+      "name": "font_title_section",
+      "value": "18fp"
+    },
+    {
+      "name": "font_title_page",
+      "value": "19fp"
+    },
+    {
+      "name": "font_title_card",
+      "value": "16fp"
+    },
+    {
+      "name": "font_eyebrow",
+      "value": "10fp"
+    },
+    {
+      "name": "font_title_hero",
+      "value": "31fp"
+    }
+  ]
+}

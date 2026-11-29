@@ -1,0 +1,188 @@
+{
+  "color": [
+    {
+      "name": "canvas",
+      "value": "#FDFCFB"
+    },
+    {
+      "name": "raised",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "dialog",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "on_raised",
+      "value": "#111111"
+    },
+    {
+      "name": "subtle",
+      "value": "#F1F0ED"
+    },
+    {
+      "name": "matched_account",
+      "value": "#F6F6F3"
+    },
+    {
+      "name": "tab_selected",
+      "value": "#ECECE9"
+    },
+    {
+      "name": "ink",
+      "value": "#0A0A0B"
+    },
+    {
+      "name": "ink_soft",
+      "value": "#2B2B2B"
+    },
+    {
+      "name": "muted",
+      "value": "#777777"
+    },
+    {
+      "name": "faint",
+      "value": "#AAA8A2"
+    },
+    {
+      "name": "on_subtle_text",
+      "value": "#2F302D"
+    },
+    {
+      "name": "muted_alt",
+      "value": "#A1A1AA"
+    },
+    {
+      "name": "border",
+      "value": "#E7E5E0"
+    },
+    {
+      "name": "card_border",
+      "value": "#E7E6E2"
+    },
+    {
+      "name": "divider",
+      "value": "#E9E8E5"
+    },
+    {
+      "name": "header_border",
+      "value": "#E8E5DE"
+    },
+    {
+      "name": "input_border",
+      "value": "#EFEDE9"
+    },
+    {
+      "name": "code_border",
+      "value": "#E4E1DB"
+    },
+    {
+      "name": "primary_action",
+      "value": "#0A0A0B"
+    },
+    {
+      "name": "on_primary_action",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "secondary_action",
+      "value": "#F3F3F3"
+    },
+    {
+      "name": "secondary_border",
+      "value": "#0A0A0B"
+    },
+    {
+      "name": "login_button",
+      "value": "#E5E5E5"
+    },
+    {
+      "name": "on_login_button",
+      "value": "#171717"
+    },
+    {
+      "name": "error_surface",
+      "value": "#FFF4F4"
+    },
+    {
+      "name": "error_border",
+      "value": "#F4C7C7"
+    },
+    {
+      "name": "error_text",
+      "value": "#B42318"
+    },
+    {
+      "name": "error_icon",
+      "value": "#B42318"
+    },
+    {
+      "name": "danger",
+      "value": "#EF4444"
+    },
+    {
+      "name": "running",
+      "value": "#10B981"
+    },
+    {
+      "name": "transitioning",
+      "value": "#3B82F6"
+    },
+    {
+      "name": "active_dot",
+      "value": "#F59E0B"
+    },
+    {
+      "name": "notice_warning",
+      "value": "#D97706"
+    },
+    {
+      "name": "notice_success",
+      "value": "#16A34A"
+    },
+    {
+      "name": "session_accent",
+      "value": "#18866A"
+    },
+    {
+      "name": "session_accent_text",
+      "value": "#146B56"
+    },
+    {
+      "name": "toast_ring",
+      "value": "#4CAF50"
+    },
+    {
+      "name": "bubble",
+      "value": "#F1F0ED"
+    },
+    {
+      "name": "bubble_text",
+      "value": "#242522"
+    },
+    {
+      "name": "tool_surface",
+      "value": "#14F1F0ED"
+    },
+    {
+      "name": "code_surface",
+      "value": "#B8FFFFFF"
+    },
+    {
+      "name": "pill_neutral",
+      "value": "#E4E2DD"
+    },
+    {
+      "name": "pill_neutral_text",
+      "value": "#6F6E69"
+    },
+    {
+      "name": "shadow",
+      "value": "#22000000"
+    },
+    {
+      "name": "start_window_background",
+      "value": "#FFFDFCFB"
+    }
+  ]
+}

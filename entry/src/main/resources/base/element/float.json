@@ -1,0 +1,224 @@
+{
+  "float": [
+    {
+      "name": "space_page",
+      "value": "18vp"
+    },
+    {
+      "name": "space_timeline",
+      "value": "20vp"
+    },
+    {
+      "name": "space_dialog",
+      "value": "22vp"
+    },
+    {
+      "name": "space_login",
+      "value": "32vp"
+    },
+    {
+      "name": "space_section",
+      "value": "15vp"
+    },
+    {
+      "name": "space_card",
+      "value": "16vp"
+    },
+    {
+      "name": "space_tight",
+      "value": "10vp"
+    },
+    {
+      "name": "space_row",
+      "value": "16vp"
+    },
+    {
+      "name": "space_inline",
+      "value": "7vp"
+    },
+    {
+      "name": "space_login_top",
+      "value": "104vp"
+    },
+    {
+      "name": "radius_bubble",
+      "value": "22vp"
+    },
+    {
+      "name": "radius_composer",
+      "value": "22vp"
+    },
+    {
+      "name": "radius_dialog",
+      "value": "26vp"
+    },
+    {
+      "name": "radius_card",
+      "value": "18vp"
+    },
+    {
+      "name": "radius_sheet",
+      "value": "28vp"
+    },
+    {
+      "name": "radius_login_field",
+      "value": "17vp"
+    },
+    {
+      "name": "radius_button",
+      "value": "16vp"
+    },
+    {
+      "name": "radius_tool",
+      "value": "8vp"
+    },
+    {
+      "name": "radius_tool_card",
+      "value": "14vp"
+    },
+    {
+      "name": "radius_code",
+      "value": "14vp"
+    },
+    {
+      "name": "radius_chip",
+      "value": "12vp"
+    },
+    {
+      "name": "radius_pill",
+      "value": "20vp"
+    },
+    {
+      "name": "size_topbar_home",
+      "value": "46vp"
+    },
+    {
+      "name": "size_topbar_detail",
+      "value": "58vp"
+    },
+    {
+      "name": "size_avatar",
+      "value": "42vp"
+    },
+    {
+      "name": "size_icon_button",
+      "value": "42vp"
+    },
+    {
+      "name": "size_icon_button_lg",
+      "value": "44vp"
+    },
+    {
+      "name": "size_icon_button_md",
+      "value": "38vp"
+    },
+    {
+      "name": "size_icon_button_sm",
+      "value": "36vp"
+    },
+    {
+      "name": "size_row_session",
+      "value": "66vp"
+    },
+    {
+      "name": "size_row_session_indent",
+      "value": "44vp"
+    },
+    {
+      "name": "size_row_project",
+      "value": "56vp"
+    },
+    {
+      "name": "size_section_header",
+      "value": "44vp"
+    },
+    {
+      "name": "size_tab_pill",
+      "value": "34vp"
+    },
+    {
+      "name": "size_fab",
+      "value": "54vp"
+    },
+    {
+      "name": "size_button_primary",
+      "value": "54vp"
+    },
+    {
+      "name": "size_button_dialog",
+      "value": "50vp"
+    },
+    {
+      "name": "size_button_login",
+      "value": "56vp"
+    },
+    {
+      "name": "size_field_login",
+      "value": "62vp"
+    },
+    {
+      "name": "size_field_height",
+      "value": "46vp"
+    },
+    {
+      "name": "size_composer_min",
+      "value": "104vp"
+    },
+    {
+      "name": "size_composer_max",
+      "value": "218vp"
+    },
+    {
+      "name": "size_send_button",
+      "value": "34vp"
+    },
+    {
+      "name": "size_attach_button",
+      "value": "30vp"
+    },
+    {
+      "name": "size_notice_action",
+      "value": "32vp"
+    },
+    {
+      "name": "size_notice_action_min",
+      "value": "34vp"
+    },
+    {
+      "name": "size_status_ring",
+      "value": "20vp"
+    },
+    {
+      "name": "size_dot",
+      "value": "9vp"
+    },
+    {
+      "name": "size_dot_small",
+      "value": "7vp"
+    },
+    {
+      "name": "size_tool_icon",
+      "value": "16vp"
+    },
+    {
+      "name": "size_tool_row",
+      "value": "34vp"
+    },
+    {
+      "name": "size_border",
+      "value": "1vp"
+    },
+    {
+      "name": "size_nav_height",
+      "value": "50vp"
+    },
+    {
+      "name": "sidebar_width_percent",
+      "value": "84%"
+    },
+    {
+      "name": "bubble_max_width",
+      "value": "78%"
+    }
+  ]
+}
