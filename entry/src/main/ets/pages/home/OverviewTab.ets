@@ -49,6 +49,7 @@ export struct OverviewTab {
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onNewWorkspace: () => void = (): void => {};
+  @Event onOpenTasks: () => void = (): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
   /** Status-bar height in vp, handed down from the window insets. */
   @Param topInset: number = 0;
@@ -175,6 +176,40 @@ export struct OverviewTab {
   }
 
   @Builder
+  taskLine() {
+    Row({ space: 12 }) {
+      Stack() {
+        Text('☑')
+          .fontSize(17)
+          .fontColor($r('app.color.ink_soft'))
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
+      Column({ space: 2 }) {
+        Text('Linear 任务')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+        Text('团队、问题列表、详情与评论')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('app.color.faint')])
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 62 })
+    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+    .onClick((): void => { this.onOpenTasks(); })
+  }
+
+  @Builder
   newRow() {
     Row({ space: 10 }) {
       Stack() {
@@ -226,6 +261,8 @@ export struct OverviewTab {
             }
             this.sectionTitle('电脑', 1)
             this.computerLine()
+            this.sectionTitle('任务', 1)
+            this.taskLine()
             this.newRow()
           }
           .width('100%')
