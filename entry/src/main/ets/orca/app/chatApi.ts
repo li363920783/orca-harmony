@@ -32,7 +32,7 @@ export class ChatFrame {
   error: string = '';
 }
 
-interface WireBlock {
+export interface WireBlock {
   type?: string;
   text?: string;
   name?: string;
@@ -41,7 +41,7 @@ interface WireBlock {
   isError?: boolean;
 }
 
-interface WireMessage {
+export interface WireMessage {
   id?: string;
   role?: string;
   timestamp?: number | null;
@@ -361,17 +361,33 @@ function fingerprint(sessionId: string, body: SendBody): string {
   return hex;
 }
 
-/** Continue the session: read the fence, then send the fenced mutation. */
+/** Host format: /^(\d{13})-[0-9a-f]{32}$/ (agent-session-host-authority.ts); anything else is
+ *  refused as agent_session_operation_invalid / operationIdInvalid before the send even runs. */
+function newOperationId(): string {
+  let suffix: string = '';
+  for (let i = 0; i < 4; i++) {
+    let part = Math.floor(Math.random() * 0xffffffff).toString(16);
+    while (part.length < 8) {
+      part = '0' + part;
+    }
+    suffix += part;
+  }
+  return Date.now().toString() + '-' + suffix;
+}
+
+/** Continue the session: reuse the read path's snapshot fence, else read one before the mutation. */
 export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
-  text: string): Promise<SendOutcome> {
+  text: string, cachedFence: number = 0): Promise<SendOutcome> {
   const outcome = new SendOutcome();
-  let fence: number = 0;
-  try {
-    fence = await readFence(client, sessionId);
-  } catch (err) {
-    outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
-    hilog.error(DOMAIN, TAG, 'agentSession.send: fence unavailable: %{public}s', outcome.message);
-    return outcome;
+  let fence: number = cachedFence;
+  if (fence <= 0) {
+    try {
+      fence = await readFence(client, sessionId);
+    } catch (err) {
+      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      hilog.error(DOMAIN, TAG, 'agentSession.send: fence unavailable: %{public}s', outcome.message);
+      return outcome;
+    }
   }
   const body = new SendBody();
   const block = new SendBodyBlock();
@@ -379,7 +395,7 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   body.blocks.push(block);
   const params = new SendParams();
   params.envelope.sessionId = sessionId;
-  params.envelope.clientOperationId = 'native-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+  params.envelope.clientOperationId = newOperationId();
   params.envelope.expectedRuntimeFence = fence;
   params.envelope.payloadFingerprint = fingerprint(sessionId, body);
   params.body = body;

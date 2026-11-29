@@ -2,6 +2,7 @@ import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
 import { ChatFrame, ChatMessageView, SendOutcome, sendAgentMessage, subscribeNativeChat, unsubscribeNativeChat } from '../orca/app/chatApi';
+import { closeStructuredSession, StructuredEvent, StructuredItem, subscribeStructuredSession } from '../orca/app/structuredChat';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING } from '../orca/ui/Chrome';
 
 // Imported by Index.ets (destination 'chat'). History: nativeChat.readSession one-shot fast paint;
@@ -49,16 +50,33 @@ export struct ChatPage {
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
   private subscriptionId: string = '';
+  /** Structured sessions: write fence from the read snapshot, refreshed by live frames. */
+  private fence: number = 0;
+  private itemOrder: string[] = [];
+  private itemViews: Map<string, ChatMessageView[]> = new Map();
 
   aboutToAppear(): void {
     this.load();
   }
 
   aboutToDisappear(): void {
-    if (this.streamId.length > 0) {
-      unsubscribeNativeChat(this.service.rpcClient(), this.streamId);
-      this.streamId = '';
+    if (this.streamId.length === 0) {
+      return;
     }
+    const id = this.streamId;
+    this.streamId = '';
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.isStructured()) {
+      closeStructuredSession(this.service.rpcClient(), this.session.sessionId, id);
+    } else {
+      unsubscribeNativeChat(this.service.rpcClient(), id);
+    }
+  }
+
+  private isStructured(): boolean {
+    return this.session.state === 'structured';
   }
 
   private async load(): Promise<void> {
@@ -77,9 +95,22 @@ export struct ChatPage {
   }
 
   private async readHistory(): Promise<void> {
+    const structured = this.isStructured();
     try {
       const snapshot: ChatSnapshot = await this.service.readChat(
-        this.session.agent, this.session.sessionId, this.session.transcriptPath);
+        this.session.agent, this.session.sessionId, this.session.transcriptPath, structured);
+      if (structured) {
+        this.fence = snapshot.fence;
+        this.itemOrder = [];
+        this.itemViews = new Map();
+        for (let i = 0; i < snapshot.items.length; i++) {
+          this.upsertItem(snapshot.items[i]);
+        }
+        this.rebuildMessages();
+        this.statusText = this.messages.length > 0 ? '' : '暂无消息';
+        this.scrollToBottom();
+        return;
+      }
       const lines: ChatLine[] = snapshot.lines;
       const rows: ChatMessageView[] = [];
       for (let i = 0; i < lines.length; i++) {
@@ -103,9 +134,19 @@ export struct ChatPage {
   }
 
   private subscribe(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
     const client = this.service.rpcClient();
-    this.subscriptionId = 'native-chat-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
     try {
+      if (this.isStructured()) {
+        this.streamId = subscribeStructuredSession(client, this.session.sessionId,
+          (event: StructuredEvent): void => { this.onStructuredEvent(event); });
+        this.live = true;
+        hilog.info(DOMAIN, TAG, 'agentSession.subscribe opened for %{public}s', this.session.sessionId);
+        return;
+      }
+      this.subscriptionId = 'native-chat-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
       this.streamId = subscribeNativeChat(client, this.session.agent, this.session.sessionId,
         this.session.transcriptPath, this.subscriptionId,
         (frame: ChatFrame): void => { this.onFrame(frame); });
@@ -113,8 +154,55 @@ export struct ChatPage {
       hilog.info(DOMAIN, TAG, 'nativeChat.subscribe opened %{public}s', this.subscriptionId);
     } catch (err) {
       this.live = false;
-      hilog.warn(DOMAIN, TAG, 'nativeChat.subscribe unavailable');
+      hilog.warn(DOMAIN, TAG, 'session subscribe unavailable');
     }
+  }
+
+  /** Structured stream: snapshot/reset replace the page; batches upsert rows by itemId. */
+  private onStructuredEvent(event: StructuredEvent): void {
+    if (event.type === 'error') {
+      this.live = false;
+      this.statusText = '';
+      this.errorText = '实时推送中断：' + (event.error.length > 0 ? event.error : '未知错误');
+      return;
+    }
+    if (event.type === 'end') {
+      this.live = false;
+      this.statusText = '实时推送已结束';
+      return;
+    }
+    if (event.fence > 0) {
+      this.fence = event.fence;
+    }
+    const replacing = event.type === 'snapshot' || event.type === 'reset';
+    if (replacing) {
+      this.itemOrder = [];
+      this.itemViews = new Map();
+      this.statusText = '';
+    }
+    for (let i = 0; i < event.items.length; i++) {
+      this.upsertItem(event.items[i]);
+    }
+    this.rebuildMessages();
+    this.scrollToBottom();
+  }
+
+  private upsertItem(item: StructuredItem): void {
+    if (!this.itemViews.has(item.id)) {
+      this.itemOrder.push(item.id);
+    }
+    this.itemViews.set(item.id, item.views);
+  }
+
+  private rebuildMessages(): void {
+    const merged: ChatMessageView[] = [];
+    for (let i = 0; i < this.itemOrder.length; i++) {
+      const rows = this.itemViews.get(this.itemOrder[i]);
+      if (rows !== undefined) {
+        merged.push(...rows);
+      }
+    }
+    this.messages = merged;
   }
 
   private onFrame(frame: ChatFrame): void {
@@ -166,7 +254,7 @@ export struct ChatPage {
     this.sending = true;
     this.errorText = '';
     const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(),
-      this.session.sessionId, text);
+      this.session.sessionId, text, this.fence);
     this.sending = false;
     if (outcome.ok) {
       this.input = '';

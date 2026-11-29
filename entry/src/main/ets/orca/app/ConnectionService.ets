@@ -1,5 +1,7 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { declareClientCapabilities } from './Capabilities';
+import { nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import {
@@ -244,6 +246,9 @@ export class ChatLine {
 export class ChatSnapshot {
   lines: ChatLine[] = [];
   hasMore: boolean = false;
+  /** Structured sessions: journal rows keyed by itemId, plus the write fence. */
+  items: StructuredItem[] = [];
+  fence: number = 0;
 }
 
 export class ConnectResult {
@@ -308,6 +313,8 @@ export class ConnectionService {
     this.linking = true;
 
     await client.connect();
+    // Advertise before any read: the host decides structured-session access from this list.
+    await declareClientCapabilities(client);
     hilog.info(DOMAIN, TAG, 'handshake done, transcript=%{public}s',
       client.transcriptHashBase64.substring(0, 12));
 
@@ -400,7 +407,11 @@ export class ConnectionService {
     return out;
   }
 
-  async readChat(agent: string, sessionId: string, transcriptPath: string): Promise<ChatSnapshot> {
+  async readChat(agent: string, sessionId: string, transcriptPath: string,
+    structured: boolean): Promise<ChatSnapshot> {
+    if (structured) {
+      return await this.readStructuredChat(sessionId);
+    }
     const client = this.requireClient();
     const params = new ChatReadParams();
     params.agent = agent;
@@ -430,6 +441,21 @@ export class ConnectionService {
       }
     }
     hilog.info(DOMAIN, TAG, 'nativeChat.readSession ok, %{public}d messages', snapshot.lines.length);
+    return snapshot;
+  }
+
+  /** Structured sessions read through a host-journal snapshot (hold + subscribe), not a transcript file. */
+  private async readStructuredChat(sessionId: string): Promise<ChatSnapshot> {
+    const client = this.requireClient();
+    const read = await openStructuredSession(client, sessionId, nextHolderId());
+    if (!read.ok) {
+      throw new Error(read.error);
+    }
+    const snapshot = new ChatSnapshot();
+    snapshot.fence = read.fence;
+    snapshot.items = read.items;
+    hilog.info(DOMAIN, TAG, 'agentSession snapshot ok, %{public}d items fence=%{public}d',
+      read.items.length, read.fence);
     return snapshot;
   }
 
