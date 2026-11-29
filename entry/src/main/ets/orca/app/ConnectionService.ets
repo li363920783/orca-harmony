@@ -189,11 +189,12 @@ class ChatReadParams {
 
 class WorktreeCreateParams {
   repo: string = '';
-  baseBranch: string | undefined = 'main';
+  name: string | undefined = undefined;
   displayName: string | undefined = undefined;
   setupDecision: string = 'skip';
   runHooks: boolean = false;
   activate: boolean = false;
+  clientMutationId: string = '';
 }
 
 class WorktreeRemoveParams {
@@ -322,7 +323,9 @@ export class ConnectionService {
   /** Re-reads the workspace list without redoing the handshake. */
   async refresh(): Promise<WorkspaceRow[]> {
     const client = this.requireClient();
-    return this.fetchRows(client);
+    const rows = await this.fetchRows(client);
+    hilog.info(DOMAIN, TAG, 'refresh ok, %{public}d workspaces', rows.length);
+    return rows;
   }
 
   async listTerminals(id: string): Promise<TerminalInfo[]> {
@@ -485,6 +488,7 @@ export class ConnectionService {
 
   async sendTerminal(handle: string, text: string, enter: boolean): Promise<void> {
     const client = this.requireClient();
+    hilog.info(DOMAIN, TAG, 'terminal.send len=%{public}d enter=%{public}s', text.length, enter ? 'y' : 'n');
     const params = new TerminalSendParams();
     params.terminal = handle;
     params.text = text;
@@ -495,11 +499,24 @@ export class ConnectionService {
   async createWorkspace(repoId: string, name: string): Promise<void> {
     const client = this.requireClient();
     const params = new WorktreeCreateParams();
-    params.repo = repoId;
+    // The host resolves repos by selector, not by bare id (mobile goldens send `id:<repo>`).
+    params.repo = 'id:' + repoId;
+    params.clientMutationId = 'native-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
     if (name.length > 0) {
+      params.name = name;
       params.displayName = name;
+    } else {
+      // The host rejects an empty name; the desktop generator is not reachable over this RPC.
+      params.name = 'phone-' + Date.now().toString().slice(-6);
+      params.displayName = params.name;
     }
-    await client.call<Object>('worktree.create', params);
+    try {
+      await client.call<Object>('worktree.create', params);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown';
+      hilog.error(DOMAIN, TAG, 'worktree.create failed: %{public}s', message);
+      throw new Error(message);
+    }
     hilog.info(DOMAIN, TAG, 'worktree.create ok for %{public}s', repoId);
   }
 

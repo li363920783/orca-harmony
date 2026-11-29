@@ -13,6 +13,7 @@ export struct WorkspaceDetail {
   @Event onOpenChat: (session: AgentSession) => void = (session: AgentSession): void => {};
   @Event onRefresh: () => void = (): void => {};
   @Event onDelete: () => void = (): void => {};
+  @Event onBack: () => void = (): void => {};
 
   @Local deleteArmed: boolean = false;
   @Local pressed: string = '';
@@ -34,15 +35,16 @@ export struct WorkspaceDetail {
     .width('100%')
   }
 
+  /** Count read inside the builder: ArkUI does not re-run a @Builder for a changed primitive param. */
   @Builder
-  sectionTitle(title: string, count: number) {
+  sectionTitle(title: string, countAgents: boolean) {
     Row() {
       Text(title)
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.muted'))
         .layoutWeight(1)
-      Text(count + '')
+      Text((countAgents ? this.sessions.length : this.terminals.length) + '')
         .fontSize(12)
         .fontColor($r('app.color.faint'))
     }
@@ -161,8 +163,31 @@ export struct WorkspaceDetail {
   }
 
   build() {
-    Scroll() {
-      Column({ space: 12 }) {
+    Column() {
+      Row({ space: 10 }) {
+        Button('‹')
+          .width(38)
+          .height(38)
+          .fontSize(22)
+          .fontColor($r('app.color.ink'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(19)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .onClick((): void => {
+            this.onBack();
+          })
+        Text('工作区详情')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 62, bottom: 6 })
+
+      Scroll() {
+        Column({ space: 12 }) {
         this.headerCard()
         if (this.loading) {
           Row({ space: 8 }) {
@@ -181,14 +206,14 @@ export struct WorkspaceDetail {
             .borderRadius(14)
             .backgroundColor($r('app.color.error_surface'))
         }
-        this.sectionTitle('Agent 会话', this.sessions.length)
+        this.sectionTitle('Agent 会话', true)
         if (this.sessions.length === 0) {
           Text('暂无 Agent 会话').fontSize(12).fontColor($r('app.color.faint')).padding({ left: 6 })
         }
         ForEach(this.sessions, (session: AgentSession): void => {
           this.chatRow(session);
         }, (session: AgentSession): string => session.agent + '|' + session.sessionId)
-        this.sectionTitle('终端会话', this.terminals.length)
+        this.sectionTitle('终端会话', false)
         if (this.terminals.length === 0) {
           Text('暂无终端会话').fontSize(12).fontColor($r('app.color.faint')).padding({ left: 6 })
         }
@@ -221,10 +246,13 @@ export struct WorkspaceDetail {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
   }
 }

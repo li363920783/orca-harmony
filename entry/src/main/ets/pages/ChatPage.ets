@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
-import { GLASS_BLUR_THIN, glassSurface } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface } from '../orca/ui/Chrome';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -9,6 +9,7 @@ const TAG: string = 'OrcaNative';
 export struct ChatPage {
   @Param session: AgentSession = new AgentSession();
   @Param service: ConnectionService = new ConnectionService();
+  @Event onBack: () => void = (): void => {};
 
   @Local lines: ChatLine[] = [];
   @Local statusText: string = '正在读取会话…';
@@ -39,7 +40,9 @@ export struct ChatPage {
       this.lines = snapshot.lines;
       this.statusText = snapshot.lines.length > 0
         ? (snapshot.hasMore ? '仅显示最近 ' + snapshot.lines.length + ' 条' : '')
-        : '暂无消息';
+        : (this.session.state === 'structured'
+          ? '该会话由桌面端结构化托管，手机端暂无可读 transcript'
+          : '暂无消息');
       setTimeout((): void => {
         this.scroller.scrollEdge(Edge.Bottom);
       }, 60);
@@ -59,19 +62,29 @@ export struct ChatPage {
 
   build() {
     Column() {
-      Row({ space: 8 }) {
+      Row({ space: 10 }) {
+        Button('‹')
+          .width(38)
+          .height(38)
+          .fontSize(22)
+          .fontColor($r('app.color.ink'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(19)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .onClick((): void => {
+            this.onBack();
+          })
         Text(this.session.title.length > 0 ? this.session.title : 'Agent 会话')
-          .fontSize(12)
-          .fontColor($r('app.color.muted'))
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.session.agent)
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 2, bottom: 8 })
+      .padding({ left: 16, right: 16, top: 62, bottom: 4 })
 
       if (this.errorText.length > 0) {
         Text(this.errorText)
@@ -137,6 +150,11 @@ export struct ChatPage {
       }
       .layoutWeight(1)
       .width('100%')
+      .margin({ left: 12, right: 12, bottom: 8 })
+      .borderRadius(24)
+      .backgroundBlurStyle(GLASS_BLUR)
+      .systemMaterial(glassSurface())
+      .border({ width: 1, color: $r('app.color.card_border') })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
     }

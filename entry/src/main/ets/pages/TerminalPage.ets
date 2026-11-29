@@ -22,6 +22,7 @@ export struct TerminalPage {
   @Param handle: string = '';
   @Param title: string = '';
   @Param service: ConnectionService = new ConnectionService();
+  @Event onBack: () => void = (): void => {};
 
   @Local output: string = '';
   @Local input: string = '';
@@ -111,6 +112,28 @@ export struct TerminalPage {
 
   build() {
     Column() {
+      Row({ space: 10 }) {
+        Button('‹')
+          .width(38)
+          .height(38)
+          .fontSize(22)
+          .fontColor($r('app.color.ink'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(19)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .onClick((): void => {
+            this.onBack();
+          })
+        Text(this.title.length > 0 ? this.title : '终端')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 62, bottom: 2 })
+
       Row({ space: 8 }) {
         Circle({ width: 8, height: 8 }).fill($r('app.color.running'))
         Text(this.statusText)
@@ -156,14 +179,11 @@ export struct TerminalPage {
       .justifyContent(FlexAlign.SpaceBetween)
 
       Row({ space: 8 }) {
-        TextInput({ text: this.input, placeholder: '发送命令到该终端' })
+        TextInput({ text: $$this.input, placeholder: '发送命令到该终端' })
           .layoutWeight(1)
           .height(44)
           .fontSize(13)
           .borderRadius(22)
-          .onChange((value: string): void => {
-            this.input = value;
-          })
           .onSubmit((): void => {
             this.send(this.input, true);
           })

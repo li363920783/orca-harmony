@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { curves } from '@kit.ArkUI';
+import { curves, uiMaterial } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigation, HdsNavigationTitleMode, HdsTabs, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { AgentSession, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
@@ -65,6 +65,9 @@ struct Index {
   private dropCount: number = 0;
 
   aboutToAppear(): void {
+    // Recorded so the report can say whether this device actually renders immersive material.
+    hilog.info(DOMAIN, TAG, 'uiMaterial supported=%{public}s level=%{public}d',
+      uiMaterial.isImmersiveMaterialSupported() ? 'true' : 'false', uiMaterial.getGlobalMaterialLevel());
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.store = new OfferStore(ctx);
     this.service.onDrop = (): void => { this.handleDrop(); };
@@ -299,35 +302,56 @@ struct Index {
   destination(name: string) {
     if (name === 'workspace') {
       NavDestination() {
-        WorkspaceDetail({
-          workspace: this.selected,
-          sessions: this.detailSessions,
-          terminals: this.detailTerminals,
-          loading: this.detailLoading,
-          errorText: this.detailError,
-          onOpenTerminal: (terminal: TerminalInfo): void => { this.openTerminal(terminal); },
-          onOpenChat: (session: AgentSession): void => { this.openChat(session); },
-          onRefresh: (): void => { this.openWorkspace(this.selected); },
-          onDelete: (): void => { this.deleteSelected(); }
-        })
+        Stack() {
+          OrcaBackdrop()
+          WorkspaceDetail({
+            workspace: this.selected,
+            sessions: this.detailSessions,
+            terminals: this.detailTerminals,
+            loading: this.detailLoading,
+            errorText: this.detailError,
+            onOpenTerminal: (terminal: TerminalInfo): void => { this.openTerminal(terminal); },
+            onOpenChat: (session: AgentSession): void => { this.openChat(session); },
+            onRefresh: (): void => { this.openWorkspace(this.selected); },
+            onDelete: (): void => { this.deleteSelected(); },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
       }
-      .title(this.selected.name)
+      .hideTitleBar(true)
       .backgroundColor(Color.Transparent)
     } else if (name === 'terminal') {
       NavDestination() {
-        TerminalPage({
-          handle: this.selectedTerminal.handle,
-          title: this.selectedTerminal.title,
-          service: this.service
-        })
+        Stack() {
+          OrcaBackdrop()
+          TerminalPage({
+            handle: this.selectedTerminal.handle,
+            title: this.selectedTerminal.title,
+            service: this.service,
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
       }
-      .title(this.selectedTerminal.title.length > 0 ? this.selectedTerminal.title : '终端')
+      .hideTitleBar(true)
       .backgroundColor(Color.Transparent)
     } else if (name === 'chat') {
       NavDestination() {
-        ChatPage({ session: this.selectedChat, service: this.service })
+        Stack() {
+          OrcaBackdrop()
+          ChatPage({
+            session: this.selectedChat,
+            service: this.service,
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
       }
-      .title(this.selectedChat.title.length > 0 ? this.selectedChat.title : '会话')
+      .hideTitleBar(true)
       .backgroundColor(Color.Transparent)
     }
   }
@@ -780,7 +804,13 @@ struct Index {
             .height(40)
             .color($r('app.color.ink'))
         } else if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
-          this.tabsView()
+          Column() {
+            this.tabsView()
+          }
+          .width('100%')
+          .height('100%')
+          // The HdsNavigation title bar floats over the body here; inset the tabs under it.
+          .padding({ top: 104 })
         } else {
           this.pairView()
         }
@@ -799,7 +829,7 @@ struct Index {
           mainTitle: this.activeTab === 1 && (this.status === STATUS_CONNECTED || this.rows.length > 0)
             ? '设置'
             : (this.status === STATUS_CONNECTED || this.rows.length > 0 ? '工作区' : 'Orca'),
-          subTitle: this.status === STATUS_CONNECTED ? this.endpoint : this.statusText()
+          subTitle: ''
         }
       },
       style: {
@@ -818,6 +848,7 @@ struct Index {
     .bindToScrollable([this.scroller])
     .hideBackButton(true)
     .titleMode(HdsNavigationTitleMode.FREE)
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    // Only the bottom floats over content: the top title bar keeps its own space so cards never slide under it.
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
   }
 }

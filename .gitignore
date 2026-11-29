@@ -13,3 +13,6 @@
 
 # AGC 配置：含密钥材料，且与应用签名绑定，不进版本库
 **/rawfile/agconnect-services.json
+# Local tooling / run evidence (large PNGs), keep on disk only
+.codegraph/
+docs/evidence/
