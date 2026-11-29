@@ -76,7 +76,7 @@ export struct ChatPage {
   }
 
   private isStructured(): boolean {
-    return this.session.state === 'structured';
+    return this.session.structured || this.session.state === 'structured';
   }
 
   private async load(): Promise<void> {

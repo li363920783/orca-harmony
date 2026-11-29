@@ -1,0 +1,186 @@
+/** Host rows as the phone keeps them: every field `worktree.ps` / `bots.*` sends, not a filtered subset. */
+
+/** `linkedPR` from RuntimeWorktreePsSummary. */
+export class LinkedPRInfo {
+  number: number = 0;
+  state: string = '';
+  title: string = '';
+  checksStatus: string = '';
+}
+
+/**
+ * One agent / sub-session row (RuntimeWorktreeAgentRow). `state` is the host's
+ * AGENT_STATUS_STATES value, kept verbatim: working | blocked | waiting | done.
+ */
+export class AgentSession {
+  paneKey: string = '';
+  parentPaneKey: string = '';
+  address: string = '';
+  orcaSessionId: string = '';
+  agent: string = '';
+  agentType: string = '';
+  state: string = '';
+  conversationName: string = '';
+  displayName: string = '';
+  conversationForked: boolean = false;
+  taskTitle: string = '';
+  prompt: string = '';
+  lastAssistantMessage: string = '';
+  toolName: string = '';
+  toolInput: string = '';
+  mainAgentState: string = '';
+  interrupted: boolean = false;
+  childCount: number = 0;
+  subagentCount: number = 0;
+  updatedAt: number = 0;
+  // Legacy fields other pages read.
+  sessionId: string = '';
+  transcriptPath: string = '';
+  title: string = '';
+  terminal: string = '';
+  /** True for ps agent rows: the chat is read through the structured journal, not `state`. */
+  structured: boolean = false;
+}
+
+/** RuntimeWorktreePsSummary, flattened with the facts a phone row draws. */
+export class WorkspaceRow {
+  id: string = '';
+  repoId: string = '';
+  repo: string = '';
+  path: string = '';
+  branch: string = '';
+  displayName: string = '';
+  workspaceKind: string = '';
+  hostId: string = '';
+  bot: string = '';
+  botHome: boolean = false;
+  isMainWorktree: boolean = false;
+  isPinned: boolean = false;
+  isArchived: boolean = false;
+  isActive: boolean = false;
+  unread: boolean = false;
+  parentWorktreeId: string = '';
+  childWorktreeIds: string[] = [];
+  lastActivityAt: number = 0;
+  lastOutputAt: number = 0;
+  preview: string = '';
+  comment: string = '';
+  status: string = '';
+  sidebarStatus: string = '';
+  workingMode: string = '';
+  liveTerminalCount: number = 0;
+  linkedPR: LinkedPRInfo | null = null;
+  linkedIssue: number = 0;
+  agents: AgentSession[] = [];
+  // Legacy fields (detail page, file browser, chat navigation).
+  name: string = '';
+  sessions: number = 0;
+}
+
+/** One bot as `bots.list` sends it, plus roster facts merged by the service. */
+export class BotRow {
+  id: string = '';
+  name: string = '';
+  agent: string = '';
+  avatar: string = '';
+  avatarColor: string = '#b3dbf4';
+  paused: boolean = false;
+  folder: string = '';
+  folderWorkspaceId: string = '';
+  specialty: string = '';
+  homeId: string = '';
+  needsYou: number = 0;
+  lastActivityAt: number = 0;
+  preview: string = '';
+  status: string = '';
+  /** Base64 PNG for `upload:<revision>` avatars, fetched lazily. */
+  png: string = '';
+  pngLoaded: boolean = false;
+}
+
+/** The `bots.list` answer as the phone keeps it. */
+export class BotsSnapshot {
+  bots: BotRow[] = [];
+  botsEnabled: boolean = false;
+  hideBotCreatedWorkspaces: boolean = false;
+}
+
+/** One roster entry (`bots.roster {withoutChats:true}`). */
+export class BotRosterEntry {
+  id: string = '';
+  name: string = '';
+  agent: string = '';
+  paused: boolean = false;
+  specialty: string = '';
+  linked: boolean = false;
+  self: boolean = false;
+}
+
+/** Workspaces of one repo; the project header draws the count, not the rows. */
+export class ProjectGroup {
+  repo: string = '';
+  repoId: string = '';
+  rows: WorkspaceRow[] = [];
+  children: WorkspaceRow[] = [];
+}
+
+const KNOWN_MAIN: string = '(main)';
+
+/** `refs/heads/feature/x` reads `feature/x`; a plain branch is returned untouched. */
+export function shortBranch(branch: string): string {
+  if (branch.indexOf('refs/heads/') === 0) {
+    return branch.substring('refs/heads/'.length);
+  }
+  return branch;
+}
+
+/** A row's title: display name, else the branch, else the repo. */
+export function rowTitle(row: WorkspaceRow): string {
+  if (row.displayName.length > 0 && row.displayName !== KNOWN_MAIN) {
+    return row.displayName;
+  }
+  if (row.displayName === KNOWN_MAIN) {
+    return 'main';
+  }
+  return shortBranch(row.branch).length > 0 ? shortBranch(row.branch) : row.repo;
+}
+
+export function rowSubtitle(row: WorkspaceRow): string {
+  if (row.workspaceKind === 'folder-workspace') {
+    return row.path;
+  }
+  return shortBranch(row.branch);
+}
+
+/** Chinese relative clock for list rows; 0 reads empty. */
+export function relativeTime(ms: number): string {
+  if (ms <= 0) {
+    return '';
+  }
+  const diff = Date.now() - ms;
+  if (diff < 60000) {
+    return '刚刚';
+  }
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 60) {
+    return minutes + ' 分钟前';
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return hours + ' 小时前';
+  }
+  const days = Math.floor(hours / 24);
+  if (days < 30) {
+    return days + ' 天前';
+  }
+  return Math.floor(days / 30) + ' 个月前';
+}
+
+/** Working rule shared by every status dot: only live work animates. */
+export function isBusyState(state: string): boolean {
+  return state === 'working' || state === 'waiting';
+}
+
+export function isEmptyId(id: string): boolean {
+  return id.length === 0;
+}

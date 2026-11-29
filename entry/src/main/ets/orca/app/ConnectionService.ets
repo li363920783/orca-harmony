@@ -14,6 +14,7 @@ import {
   TERMINAL_OP_SNAPSHOT_START
 } from '../protocol/terminalStream';
 import { WsAdapter } from '../platform/WsAdapter';
+import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
 import { runSelfTests } from '../core/selftest';
 
 const DOMAIN: number = 0x0000;
@@ -43,13 +44,42 @@ interface NativeChatIdentity {
   transcriptPath?: string;
 }
 
-interface AgentRow {
-  conversationName?: string;
-  displayName?: string;
-  agentType?: string;
-  state?: string;
-  orcaSessionId?: string;
+/** RuntimeWorktreeAgentRow; old hosts omit most of these. */
+interface AgentRowSource {
+  paneKey?: string;
+  parentPaneKey?: string | null;
   address?: string;
+  orcaSessionId?: string;
+  agentType?: string | null;
+  state?: string;
+  conversationName?: string;
+  conversationForked?: boolean;
+  displayName?: string | null;
+  taskTitle?: string | null;
+  prompt?: string;
+  lastAssistantMessage?: string | null;
+  toolName?: string | null;
+  toolInput?: string | null;
+  interrupted?: boolean;
+  mainAgent?: MainAgentSource | null;
+  subagents?: AgentChildSource[];
+  children?: AgentChildSource[];
+  updatedAt?: number;
+}
+
+interface MainAgentSource {
+  state?: string;
+}
+
+interface AgentChildSource {
+  paneKey?: string;
+}
+
+interface LinkedPRSource {
+  number?: number;
+  state?: string;
+  title?: string;
+  checksStatus?: string;
 }
 
 interface TabRecord {
@@ -78,15 +108,82 @@ interface TerminalInventory {
   terminals?: TerminalRecord[];
 }
 
+/** RuntimeWorktreePsSummary, fields the phone draws. */
 interface PsRow {
   worktreeId?: string;
   repoId?: string;
-  branch?: string;
-  status?: string;
-  displayName?: string;
   repo?: string;
   path?: string;
-  agents?: AgentRow[];
+  branch?: string;
+  displayName?: string;
+  workspaceKind?: string;
+  hostId?: string;
+  status?: string;
+  sidebarStatus?: string;
+  workingMode?: string;
+  unread?: boolean;
+  isPinned?: boolean;
+  isArchived?: boolean;
+  isActive?: boolean;
+  isMainWorktree?: boolean;
+  bot?: string;
+  botHome?: boolean;
+  parentWorktreeId?: string | null;
+  childWorktreeIds?: string[];
+  lastActivityAt?: number;
+  lastOutputAt?: number | null;
+  preview?: string;
+  comment?: string;
+  liveTerminalCount?: number;
+  linkedPR?: LinkedPRSource | null;
+  linkedIssue?: number | null;
+  agents?: AgentRowSource[];
+}
+
+interface BotSource {
+  id?: string;
+  name?: string;
+  agent?: string;
+  avatar?: string | null;
+  avatarColor?: string | null;
+  paused?: boolean;
+  folder?: string;
+  folderWorkspaceId?: string;
+  chatSessionId?: string | null;
+  sidebarOrder?: number;
+}
+
+interface BotsListResult {
+  bots?: BotSource[];
+  botsEnabled?: boolean;
+  hideBotCreatedWorkspaces?: boolean;
+  needsYou?: Record<string, number>;
+}
+
+interface BotRosterSource {
+  id?: string;
+  name?: string;
+  agent?: string;
+  paused?: boolean;
+  specialty?: string;
+  linked?: boolean;
+  self?: boolean;
+}
+
+interface BotRosterResult {
+  bots?: BotRosterSource[];
+}
+
+interface BotAvatarResult {
+  png?: string | null;
+}
+
+class BotRosterParams {
+  withoutChats: boolean = true;
+}
+
+class BotAvatarParams {
+  botId: string = '';
 }
 
 interface PsResult {
@@ -205,31 +302,13 @@ class WorktreeRemoveParams {
   force: boolean = false;
 }
 
-export class AgentSession {
-  agent: string = '';
-  sessionId: string = '';
-  transcriptPath: string = '';
-  title: string = '';
-  terminal: string = '';
-  state: string = '';
-}
+// Row models live in WorkspaceModels.ets; re-exported so existing pages keep importing them here.
+export { AgentSession, WorkspaceRow, BotRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo };
 
 export class TerminalInfo {
   handle: string = '';
   title: string = '';
   agent: string = '';
-}
-
-export class WorkspaceRow {
-  id: string = '';
-  repoId: string = '';
-  branch: string = '';
-  status: string = '';
-  agents: AgentSession[] = [];
-  name: string = '';
-  repo: string = '';
-  path: string = '';
-  sessions: number = 0;
 }
 
 export class RepoInfo {
@@ -256,6 +335,11 @@ export class ConnectResult {
   endpoint: string = '';
   rows: WorkspaceRow[] = [];
   repos: RepoInfo[] = [];
+  bots: BotsSnapshot = new BotsSnapshot();
+}
+
+function textOf(value: string | null | undefined): string {
+  return value !== undefined && value !== null ? value : '';
 }
 
 function randomBytes(length: number): Uint8Array {
@@ -327,6 +411,7 @@ export class ConnectionService {
     out.endpoint = offer.endpoint;
     out.rows = await this.fetchRows(client);
     out.repos = await this.fetchRepos(client);
+    out.bots = await this.fetchBots(client);
     this.linking = false;
     hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces', out.rows.length);
     return out;
@@ -338,6 +423,22 @@ export class ConnectionService {
     const rows = await this.fetchRows(client);
     hilog.info(DOMAIN, TAG, 'refresh ok, %{public}d workspaces', rows.length);
     return rows;
+  }
+
+  /** Re-reads bots and their roster facts; a host without bots answers `botsEnabled:false`. */
+  async refreshBots(): Promise<BotsSnapshot> {
+    const client = this.requireClient();
+    return await this.fetchBots(client);
+  }
+
+  /** A `upload:<revision>` avatar's PNG bytes, base64; empty when the host has none. */
+  async readBotAvatar(botId: string): Promise<string> {
+    const client = this.requireClient();
+    const params = new BotAvatarParams();
+    params.botId = botId;
+    const reply = await client.call<BotAvatarResult>('bots.avatar.read', params);
+    const png = reply.result.png;
+    return png !== undefined && png !== null ? png : '';
   }
 
   async listTerminals(id: string): Promise<TerminalInfo[]> {
@@ -604,27 +705,134 @@ export class ConnectionService {
 
   private parseRow(src: PsRow): WorkspaceRow {
     const row = new WorkspaceRow();
-    row.name = src.displayName !== undefined && src.displayName.length > 0 ? src.displayName : '(未命名)';
-    row.repo = src.repo !== undefined ? src.repo : '';
-    row.path = src.path !== undefined ? src.path : '';
-    row.id = src.worktreeId !== undefined ? src.worktreeId : '';
-    row.repoId = src.repoId !== undefined ? src.repoId : '';
-    row.branch = src.branch !== undefined ? src.branch : '';
-    row.status = src.status !== undefined ? src.status : '';
+    row.id = textOf(src.worktreeId);
+    row.repoId = textOf(src.repoId);
+    row.repo = textOf(src.repo);
+    row.path = textOf(src.path);
+    row.branch = textOf(src.branch);
+    row.displayName = textOf(src.displayName);
+    row.workspaceKind = textOf(src.workspaceKind);
+    row.hostId = textOf(src.hostId);
+    row.bot = textOf(src.bot);
+    row.botHome = src.botHome === true;
+    row.isMainWorktree = src.isMainWorktree === true;
+    row.isPinned = src.isPinned === true;
+    row.isArchived = src.isArchived === true;
+    row.isActive = src.isActive === true;
+    row.unread = src.unread === true;
+    row.parentWorktreeId = textOf(src.parentWorktreeId);
+    row.childWorktreeIds = src.childWorktreeIds !== undefined ? src.childWorktreeIds : [];
+    row.lastActivityAt = src.lastActivityAt !== undefined ? src.lastActivityAt : 0;
+    row.lastOutputAt = src.lastOutputAt !== undefined && src.lastOutputAt !== null ? src.lastOutputAt : 0;
+    row.preview = textOf(src.preview);
+    row.comment = textOf(src.comment);
+    row.status = textOf(src.status);
+    row.sidebarStatus = textOf(src.sidebarStatus);
+    row.workingMode = textOf(src.workingMode);
+    row.liveTerminalCount = src.liveTerminalCount !== undefined ? src.liveTerminalCount : 0;
+    row.linkedIssue = src.linkedIssue !== undefined && src.linkedIssue !== null ? src.linkedIssue : 0;
+    if (src.linkedPR !== undefined && src.linkedPR !== null) {
+      const pr = new LinkedPRInfo();
+      pr.number = src.linkedPR.number !== undefined ? src.linkedPR.number : 0;
+      pr.state = textOf(src.linkedPR.state);
+      pr.title = textOf(src.linkedPR.title);
+      pr.checksStatus = textOf(src.linkedPR.checksStatus);
+      row.linkedPR = pr;
+    }
     const agents = src.agents !== undefined ? src.agents : [];
     for (let i = 0; i < agents.length; i++) {
-      const source = agents[i];
-      const agent = new AgentSession();
-      agent.agent = source.agentType !== undefined ? source.agentType : '';
-      agent.title = source.conversationName !== undefined && source.conversationName.length > 0
-        ? source.conversationName
-        : (source.displayName !== undefined && source.displayName.length > 0 ? source.displayName : agent.agent);
-      agent.sessionId = source.orcaSessionId !== undefined ? source.orcaSessionId : '';
-      agent.state = source.state !== undefined ? source.state : '';
-      row.agents.push(agent);
+      row.agents.push(this.parseAgent(agents[i]));
     }
     row.sessions = row.agents.length;
+    row.name = row.displayName.length > 0 ? row.displayName : '(未命名)';
     return row;
+  }
+
+  private parseAgent(source: AgentRowSource): AgentSession {
+    const agent = new AgentSession();
+    agent.paneKey = textOf(source.paneKey);
+    agent.parentPaneKey = textOf(source.parentPaneKey);
+    agent.address = textOf(source.address);
+    agent.orcaSessionId = textOf(source.orcaSessionId);
+    agent.agentType = textOf(source.agentType);
+    agent.agent = agent.agentType;
+    agent.state = textOf(source.state);
+    agent.conversationName = textOf(source.conversationName);
+    agent.displayName = textOf(source.displayName);
+    agent.conversationForked = source.conversationForked === true;
+    agent.taskTitle = textOf(source.taskTitle);
+    agent.prompt = textOf(source.prompt);
+    agent.lastAssistantMessage = textOf(source.lastAssistantMessage);
+    agent.toolName = textOf(source.toolName);
+    agent.toolInput = textOf(source.toolInput);
+    agent.interrupted = source.interrupted === true;
+    agent.mainAgentState = source.mainAgent !== undefined && source.mainAgent !== null
+      ? textOf(source.mainAgent.state) : '';
+    agent.childCount = source.children !== undefined ? source.children.length : 0;
+    agent.subagentCount = source.subagents !== undefined ? source.subagents.length : 0;
+    agent.updatedAt = source.updatedAt !== undefined ? source.updatedAt : 0;
+    agent.sessionId = agent.orcaSessionId;
+    agent.title = agent.conversationName.length > 0
+      ? agent.conversationName
+      : (agent.displayName.length > 0 ? agent.displayName
+        : (agent.taskTitle.length > 0 ? agent.taskTitle : agent.agentType));
+    agent.structured = true;
+    return agent;
+  }
+
+  private async fetchBots(client: OrcaRpcClient): Promise<BotsSnapshot> {
+    const snapshot = new BotsSnapshot();
+    try {
+      const reply = await client.call<BotsListResult>('bots.list');
+      snapshot.botsEnabled = reply.result.botsEnabled === true;
+      snapshot.hideBotCreatedWorkspaces = reply.result.hideBotCreatedWorkspaces === true;
+      const needs = reply.result.needsYou;
+      const list = reply.result.bots !== undefined ? reply.result.bots : [];
+      for (let i = 0; i < list.length; i++) {
+        const src = list[i];
+        const bot = new BotRow();
+        bot.id = textOf(src.id);
+        bot.name = textOf(src.name);
+        bot.agent = textOf(src.agent);
+        bot.avatar = textOf(src.avatar);
+        bot.avatarColor = src.avatarColor !== undefined && src.avatarColor !== null
+          ? src.avatarColor : '#b3dbf4';
+        bot.paused = src.paused === true;
+        bot.folder = textOf(src.folder);
+        bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
+        bot.homeId = bot.folderWorkspaceId;
+        if (needs !== undefined && needs[bot.id] !== undefined) {
+          bot.needsYou = needs[bot.id];
+        }
+        snapshot.bots.push(bot);
+      }
+      hilog.info(DOMAIN, TAG, 'bots.list ok, %{public}d bots', snapshot.bots.length);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown';
+      hilog.warn(DOMAIN, TAG, 'bots.list failed: %{public}s', message);
+      return snapshot;
+    }
+    try {
+      const params = new BotRosterParams();
+      const roster = await client.call<BotRosterResult>('bots.roster', params);
+      const entries = roster.result.bots !== undefined ? roster.result.bots : [];
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        for (let j = 0; j < snapshot.bots.length; j++) {
+          if (snapshot.bots[j].id === textOf(entry.id)) {
+            snapshot.bots[j].specialty = textOf(entry.specialty);
+            snapshot.bots[j].paused = snapshot.bots[j].paused || entry.paused === true;
+            break;
+          }
+        }
+      }
+      hilog.info(DOMAIN, TAG, 'bots.roster ok, %{public}d entries', entries.length);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown';
+      hilog.warn(DOMAIN, TAG, 'bots.roster failed: %{public}s', message);
+    }
+    // Recent activity and preview come from the bot's home workspace, when the ps list carries it.
+    return snapshot;
   }
 
   private async fetchRepos(client: OrcaRpcClient): Promise<RepoInfo[]> {
