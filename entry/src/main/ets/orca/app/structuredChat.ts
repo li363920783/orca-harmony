@@ -170,33 +170,34 @@ function toStructuredEvent(payload: Object | undefined): StructuredEvent {
   return event;
 }
 
-function closeStream(client: OrcaRpcClient, sessionId: string, streamId: string): void {
+function closeStream(client: OrcaRpcClient, sessionId: string, streamId: string,
+  executionHost?: string): void {
   client.unsubscribeStream(streamId);
   const params = new StructuredUnsubscribeParams();
   params.sessionId = sessionId;
   params.subscriptionId = streamId;
-  client.call<Object>('agentSession.unsubscribe', params).then((): void => {}, (): void => {});
+  client.call<Object>('agentSession.unsubscribe', params, executionHost).then((): void => {}, (): void => {});
 }
 
 /** Hold installs the host for session reads, so it must land before the stream opens. */
 export async function openStructuredSession(client: OrcaRpcClient, sessionId: string,
-  holderId: string): Promise<StructuredRead> {
+  holderId: string, executionHost?: string): Promise<StructuredRead> {
   const out = new StructuredRead();
   const hold = new HoldParams();
   hold.sessionId = sessionId;
   hold.holderId = holderId;
   try {
-    await client.call<Object>('agentSession.hold', hold);
+    await client.call<Object>('agentSession.hold', hold, executionHost);
   } catch (err) {
     out.error = err instanceof Error ? err.message : '结构化会话不可用';
     hilog.error(DOMAIN, TAG, 'agentSession.hold failed: %{public}s', out.error);
     return out;
   }
-  return await readSnapshot(client, sessionId, out);
+  return await readSnapshot(client, sessionId, out, executionHost);
 }
 
 function readSnapshot(client: OrcaRpcClient, sessionId: string,
-  out: StructuredRead): Promise<StructuredRead> {
+  out: StructuredRead, executionHost?: string): Promise<StructuredRead> {
   return new Promise<StructuredRead>((resolve: (value: StructuredRead) => void): void => {
     const params = new StructuredSubscribeParams();
     params.sessionId = sessionId;
@@ -213,7 +214,7 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
         timer = -1;
       }
       if (streamId.length > 0) {
-        closeStream(client, sessionId, streamId);
+        closeStream(client, sessionId, streamId, executionHost);
       }
       out.error = error;
       out.ok = error.length === 0;
@@ -236,7 +237,7 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
         } else if (event.type === 'error') {
           finish(event.error.length > 0 ? event.error : '结构化会话不可用');
         }
-      });
+      }, executionHost);
     } catch (err) {
       finish(err instanceof Error ? err.message : '订阅失败');
     }
@@ -245,7 +246,7 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
 
 /** Live tail; the caller closes it with closeStructuredSession on leave. */
 export function subscribeStructuredSession(client: OrcaRpcClient, sessionId: string,
-  onEvent: (event: StructuredEvent) => void): string {
+  onEvent: (event: StructuredEvent) => void, executionHost?: string): string {
   const params = new StructuredSubscribeParams();
   params.sessionId = sessionId;
   return client.subscribe('agentSession.subscribe', params, (envelope: RpcEnvelope): void => {
@@ -261,12 +262,13 @@ export function subscribeStructuredSession(client: OrcaRpcClient, sessionId: str
       return;
     }
     onEvent(event);
-  });
+  }, executionHost);
 }
 
-export function closeStructuredSession(client: OrcaRpcClient, sessionId: string, streamId: string): void {
+export function closeStructuredSession(client: OrcaRpcClient, sessionId: string, streamId: string,
+  executionHost?: string): void {
   if (streamId.length === 0) {
     return;
   }
-  closeStream(client, sessionId, streamId);
+  closeStream(client, sessionId, streamId, executionHost);
 }

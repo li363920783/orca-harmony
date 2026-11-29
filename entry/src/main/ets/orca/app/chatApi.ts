@@ -222,7 +222,7 @@ function parseFrame(envelope: RpcEnvelope): ChatFrame {
 /** Live transcript tail; the caller unsubscribes on leave. */
 export function subscribeNativeChat(client: OrcaRpcClient, agent: string, sessionId: string,
   transcriptPath: string, subscriptionId: string,
-  onFrame: (frame: ChatFrame) => void): string {
+  onFrame: (frame: ChatFrame) => void, executionHost?: string): string {
   const params = new ChatSubscribeWithCaps();
   params.agent = agent;
   params.sessionId = sessionId;
@@ -236,18 +236,19 @@ export function subscribeNativeChat(client: OrcaRpcClient, agent: string, sessio
       return;
     }
     onFrame(frame);
-  });
+  }, executionHost);
 }
 
-export function unsubscribeNativeChat(client: OrcaRpcClient, subscriptionId: string): void {
+export function unsubscribeNativeChat(client: OrcaRpcClient, subscriptionId: string,
+  executionHost?: string): void {
   client.unsubscribeStream(subscriptionId);
   const params = new ChatUnsubscribeParams();
   params.subscriptionId = subscriptionId;
-  client.call<Object>('nativeChat.unsubscribe', params).then((): void => {}, (): void => {});
+  client.call<Object>('nativeChat.unsubscribe', params, executionHost).then((): void => {}, (): void => {});
 }
 
 /** The send envelope is fenced: read the current lease fence from a status subscription first. */
-function readFence(client: OrcaRpcClient, sessionId: string): Promise<number> {
+function readFence(client: OrcaRpcClient, sessionId: string, executionHost?: string): Promise<number> {
   return new Promise<number>((resolve: (fence: number) => void, reject: (error: Error) => void) => {
     const params = new SessionSubscribeParams();
     params.sessionId = sessionId;
@@ -263,7 +264,7 @@ function readFence(client: OrcaRpcClient, sessionId: string): Promise<number> {
       const out = new SessionUnsubscribeParams();
       out.sessionId = sessionId;
       out.subscriptionId = closing;
-      client.call<Object>('agentSession.unsubscribe', out).then((): void => {}, (): void => {});
+      client.call<Object>('agentSession.unsubscribe', out, executionHost).then((): void => {}, (): void => {});
       streamId = '';
     };
     const finish = (fence: number, error: Error | null): void => {
@@ -304,7 +305,7 @@ function readFence(client: OrcaRpcClient, sessionId: string): Promise<number> {
       } else if (frame.type === 'error') {
         finish(0, new Error(frame.message !== undefined ? frame.message : '结构化会话不可用'));
       }
-    });
+    }, executionHost);
   });
 }
 
@@ -377,12 +378,12 @@ function newOperationId(): string {
 
 /** Continue the session: reuse the read path's snapshot fence, else read one before the mutation. */
 export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
-  text: string, cachedFence: number = 0): Promise<SendOutcome> {
+  text: string, cachedFence: number = 0, executionHost?: string): Promise<SendOutcome> {
   const outcome = new SendOutcome();
   let fence: number = cachedFence;
   if (fence <= 0) {
     try {
-      fence = await readFence(client, sessionId);
+      fence = await readFence(client, sessionId, executionHost);
     } catch (err) {
       outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
       hilog.error(DOMAIN, TAG, 'agentSession.send: fence unavailable: %{public}s', outcome.message);
@@ -400,7 +401,7 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   params.envelope.payloadFingerprint = fingerprint(sessionId, body);
   params.body = body;
   try {
-    const reply = await client.call<SendReply>('agentSession.send', params);
+    const reply = await client.call<SendReply>('agentSession.send', params, executionHost);
     if (reply.result.ok === false) {
       const refusal = reply.result.refusal;
       let message: string = '发送被拒绝';

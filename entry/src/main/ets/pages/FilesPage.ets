@@ -70,6 +70,8 @@ function formatTime(ms: number): string {
 export struct FilesPage {
   @Param worktreeId: string = '';
   @Param workspaceName: string = '';
+  /** Empty for the paired desktop; `runtime:…` reads the tree on that server. */
+  @Param executionHost: string = '';
   @Param service: ConnectionService = new ConnectionService();
   @Event onBack: () => void = (): void => {};
   @Event onOpenFile: (relativePath: string, name: string) => void =
@@ -97,8 +99,8 @@ export struct FilesPage {
     this.loading = true;
     this.errorText = '';
     try {
-      const listing: FileListing = await listDirectory(this.service.rpcClient(), this.worktreeId,
-        path, PAGE_LIMIT);
+      const listing: FileListing = await listDirectory(this.service.rpcClient(this.executionHost),
+        this.worktreeId, path, PAGE_LIMIT, this.executionHost);
       this.currentPath = path;
       this.total = listing.total;
       this.hasMore = listing.hasMore;

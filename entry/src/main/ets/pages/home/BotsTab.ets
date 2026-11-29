@@ -24,6 +24,28 @@ function sortBots(list: BotRow[]): BotRow[] {
   return out;
 }
 
+/** Distinct computers, in the order their first bot arrived; empty label reads as the paired desktop. */
+function hostLabels(bots: BotRow[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < bots.length; i++) {
+    const label = bots[i].hostLabel.length > 0 ? bots[i].hostLabel : '这台电脑';
+    if (out.indexOf(label) < 0) {
+      out.push(label);
+    }
+  }
+  return out;
+}
+
+function botsOf(bots: BotRow[], label: string): BotRow[] {
+  const out: BotRow[] = [];
+  for (let i = 0; i < bots.length; i++) {
+    if ((bots[i].hostLabel.length > 0 ? bots[i].hostLabel : '这台电脑') === label) {
+      out.push(bots[i]);
+    }
+  }
+  return out;
+}
+
 @ComponentV2
 export struct BotsTab {
   @Param bots: BotRow[] = [];
@@ -34,6 +56,24 @@ export struct BotsTab {
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
 
   @Local pressedId: string = '';
+
+  /** Segment head, drawn only when the list spans more than one computer. */
+  @Builder
+  hostHeader(label: string, count: number) {
+    Row() {
+      Text(label)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.muted'))
+        .layoutWeight(1)
+        .maxLines(1)
+      Text('' + count)
+        .fontSize(11)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .padding({ left: 18, right: 18, top: 10, bottom: 2 })
+  }
 
   @Builder
   botRow(bot: BotRow) {
@@ -105,11 +145,24 @@ export struct BotsTab {
         .padding({ left: 42, right: 42 })
       } else {
         List() {
-          ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
-            ListItem() {
-              this.botRow(bot);
-            }
-          }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+          if (hostLabels(this.bots).length > 1) {
+            ForEach(hostLabels(this.bots), (label: string): void => {
+              ListItem() {
+                this.hostHeader(label, botsOf(this.bots, label).length);
+              }
+              ForEach(sortBots(botsOf(this.bots, label)), (bot: BotRow): void => {
+                ListItem() {
+                  this.botRow(bot);
+                }
+              }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou)
+            }, (label: string): string => 'host|' + label)
+          } else {
+            ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
+              ListItem() {
+                this.botRow(bot);
+              }
+            }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+          }
         }
         .width('100%')
         .layoutWeight(1)

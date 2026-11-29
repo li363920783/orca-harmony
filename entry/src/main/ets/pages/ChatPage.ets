@@ -39,6 +39,8 @@ function roleLabel(role: string): string {
 export struct ChatPage {
   @Param session: AgentSession = new AgentSession();
   @Param service: ConnectionService = new ConnectionService();
+  /** Empty for the paired desktop; `runtime:…` routes every read and send to that server. */
+  @Param executionHost: string = '';
   @Event onBack: () => void = (): void => {};
 
   @Local messages: ChatMessageView[] = [];
@@ -69,9 +71,9 @@ export struct ChatPage {
       return;
     }
     if (this.isStructured()) {
-      closeStructuredSession(this.service.rpcClient(), this.session.sessionId, id);
+      closeStructuredSession(this.service.rpcClient(this.executionHost), this.session.sessionId, id, this.executionHost);
     } else {
-      unsubscribeNativeChat(this.service.rpcClient(), id);
+      unsubscribeNativeChat(this.service.rpcClient(this.executionHost), id, this.executionHost);
     }
   }
 
@@ -98,7 +100,8 @@ export struct ChatPage {
     const structured = this.isStructured();
     try {
       const snapshot: ChatSnapshot = await this.service.readChat(
-        this.session.agent, this.session.sessionId, this.session.transcriptPath, structured);
+        this.session.agent, this.session.sessionId, this.session.transcriptPath, structured,
+        this.executionHost);
       if (structured) {
         this.fence = snapshot.fence;
         this.itemOrder = [];
@@ -137,11 +140,11 @@ export struct ChatPage {
     if (!this.service.isConnected()) {
       return;
     }
-    const client = this.service.rpcClient();
+    const client = this.service.rpcClient(this.executionHost);
     try {
       if (this.isStructured()) {
         this.streamId = subscribeStructuredSession(client, this.session.sessionId,
-          (event: StructuredEvent): void => { this.onStructuredEvent(event); });
+          (event: StructuredEvent): void => { this.onStructuredEvent(event); }, this.executionHost);
         this.live = true;
         hilog.info(DOMAIN, TAG, 'agentSession.subscribe opened for %{public}s', this.session.sessionId);
         return;
@@ -149,7 +152,7 @@ export struct ChatPage {
       this.subscriptionId = 'native-chat-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
       this.streamId = subscribeNativeChat(client, this.session.agent, this.session.sessionId,
         this.session.transcriptPath, this.subscriptionId,
-        (frame: ChatFrame): void => { this.onFrame(frame); });
+        (frame: ChatFrame): void => { this.onFrame(frame); }, this.executionHost);
       this.live = true;
       hilog.info(DOMAIN, TAG, 'nativeChat.subscribe opened %{public}s', this.subscriptionId);
     } catch (err) {
@@ -253,8 +256,8 @@ export struct ChatPage {
     }
     this.sending = true;
     this.errorText = '';
-    const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(),
-      this.session.sessionId, text, this.fence);
+    const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(this.executionHost),
+      this.session.sessionId, text, this.fence, this.executionHost);
     this.sending = false;
     if (outcome.ok) {
       this.input = '';

@@ -25,6 +25,26 @@ const VIEWPORT_ROWS: number = 40;
 
 interface StatusResult {
   runtimeId?: string;
+  capabilities?: string[];
+  machineName?: string;
+  hostDescriptor?: HostDescriptorSource;
+}
+
+interface HostDescriptorSource {
+  installationId?: string;
+}
+
+/** One `mobileRelay.hosts.list` entry: a server this desktop can relay the phone to. */
+interface RelayHostSource {
+  hostId?: string;
+  label?: string;
+  health?: string;
+  relay?: string;
+  installationId?: string;
+}
+
+interface RelayHostsResult {
+  hosts?: RelayHostSource[];
 }
 
 interface ProviderSession {
@@ -190,6 +210,15 @@ interface PsResult {
   worktrees?: PsRow[];
 }
 
+/** A server's own rows, fetched through the desktop's relay cache. */
+interface RelayWorktreesResult {
+  worktrees?: PsRow[] | null;
+}
+
+class RelayWorktreesParams {
+  hostId: string = '';
+}
+
 interface RepoRecord {
   id: string;
   displayName?: string;
@@ -315,6 +344,8 @@ export class TerminalInfo {
   handle: string = '';
   title: string = '';
   agent: string = '';
+  /** Empty for the paired desktop; `runtime:…` for a relayed server. */
+  hostId: string = '';
 }
 
 export class RepoInfo {
@@ -344,8 +375,26 @@ export class ConnectResult {
   bots: BotsSnapshot = new BotsSnapshot();
 }
 
+/** What one relayed server contributed: its bots plus the rows its status was folded from. */
+export class ServerSnapshot {
+  bots: BotRow[] = [];
+  rows: WorkspaceRow[] = [];
+}
+
+/** A pull-to-refresh answer: local + relayed workspace rows and every computer's bots. */
+export class RefreshSnapshot {
+  rows: WorkspaceRow[] = [];
+  bots: BotsSnapshot = new BotsSnapshot();
+}
+
 function textOf(value: string | null | undefined): string {
   return value !== undefined && value !== null ? value : '';
+}
+
+/** The paired desktop's own display name, for telling its rows from a server's. */
+function labelOf(status: StatusResult): string {
+  const name = status.machineName !== undefined ? status.machineName : '';
+  return name.length > 0 ? name : '这台电脑';
 }
 
 function randomBytes(length: number): Uint8Array {
@@ -354,7 +403,12 @@ function randomBytes(length: number): Uint8Array {
 
 /** Pair link -> E2EE handshake -> status.get/worktree.ps/repo.list, every stage logged to hilog. */
 export class ConnectionService {
+  /** The first paired computer. Its rows carry hostId `''`, the shape every page already knows. */
   private client: OrcaRpcClient | undefined = undefined;
+  /** Further directly paired computers, keyed by their `runtime:…` host id. */
+  private hosts: Map<string, OrcaRpcClient> = new Map();
+  private labels: Map<string, string> = new Map();
+  private caps: Map<string, string[]> = new Map();
   private linking: boolean = false;
   /** Fired once when a live socket drops; the page owns the retry policy. */
   onDrop: (() => void) | undefined = undefined;
@@ -363,12 +417,13 @@ export class ConnectionService {
     return this.client !== undefined;
   }
 
-  /** Raw client for feature modules (files, chat streams) that build their own requests. */
-  rpcClient(): OrcaRpcClient {
-    return this.requireClient();
+  /** Raw client for feature modules; pass the host when the page lives on another computer. */
+  rpcClient(executionHost?: string): OrcaRpcClient {
+    return this.requireClient(executionHost);
   }
 
-  async connect(link: string): Promise<ConnectResult> {
+  /** One socket per paired link; the first link is the primary this page treats as `''`. */
+  async connect(links: string[]): Promise<ConnectResult> {
     const selfTest = runSelfTests();
     for (let i = 0; i < selfTest.lines.length; i++) {
       hilog.info(DOMAIN, TAG, 'selftest %{public}s', selfTest.lines[i]);
@@ -376,83 +431,154 @@ export class ConnectionService {
     if (!selfTest.ok) {
       throw new Error('crypto self-test failed, refusing to open the channel');
     }
-
-    const offer = parsePairingInput(link);
-    if (offer === null) {
-      throw new Error('不是有效的 v2 配对链接');
+    if (links.length === 0) {
+      throw new Error('没有配对链接');
     }
-    hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s',
-      offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
-      offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId);
 
     this.close();
-    const client = new OrcaRpcClient({
-      endpoint: offer.endpoint,
-      deviceToken: offer.deviceToken,
-      hostPublicKeyB64: offer.publicKeyB64,
-      randomBytes: randomBytes,
-      socket: new WsAdapter(),
-      onLog: (level: string, message: string): void => {
-        hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
-      },
-      onClosed: (reason: string): void => {
-        this.handleDrop(client, reason);
+    const keys: string[] = [];
+    let runtimeId = '';
+    let endpoint = '';
+    for (let i = 0; i < links.length; i++) {
+      const offer = parsePairingInput(links[i]);
+      if (offer === null) {
+        throw new Error('不是有效的 v2 配对链接');
       }
-    });
-    this.client = client;
-    this.linking = true;
+      hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s',
+        offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
+        offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId);
 
-    await client.connect();
-    // Advertise before any read: the host decides structured-session access from this list.
-    await declareClientCapabilities(client);
-    hilog.info(DOMAIN, TAG, 'handshake done, transcript=%{public}s',
-      client.transcriptHashBase64.substring(0, 12));
+      // The key is only known after status.get, so the drop hook reads this box, not the key.
+      let key = '';
+      let dropped: (reason: string) => void = (reason: string): void => {};
+      const client = new OrcaRpcClient({
+        endpoint: offer.endpoint,
+        deviceToken: offer.deviceToken,
+        hostPublicKeyB64: offer.publicKeyB64,
+        randomBytes: randomBytes,
+        socket: new WsAdapter(),
+        onLog: (level: string, message: string): void => {
+          hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
+        },
+        onClosed: (reason: string): void => {
+          dropped(reason);
+        }
+      });
+      this.linking = true;
+      await client.connect();
+      // Advertise before any read: the host decides structured-session access from this list.
+      await declareClientCapabilities(client);
+      const status = await client.call<StatusResult>('status.get');
+      const hostRuntime = status.meta !== undefined ? status.meta.runtimeId : '';
+      key = i === 0 ? '' : 'runtime:' + hostRuntime;
+      const hostCaps = status.result.capabilities !== undefined ? status.result.capabilities : [];
+      const label = labelOf(status.result);
+      this.labels.set(key, label);
+      this.caps.set(key, hostCaps);
+      if (i === 0) {
+        this.client = client;
+        runtimeId = hostRuntime;
+        endpoint = offer.endpoint;
+      } else {
+        this.hosts.set(key, client);
+      }
+      dropped = (reason: string): void => {
+        this.handleDrop(key, client, reason);
+      };
+      keys.push(key);
+      hilog.info(DOMAIN, TAG, 'connected to %{public}s (%{public}s), %{public}d capabilities',
+        label, key.length > 0 ? key : 'primary', hostCaps.length);
+    }
+    this.linking = false;
 
-    const status = await client.call<StatusResult>('status.get');
-    const runtimeId = status.meta !== undefined ? status.meta.runtimeId : '';
-    hilog.info(DOMAIN, TAG, 'status.get ok, runtimeId=%{public}s', runtimeId);
-
+    // Merge every directly paired computer, then the primary's relayed servers it does not cover.
     const out = new ConnectResult();
     out.runtimeId = runtimeId;
-    out.endpoint = offer.endpoint;
-    out.rows = await this.fetchRows(client);
-    out.repos = await this.fetchRepos(client);
-    out.bots = await this.fetchBots(client, out.rows);
-    this.linking = false;
-    hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces', out.rows.length);
+    out.endpoint = endpoint;
+    for (let i = 0; i < keys.length; i++) {
+      const hostRows = await this.fetchRows(keys[i]);
+      out.rows = out.rows.concat(hostRows);
+      const bots = await this.fetchBots(keys[i], hostRows, this.labelOf(keys[i]));
+      out.bots.bots = out.bots.bots.concat(bots.bots);
+      out.bots.botsEnabled = out.bots.botsEnabled || bots.botsEnabled;
+    }
+    const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+    out.bots.bots = out.bots.bots.concat(server.bots);
+    out.rows = out.rows.concat(server.rows);
+    out.repos = await this.fetchRepos('');
+    hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces across %{public}d computers',
+      out.rows.length, keys.length + 1);
     return out;
   }
 
   /** Re-reads the workspace list without redoing the handshake. */
   async refresh(): Promise<WorkspaceRow[]> {
-    const client = this.requireClient();
-    const rows = await this.fetchRows(client);
+    const rows = await this.fetchRows('');
     hilog.info(DOMAIN, TAG, 'refresh ok, %{public}d workspaces', rows.length);
     return rows;
   }
 
   /** Re-reads bots and their roster facts; a host without bots answers `botsEnabled:false`. */
   async refreshBots(rows: WorkspaceRow[]): Promise<BotsSnapshot> {
-    const client = this.requireClient();
-    return await this.fetchBots(client, rows);
+    return await this.fetchBots('', rows, this.labelOf(''));
+  }
+
+  /** One refresh for every computer: each direct host, then the primary's relayed servers. */
+  async refreshAll(): Promise<RefreshSnapshot> {
+    this.requireClient();
+    const out = new RefreshSnapshot();
+    const keys: string[] = [''];
+    this.hosts.forEach((client: OrcaRpcClient, key: string): void => {
+      keys.push(key);
+    });
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        const hostRows = await this.fetchRows(keys[i]);
+        out.rows = out.rows.concat(hostRows);
+        const bots = await this.fetchBots(keys[i], hostRows, this.labelOf(keys[i]));
+        out.bots.bots = out.bots.bots.concat(bots.bots);
+        out.bots.botsEnabled = out.bots.botsEnabled || bots.botsEnabled;
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'refresh host=%{public}s failed: %{public}s', keys[i],
+          err instanceof Error ? err.message : 'unknown');
+      }
+    }
+    const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+    out.bots.bots = out.bots.bots.concat(server.bots);
+    out.rows = out.rows.concat(server.rows);
+    hilog.info(DOMAIN, TAG, 'refreshAll ok, %{public}d workspaces, %{public}d bots',
+      out.rows.length, out.bots.bots.length);
+    return out;
+  }
+
+  /** A computer's display name; a missing entry still reads as the primary. */
+  private labelOf(hostKey: string): string {
+    const label = this.labels.get(hostKey);
+    return label !== undefined ? label : '这台电脑';
+  }
+
+  private capsOf(hostKey: string): string[] {
+    const caps = this.caps.get(hostKey);
+    return caps !== undefined ? caps : [];
   }
 
   /** A `upload:<revision>` avatar's PNG bytes, base64; empty when the host has none. */
-  async readBotAvatar(botId: string): Promise<string> {
-    const client = this.requireClient();
+  async readBotAvatar(botId: string, executionHost?: string): Promise<string> {
+    const client = this.requireClient(executionHost);
     const params = new BotAvatarParams();
     params.botId = botId;
-    const reply = await client.call<BotAvatarResult>('bots.avatar.read', params);
+    const reply = await client.call<BotAvatarResult>('bots.avatar.read', params, executionHost);
     const png = reply.result.png;
     return png !== undefined && png !== null ? png : '';
   }
 
-  async listTerminals(id: string): Promise<TerminalInfo[]> {
-    const client = this.requireClient();
+  async listTerminals(id: string, executionHost?: string): Promise<TerminalInfo[]> {
+    const client = this.requireClient(executionHost);
     const params = new TerminalListRequest();
     params.worktree = 'id:' + id;
-    const reply = await client.call<TerminalInventory>('terminal.list', params);
+    const reply = await client.call<TerminalInventory>('terminal.list', params, executionHost);
     const out: TerminalInfo[] = [];
+    const hostId = executionHost !== undefined ? executionHost : '';
     const terminals = reply.result.terminals !== undefined ? reply.result.terminals : [];
     for (let i = 0; i < terminals.length; i++) {
       const item = terminals[i];
@@ -460,17 +586,18 @@ export class ConnectionService {
       info.handle = item.handle;
       info.title = item.title !== undefined && item.title.length > 0 ? item.title : item.handle;
       info.agent = item.agent !== undefined ? item.agent : '';
+      info.hostId = hostId;
       out.push(info);
     }
     return out;
   }
 
   /** Agent/chat sessions for a workspace, taken from the host's tab snapshot. */
-  async listSessions(id: string): Promise<AgentSession[]> {
-    const client = this.requireClient();
+  async listSessions(id: string, executionHost?: string): Promise<AgentSession[]> {
+    const client = this.requireClient(executionHost);
     const params = new WorktreeSelector();
     params.worktree = 'id:' + id;
-    const reply = await client.call<TabsResult>('session.tabs.list', params);
+    const reply = await client.call<TabsResult>('session.tabs.list', params, executionHost);
     const out: AgentSession[] = [];
     const tabs = reply.result.tabs !== undefined ? reply.result.tabs : [];
     for (let i = 0; i < tabs.length; i++) {
@@ -515,18 +642,18 @@ export class ConnectionService {
   }
 
   async readChat(agent: string, sessionId: string, transcriptPath: string,
-    structured: boolean): Promise<ChatSnapshot> {
+    structured: boolean, executionHost?: string): Promise<ChatSnapshot> {
     if (structured) {
-      return await this.readStructuredChat(sessionId);
+      return await this.readStructuredChat(sessionId, executionHost);
     }
-    const client = this.requireClient();
+    const client = this.requireClient(executionHost);
     const params = new ChatReadParams();
     params.agent = agent;
     params.sessionId = sessionId;
     if (transcriptPath.length > 0) {
       params.transcriptPath = transcriptPath;
     }
-    const reply = await client.call<ChatReadResult>('nativeChat.readSession', params);
+    const reply = await client.call<ChatReadResult>('nativeChat.readSession', params, executionHost);
     const snapshot = new ChatSnapshot();
     snapshot.hasMore = reply.result.hasMore === true;
     const messages = reply.result.messages !== undefined ? reply.result.messages : [];
@@ -552,9 +679,9 @@ export class ConnectionService {
   }
 
   /** Structured sessions read through a host-journal snapshot (hold + subscribe), not a transcript file. */
-  private async readStructuredChat(sessionId: string): Promise<ChatSnapshot> {
-    const client = this.requireClient();
-    const read = await openStructuredSession(client, sessionId, nextHolderId());
+  private async readStructuredChat(sessionId: string, executionHost?: string): Promise<ChatSnapshot> {
+    const client = this.requireClient(executionHost);
+    const read = await openStructuredSession(client, sessionId, nextHolderId(), executionHost);
     if (!read.ok) {
       throw new Error(read.error);
     }
@@ -567,8 +694,8 @@ export class ConnectionService {
   }
 
   subscribeTerminal(handle: string, onChunk: (text: string, snapshot: boolean) => void,
-    onEnd: (reason: string) => void): string {
-    const client = this.requireClient();
+    onEnd: (reason: string) => void, executionHost?: string): string {
+    const client = this.requireClient(executionHost);
     const params = new TerminalSubscribeParams();
     params.terminal = handle;
     let inSnapshot: boolean = false;
@@ -609,11 +736,12 @@ export class ConnectionService {
       }
       client.setBinaryHandler(undefined);
       onEnd(envelope.error !== undefined ? envelope.error.message : '终端流已断开');
-    });
+    }, executionHost);
   }
 
-  closeTerminalStream(streamId: string, handle: string): void {
-    const client = this.client;
+  closeTerminalStream(streamId: string, handle: string, executionHost?: string): void {
+    const client = executionHost !== undefined && executionHost.length > 0
+      ? this.hosts.get(executionHost) : this.client;
     if (client === undefined) {
       return;
     }
@@ -621,17 +749,18 @@ export class ConnectionService {
     client.unsubscribeStream(streamId);
     const params = new TerminalUnsubscribeParams();
     params.subscriptionId = handle + ':' + CLIENT_ID;
-    client.call<Object>('terminal.unsubscribe', params).then((): void => {}, (): void => {});
+    client.call<Object>('terminal.unsubscribe', params, executionHost).then((): void => {}, (): void => {});
   }
 
-  async sendTerminal(handle: string, text: string, enter: boolean): Promise<void> {
-    const client = this.requireClient();
+  async sendTerminal(handle: string, text: string, enter: boolean,
+    executionHost?: string): Promise<void> {
+    const client = this.requireClient(executionHost);
     hilog.info(DOMAIN, TAG, 'terminal.send len=%{public}d enter=%{public}s', text.length, enter ? 'y' : 'n');
     const params = new TerminalSendParams();
     params.terminal = handle;
     params.text = text;
     params.enter = enter;
-    await client.call<Object>('terminal.send', params);
+    await client.call<Object>('terminal.send', params, executionHost);
   }
 
   async createWorkspace(repoId: string, name: string): Promise<void> {
@@ -658,23 +787,23 @@ export class ConnectionService {
     hilog.info(DOMAIN, TAG, 'worktree.create ok for %{public}s', repoId);
   }
 
-  async deleteWorkspace(id: string): Promise<void> {
-    const client = this.requireClient();
+  async deleteWorkspace(id: string, executionHost?: string): Promise<void> {
+    const client = this.requireClient(executionHost);
     const params = new WorktreeRemoveParams();
     params.worktree = 'id:' + id;
-    await client.call<Object>('worktree.rm', params);
+    await client.call<Object>('worktree.rm', params, executionHost);
     hilog.info(DOMAIN, TAG, 'worktree.rm ok for %{public}s', id);
   }
 
   /** Pin or read marks; `worktree.set` takes only the fields the phone changed. */
   async setWorkspaceFlags(id: string, isUnread: boolean | undefined,
-    isPinned: boolean | undefined): Promise<void> {
-    const client = this.requireClient();
+    isPinned: boolean | undefined, executionHost?: string): Promise<void> {
+    const client = this.requireClient(executionHost);
     const params = new WorktreeSetParams();
     params.worktree = 'id:' + id;
     params.isUnread = isUnread;
     params.isPinned = isPinned;
-    await client.call<Object>('worktree.set', params);
+    await client.call<Object>('worktree.set', params, executionHost);
     hilog.info(DOMAIN, TAG, 'worktree.set ok for %{public}s', id);
   }
 
@@ -686,42 +815,72 @@ export class ConnectionService {
   }
 
   close(): void {
-    if (this.client !== undefined) {
-      this.client.close();
+    const client = this.client;
+    if (client !== undefined) {
+      if (this.capsOf('').indexOf('mobile.desktop-relay.v1') >= 0) {
+        // The desktop holds server-row watches for this connection; release them with it.
+        client.call<Object>('mobileRelay.hosts.unwatchRows').then((): void => {}, (): void => {});
+      }
+      client.close();
       this.client = undefined;
     }
+    this.hosts.forEach((host: OrcaRpcClient): void => {
+      host.close();
+    });
+    this.hosts.clear();
+    this.labels.clear();
+    this.caps.clear();
     this.linking = false;
   }
 
-  private handleDrop(client: OrcaRpcClient, reason: string): void {
-    if (this.linking || this.client !== client) {
+  /** A host drop costs its own socket; the whole fleet is re-paired by the page (keep it simple). */
+  private handleDrop(hostKey: string, client: OrcaRpcClient, reason: string): void {
+    if (this.linking) {
       return;
     }
-    hilog.warn(DOMAIN, TAG, 'socket dropped: %{public}s', reason);
-    this.client = undefined;
+    if (hostKey.length === 0 ? this.client !== client : this.hosts.get(hostKey) !== client) {
+      return;
+    }
+    hilog.warn(DOMAIN, TAG, 'socket dropped host=%{public}s: %{public}s',
+      hostKey.length > 0 ? hostKey : 'primary', reason);
+    if (hostKey.length === 0) {
+      this.client = undefined;
+    } else {
+      this.hosts.delete(hostKey);
+    }
     if (this.onDrop !== undefined) {
       this.onDrop();
     }
   }
 
-  private requireClient(): OrcaRpcClient {
+  private requireClient(executionHost?: string): OrcaRpcClient {
+    if (executionHost !== undefined && executionHost.length > 0) {
+      const host = this.hosts.get(executionHost);
+      if (host === undefined) {
+        throw new Error('未连接：' + executionHost);
+      }
+      return host;
+    }
     if (this.client === undefined) {
       throw new Error('未连接：' + 'no active session');
     }
     return this.client;
   }
 
-  private async fetchRows(client: OrcaRpcClient): Promise<WorkspaceRow[]> {
-    const ps = await client.call<PsResult>('worktree.ps', new PsParams());
+  private async fetchRows(hostKey: string): Promise<WorkspaceRow[]> {
+    const params = new PsParams();
+    const ps = await this.requireClient(hostKey).call<PsResult>('worktree.ps', params,
+      hostKey.length > 0 ? hostKey : undefined);
     const worktrees = ps.result.worktrees !== undefined ? ps.result.worktrees : [];
+    const label = this.labelOf(hostKey);
     const rows: WorkspaceRow[] = [];
     for (let i = 0; i < worktrees.length; i++) {
-      rows.push(this.parseRow(worktrees[i]));
+      rows.push(this.parseRow(worktrees[i], hostKey, label));
     }
     return rows;
   }
 
-  private parseRow(src: PsRow): WorkspaceRow {
+  private parseRow(src: PsRow, hostId: string, hostLabel: string): WorkspaceRow {
     const row = new WorkspaceRow();
     row.id = textOf(src.worktreeId);
     row.repoId = textOf(src.repoId);
@@ -730,7 +889,8 @@ export class ConnectionService {
     row.branch = textOf(src.branch);
     row.displayName = textOf(src.displayName);
     row.workspaceKind = textOf(src.workspaceKind);
-    row.hostId = textOf(src.hostId);
+    row.hostId = hostId.length > 0 ? hostId : textOf(src.hostId);
+    row.hostLabel = hostLabel;
     row.bot = textOf(src.bot);
     row.botHome = src.botHome === true;
     row.isMainWorktree = src.isMainWorktree === true;
@@ -798,10 +958,13 @@ export class ConnectionService {
     return agent;
   }
 
-  private async fetchBots(client: OrcaRpcClient, rows: WorkspaceRow[]): Promise<BotsSnapshot> {
+  private async fetchBots(hostKey: string, rows: WorkspaceRow[],
+    hostLabel: string): Promise<BotsSnapshot> {
+    const client = this.requireClient(hostKey);
+    const hostArg = hostKey.length > 0 ? hostKey : undefined;
     const snapshot = new BotsSnapshot();
     try {
-      const reply = await client.call<BotsListResult>('bots.list');
+      const reply = await client.call<BotsListResult>('bots.list', undefined, hostArg);
       snapshot.botsEnabled = reply.result.botsEnabled === true;
       snapshot.hideBotCreatedWorkspaces = reply.result.hideBotCreatedWorkspaces === true;
       const needs = reply.result.needsYou;
@@ -810,6 +973,8 @@ export class ConnectionService {
         const src = list[i];
         const bot = new BotRow();
         bot.id = textOf(src.id);
+        bot.hostId = hostKey;
+        bot.hostLabel = hostLabel;
         bot.name = textOf(src.name);
         bot.agent = textOf(src.agent);
         bot.avatar = textOf(src.avatar);
@@ -825,15 +990,16 @@ export class ConnectionService {
         }
         snapshot.bots.push(bot);
       }
-      hilog.info(DOMAIN, TAG, 'bots.list ok, %{public}d bots', snapshot.bots.length);
+      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s, %{public}d bots', hostLabel,
+        snapshot.bots.length);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown';
-      hilog.warn(DOMAIN, TAG, 'bots.list failed: %{public}s', message);
+      hilog.warn(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', hostLabel, message);
       return snapshot;
     }
     try {
       const params = new BotRosterParams();
-      const roster = await client.call<BotRosterResult>('bots.roster', params);
+      const roster = await client.call<BotRosterResult>('bots.roster', params, hostArg);
       const entries = roster.result.bots !== undefined ? roster.result.bots : [];
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
@@ -858,9 +1024,159 @@ export class ConnectionService {
     return snapshot;
   }
 
-  private async fetchRepos(client: OrcaRpcClient): Promise<RepoInfo[]> {
+  /** Asks the paired desktop which servers it relays, then reads every ready one in parallel. */
+  private async fetchServers(client: OrcaRpcClient, capabilities: string[],
+    direct: string[] = []): Promise<ServerSnapshot> {
+    const out = new ServerSnapshot();
+    if (capabilities.indexOf('mobile.desktop-relay.v1') < 0) {
+      hilog.info(DOMAIN, TAG, 'desktop does not advertise mobile.desktop-relay.v1, skipping servers');
+      return out;
+    }
+    let hosts: RelayHostSource[] = [];
     try {
-      const reply = await client.call<RepoListResult>('repo.list');
+      const reply = await client.call<RelayHostsResult>('mobileRelay.hosts.list');
+      hosts = reply.result.hosts !== undefined ? reply.result.hosts : [];
+      hilog.info(DOMAIN, TAG, 'mobileRelay.hosts.list ok, %{public}d hosts', hosts.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'mobileRelay.hosts.list failed: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+      return out;
+    }
+    const ready: RelayHostSource[] = [];
+    for (let i = 0; i < hosts.length; i++) {
+      const host = hosts[i];
+      const hostId = textOf(host.hostId);
+      const label = textOf(host.label);
+      if (hostId.length > 0 && host.relay === 'ready') {
+        if (direct.indexOf(hostId) >= 0) {
+          hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped, already paired directly', label);
+          continue;
+        }
+        ready.push(host);
+      } else {
+        hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped (%{public}s)',
+          label.length > 0 ? label : hostId, textOf(host.relay));
+      }
+    }
+    const jobs: Promise<ServerSnapshot>[] = [];
+    for (let i = 0; i < ready.length; i++) {
+      jobs.push(this.fetchServer(client, ready[i]));
+    }
+    // Each fetchServer swallows its own failures, so one server can never block the others.
+    const results = await Promise.all(jobs);
+    for (let i = 0; i < results.length; i++) {
+      out.bots = out.bots.concat(results[i].bots);
+      out.rows = out.rows.concat(results[i].rows);
+    }
+    hilog.info(DOMAIN, TAG, 'relay servers merged: %{public}d bots, %{public}d rows',
+      out.bots.length, out.rows.length);
+    return out;
+  }
+
+  /** One server: capability check, its bots + roster, and the rows that fold their run status. */
+  private async fetchServer(client: OrcaRpcClient, host: RelayHostSource): Promise<ServerSnapshot> {
+    const out = new ServerSnapshot();
+    const hostId = textOf(host.hostId);
+    const label = textOf(host.label).length > 0 ? textOf(host.label) : hostId;
+    if (hostId.length === 0) {
+      return out;
+    }
+    let capabilities: string[] = [];
+    try {
+      const status = await client.call<StatusResult>('status.get', undefined, hostId);
+      capabilities = status.result.capabilities !== undefined ? status.result.capabilities : [];
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'status.get host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+      return out;
+    }
+    if (capabilities.indexOf('bots.mobile.v1') < 0) {
+      hilog.info(DOMAIN, TAG, 'no bots.mobile.v1 host=%{public}s', label);
+      return out;
+    }
+    // Rows first: they carry the status the avatar mark folds from.
+    try {
+      const params = new RelayWorktreesParams();
+      params.hostId = hostId;
+      const reply = await client.call<RelayWorktreesResult>('mobileRelay.hosts.worktrees', params);
+      const list = reply.result.worktrees;
+      if (list !== undefined && list !== null) {
+        for (let i = 0; i < list.length; i++) {
+          out.rows.push(this.parseRow(list[i], hostId, label));
+        }
+      }
+      hilog.info(DOMAIN, TAG, 'mobileRelay.hosts.worktrees ok host=%{public}s %{public}d rows',
+        label, out.rows.length);
+    } catch (err) {
+      // Optional: missing rows lose only the avatar run state, never the bot list.
+      hilog.warn(DOMAIN, TAG, 'mobileRelay.hosts.worktrees host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+    }
+    let sources: BotSource[] = [];
+    let needsYou: Record<string, number> | undefined = undefined;
+    let listed: boolean = false;
+    try {
+      const reply = await client.call<BotsListResult>('bots.list', undefined, hostId);
+      sources = reply.result.bots !== undefined ? reply.result.bots : [];
+      needsYou = reply.result.needsYou;
+      listed = true;
+      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s %{public}d bots', label, sources.length);
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+    }
+    if (!listed) {
+      return out;
+    }
+    for (let i = 0; i < sources.length; i++) {
+      const src = sources[i];
+      const bot = new BotRow();
+      bot.id = textOf(src.id);
+      bot.hostId = hostId;
+      bot.hostLabel = label;
+      bot.name = textOf(src.name);
+      bot.agent = textOf(src.agent);
+      bot.avatar = textOf(src.avatar);
+      bot.avatarColor = src.avatarColor !== undefined && src.avatarColor !== null
+        ? src.avatarColor : '#b3dbf4';
+      bot.paused = src.paused === true;
+      bot.folder = textOf(src.folder);
+      bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
+      bot.homeId = bot.folderWorkspaceId.length > 0 ? 'folder:' + bot.folderWorkspaceId : '';
+      if (needsYou !== undefined && needsYou[bot.id] !== undefined) {
+        bot.needsYou = needsYou[bot.id];
+      }
+      out.bots.push(bot);
+    }
+    try {
+      const params = new BotRosterParams();
+      const reply = await client.call<BotRosterResult>('bots.roster', params, hostId);
+      const entries = reply.result.bots !== undefined ? reply.result.bots : [];
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = 0; j < out.bots.length; j++) {
+          if (out.bots[j].id === textOf(entries[i].id)) {
+            out.bots[j].specialty = textOf(entries[i].specialty);
+            out.bots[j].paused = out.bots[j].paused || entries[i].paused === true;
+            break;
+          }
+        }
+      }
+      hilog.info(DOMAIN, TAG, 'bots.roster ok host=%{public}s %{public}d entries',
+        label, entries.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bots.roster host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+    }
+    for (let i = 0; i < out.bots.length; i++) {
+      out.bots[i].status = foldBotStatus(out.rows, out.bots[i].name);
+    }
+    return out;
+  }
+
+  private async fetchRepos(hostKey: string): Promise<RepoInfo[]> {
+    try {
+      const reply = await this.requireClient(hostKey).call<RepoListResult>('repo.list', undefined,
+        hostKey.length > 0 ? hostKey : undefined);
       const repos = reply.result.repos !== undefined ? reply.result.repos : [];
       const out: RepoInfo[] = [];
       for (let i = 0; i < repos.length; i++) {

@@ -33,6 +33,10 @@ export const ORCA_CLIENT_CAPABILITIES: string[] = [
   'agentSession.create.message.v1',
   'agent-session.queued-image-cards.v1',
   'terminal.host-pane-respawn.v1',
+  // Relay: the host may then route calls to its configured servers and keep its relay watches.
+  'mobile.desktop-relay.v1',
+  'mobile.relay-host-worktree-deltas.v1',
+  'mobile.relay-hosts-changed-event.v1',
   'mobile.relay-host-rows-changed-event.v1'
   // Not declared: transport.compressed-frames.v1 (our socket adapter does not inflate gzip
   // frames), aiVault.chat-rows.v1 (no AI Vault surface here).

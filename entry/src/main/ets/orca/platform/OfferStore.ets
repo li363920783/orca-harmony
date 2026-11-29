@@ -6,6 +6,8 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaOffer';
 const PREFS_NAME: string = 'orca_native';
 const OFFER_KEY: string = 'pairing_offer';
+/** Every paired computer, in pairing order; the first one is the primary connection. */
+const OFFERS_KEY: string = 'pairing_offers';
 
 /**
  * Persists the raw pairing link (it carries the device token) in preferences.
@@ -27,24 +29,48 @@ export class OfferStore {
   }
 
   async load(): Promise<string> {
+    const all = await this.loadAll();
+    return all.length > 0 ? all[0] : '';
+  }
+
+  /** All pairing links; a legacy single-link install migrates on first read. */
+  async loadAll(): Promise<string[]> {
     try {
       const p = await this.open();
-      return await p.get(OFFER_KEY, '') as string;
+      const raw = await p.get(OFFERS_KEY, '') as string;
+      if (raw.length > 0) {
+        const parsed = JSON.parse(raw) as string[];
+        const out: string[] = [];
+        for (let i = 0; i < parsed.length; i++) {
+          if (typeof parsed[i] === 'string' && parsed[i].length > 0) {
+            out.push(parsed[i]);
+          }
+        }
+        return out;
+      }
+      const legacy = await p.get(OFFER_KEY, '') as string;
+      return legacy.length > 0 ? [legacy] : [];
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'load failed: %{public}s', JSON.stringify(err));
-      return '';
+      hilog.error(DOMAIN, TAG, 'loadAll failed: %{public}s', JSON.stringify(err));
+      return [];
     }
   }
 
   async save(link: string): Promise<void> {
+    await this.saveAll([link]);
+  }
+
+  async saveAll(links: string[]): Promise<void> {
     const p = await this.open();
-    await p.put(OFFER_KEY, link);
+    await p.put(OFFERS_KEY, JSON.stringify(links));
+    await p.delete(OFFER_KEY);
     await p.flush();
   }
 
   async clear(): Promise<void> {
     try {
       const p = await this.open();
+      await p.delete(OFFERS_KEY);
       await p.delete(OFFER_KEY);
       await p.flush();
     } catch (err) {

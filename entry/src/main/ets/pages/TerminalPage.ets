@@ -21,6 +21,8 @@ function plainText(raw: string): string {
 export struct TerminalPage {
   @Param handle: string = '';
   @Param title: string = '';
+  /** Empty for the paired desktop; `runtime:…` runs the terminal on that server. */
+  @Param executionHost: string = '';
   @Param service: ConnectionService = new ConnectionService();
   @Event onBack: () => void = (): void => {};
 
@@ -40,7 +42,7 @@ export struct TerminalPage {
   aboutToDisappear(): void {
     this.closed = true;
     if (this.streamId.length > 0) {
-      this.service.closeTerminalStream(this.streamId, this.handle);
+      this.service.closeTerminalStream(this.streamId, this.handle, this.executionHost);
       this.streamId = '';
     }
   }
@@ -72,7 +74,7 @@ export struct TerminalPage {
         }
         this.statusText = reason.length > 0 ? reason : '终端流已结束';
         hilog.warn(DOMAIN, TAG, 'terminal stream ended: %{public}s', reason);
-      });
+      }, this.executionHost);
     } catch (err) {
       this.statusText = '订阅终端失败';
       hilog.error(DOMAIN, TAG, 'terminal.subscribe failed');
@@ -85,7 +87,7 @@ export struct TerminalPage {
     }
     this.sending = true;
     try {
-      await this.service.sendTerminal(this.handle, text, enter);
+      await this.service.sendTerminal(this.handle, text, enter, this.executionHost);
       if (clearInput) {
         this.input = '';
       }

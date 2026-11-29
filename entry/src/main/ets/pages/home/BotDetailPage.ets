@@ -13,8 +13,19 @@ export struct BotDetailPage {
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   @Event onBack: () => void = (): void => {};
 
+  /** Only its own computer's rows: same-named bots on another server are different bots. */
+  private hostRows(): WorkspaceRow[] {
+    const out: WorkspaceRow[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].hostId === this.bot.hostId) {
+        out.push(this.rows[i]);
+      }
+    }
+    return out;
+  }
+
   private botSessions(): SessionRef[] {
-    return collectSessions(botWorkspaces(this.rows, this.bot));
+    return collectSessions(botWorkspaces(this.hostRows(), this.bot));
   }
 
   @Builder
@@ -119,6 +130,11 @@ export struct BotDetailPage {
                   .fontSize(11)
                   .fontColor($r('app.color.muted'))
               }
+              Text('在 ' + (this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑'))
+                .fontSize(11)
+                .fontColor($r('app.color.faint'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
@@ -131,8 +147,8 @@ export struct BotDetailPage {
           .border({ width: 1, color: $r('app.color.card_border') })
 
           Column() {
-            this.sectionTitle('它的工作区', botWorkspaces(this.rows, this.bot).length)
-            ForEach(botWorkspaces(this.rows, this.bot), (row: WorkspaceRow): void => {
+            this.sectionTitle('它的工作区', botWorkspaces(this.hostRows(), this.bot).length)
+            ForEach(botWorkspaces(this.hostRows(), this.bot), (row: WorkspaceRow): void => {
               this.workspaceLine(row);
             }, (row: WorkspaceRow): string => row.id)
             this.sectionTitle('会话树', this.botSessions().length)

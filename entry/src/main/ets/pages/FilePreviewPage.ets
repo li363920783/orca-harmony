@@ -85,6 +85,8 @@ export struct FilePreviewPage {
   @Param worktreeId: string = '';
   @Param relativePath: string = '';
   @Param fileName: string = '';
+  /** Empty for the paired desktop; `runtime:…` reads the file on that server. */
+  @Param executionHost: string = '';
   @Param service: ConnectionService = new ConnectionService();
   @Event onBack: () => void = (): void => {};
 
@@ -121,9 +123,9 @@ export struct FilePreviewPage {
     this.loading = true;
     this.errorText = '';
     this.notice = '';
-    const client: OrcaRpcClient = this.service.rpcClient();
+    const client: OrcaRpcClient = this.service.rpcClient(this.executionHost);
     try {
-      const stat: FileStat = await statPath(client, this.worktreeId, this.relativePath);
+      const stat: FileStat = await statPath(client, this.worktreeId, this.relativePath, this.executionHost);
       if (stat.isDirectory) {
         this.loading = false;
         this.errorText = '这是一个目录，请从文件列表进入';
@@ -143,7 +145,8 @@ export struct FilePreviewPage {
 
   private async loadImage(client: OrcaRpcClient): Promise<void> {
     try {
-      const preview: FileImage = await readImagePreview(client, this.worktreeId, this.relativePath);
+      const preview: FileImage = await readImagePreview(client, this.worktreeId, this.relativePath,
+        this.executionHost);
       const bytes = decodeBase64(preview.base64);
       const buffer: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       const source = image.createImageSource(buffer);
@@ -164,7 +167,8 @@ export struct FilePreviewPage {
 
   private async loadText(client: OrcaRpcClient): Promise<void> {
     try {
-      const text: FileText = await readTextFile(client, this.worktreeId, this.relativePath);
+      const text: FileText = await readTextFile(client, this.worktreeId, this.relativePath,
+        this.executionHost);
       if (text.isBinary) {
         this.isBinary = true;
         this.errorText = '该文件是二进制文件，手机端只显示大小与时间，不打开内容';

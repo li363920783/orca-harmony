@@ -6,6 +6,28 @@ import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { Haptics } from '../../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING_SOFT } from '../../orca/ui/Chrome';
 
+/** Distinct computers, first-seen order; an empty label reads as the paired desktop. */
+function hostLabelsOf(rows: WorkspaceRow[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const label = rows[i].hostLabel.length > 0 ? rows[i].hostLabel : '这台电脑';
+    if (out.indexOf(label) < 0) {
+      out.push(label);
+    }
+  }
+  return out;
+}
+
+function rowsOn(rows: WorkspaceRow[], label: string): WorkspaceRow[] {
+  const out: WorkspaceRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if ((rows[i].hostLabel.length > 0 ? rows[i].hostLabel : '这台电脑') === label) {
+      out.push(rows[i]);
+    }
+  }
+  return out;
+}
+
 @ComponentV2
 export struct WorkspacesTab {
   @Param rows: WorkspaceRow[] = [];
@@ -150,7 +172,7 @@ export struct WorkspacesTab {
 
       Column({ space: 4 }) {
         Row({ space: 6 }) {
-          if (row.hostId.length > 0 && row.hostId !== 'local') {
+          if (row.hostId.length > 0) {
             SymbolGlyph($r('sys.symbol.arrow_up_right'))
               .fontSize(11)
               .fontColor([$r('app.color.faint')])
@@ -260,6 +282,67 @@ export struct WorkspacesTab {
     }
   }
 
+  @Builder
+  hostHeader(label: string, count: number) {
+    Row() {
+      Text(label)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.muted'))
+        .layoutWeight(1)
+        .maxLines(1)
+      Text('' + count)
+        .fontSize(11)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .padding({ left: 18, right: 18, top: 12, bottom: 2 })
+  }
+
+  @Builder
+  groupItem(group: ProjectGroup) {
+    ListItemGroup({ header: this.projectHeader(group), space: 0 }) {
+      if (!this.isCollapsed(group.repo)) {
+        ForEach(group.rows, (row: WorkspaceRow): void => {
+          ListItem() {
+            this.workspaceRow(row, false, this.childrenOf(group, row).length);
+          }
+          .swipeAction({
+            start: {
+              builder: this.swipeButton($r('sys.symbol.pin'),
+                row.isPinned ? '取消置顶' : '置顶', '#F59E0B'),
+              onAction: (): void => {
+                Haptics.soft();
+                this.onTogglePin(row);
+              }
+            },
+            end: {
+              builder: this.swipeButton($r('sys.symbol.bell'),
+                row.unread ? '标为已读' : '标为未读', '#3B82F6'),
+              onAction: (): void => { this.onToggleRead(row); }
+            }
+          })
+        }, (row: WorkspaceRow): string => 'ws|' + row.id + '|' + row.unread + '|' + row.isPinned)
+        ForEach(group.rows, (row: WorkspaceRow): void => {
+          this.childItems(group, row);
+        }, (row: WorkspaceRow): string => 'kid|' + row.id + '|' + this.isExpanded(row.id))
+        ForEach(group.children, (orphan: WorkspaceRow): void => {
+          if (orphan.parentWorktreeId.length === 0) {
+            ListItem() {
+              this.workspaceRow(orphan, true, 0);
+            }
+          }
+        }, (orphan: WorkspaceRow): string => 'orphan|' + orphan.id)
+      }
+    }
+    .divider({
+      strokeWidth: 1,
+      color: $r('app.color.divider'),
+      startMargin: 18,
+      endMargin: 18
+    })
+  }
+
   build() {
     Column() {
       HomeHeader({
@@ -272,49 +355,22 @@ export struct WorkspacesTab {
         onSettings: this.onSettings
       })
       List({ space: 0 }) {
-        ForEach(groupProjects(this.rows), (group: ProjectGroup): void => {
-          ListItemGroup({ header: this.projectHeader(group), space: 0 }) {
-            if (!this.isCollapsed(group.repo)) {
-              ForEach(group.rows, (row: WorkspaceRow): void => {
-                ListItem() {
-                  this.workspaceRow(row, false, this.childrenOf(group, row).length);
-                }
-                .swipeAction({
-                  start: {
-                    builder: this.swipeButton($r('sys.symbol.pin'),
-                      row.isPinned ? '取消置顶' : '置顶', '#F59E0B'),
-                    onAction: (): void => {
-                      Haptics.soft();
-                      this.onTogglePin(row);
-                    }
-                  },
-                  end: {
-                    builder: this.swipeButton($r('sys.symbol.bell'),
-                      row.unread ? '标为已读' : '标为未读', '#3B82F6'),
-                    onAction: (): void => { this.onToggleRead(row); }
-                  }
-                })
-              }, (row: WorkspaceRow): string => 'ws|' + row.id + '|' + row.unread + '|' + row.isPinned)
-              ForEach(group.rows, (row: WorkspaceRow): void => {
-                this.childItems(group, row);
-              }, (row: WorkspaceRow): string => 'kid|' + row.id + '|' + this.isExpanded(row.id))
-              ForEach(group.children, (orphan: WorkspaceRow): void => {
-                if (orphan.parentWorktreeId.length === 0) {
-                  ListItem() {
-                    this.workspaceRow(orphan, true, 0);
-                  }
-                }
-              }, (orphan: WorkspaceRow): string => 'orphan|' + orphan.id)
+        if (hostLabelsOf(this.rows).length > 1) {
+          ForEach(hostLabelsOf(this.rows), (label: string): void => {
+            ListItem() {
+              this.hostHeader(label, rowsOn(this.rows, label).length);
             }
-          }
-          .divider({
-            strokeWidth: 1,
-            color: $r('app.color.divider'),
-            startMargin: 18,
-            endMargin: 18
-          })
-        }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
-          + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
+            ForEach(groupProjects(rowsOn(this.rows, label)), (group: ProjectGroup): void => {
+              this.groupItem(group);
+            }, (group: ProjectGroup): string => 'h|' + label + '|' + group.repo + '|'
+              + group.rows.length + '|' + this.isCollapsed(group.repo))
+          }, (label: string): string => 'host|' + label)
+        } else {
+          ForEach(groupProjects(this.rows), (group: ProjectGroup): void => {
+            this.groupItem(group);
+          }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
+            + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
+        }
       }
       .width('100%')
       .layoutWeight(1)

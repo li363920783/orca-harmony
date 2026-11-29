@@ -64,6 +64,9 @@ struct Index {
   @Local detailLoading: boolean = false;
   @Local detailError: string = '';
   @Local selectedTerminal: TerminalInfo = new TerminalInfo();
+  /** Which computer the open chat/terminal lives on; empty means the paired desktop. */
+  @Local chatHost: string = '';
+  @Local terminalHost: string = '';
   @Local selectedChat: AgentSession = new AgentSession();
   @Local previewPath: string = '';
   @Local previewName: string = '';
@@ -71,7 +74,7 @@ struct Index {
   private paths: NavPathStack = new NavPathStack();
   private service: ConnectionService = new ConnectionService();
   private store: OfferStore | undefined = undefined;
-  private savedLink: string = '';
+  private savedLinks: string[] = [];
   private wantConnection: boolean = false;
   private dropCount: number = 0;
 
@@ -88,22 +91,22 @@ struct Index {
   }
 
   private async restore(): Promise<void> {
-    let saved: string = '';
+    let saved: string[] = [];
     if (this.store !== undefined) {
-      saved = await this.store.load();
+      saved = await this.store.loadAll();
     }
     this.restoring = false;
     if (saved.length > 0) {
-      this.input = saved;
-      this.savedLink = saved;
+      this.input = saved[0];
+      this.savedLinks = saved;
       this.wantConnection = true;
       await this.connectWithRetry(saved);
     }
   }
 
   /** Bounded backoff; a drop or a cold start both land here. */
-  private async connectWithRetry(link: string): Promise<void> {
-    this.savedLink = link;
+  private async connectWithRetry(links: string[]): Promise<void> {
+    this.savedLinks = links;
     let lastError: string = '';
     for (let attempt = 0; attempt < RETRY_DELAYS.length; attempt++) {
       if (!this.wantConnection) {
@@ -119,7 +122,7 @@ struct Index {
       }
       this.status = STATUS_CONNECTING;
       try {
-        const result: ConnectResult = await this.service.connect(link);
+        const result: ConnectResult = await this.service.connect(links);
         this.applyResult(result);
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
@@ -156,6 +159,10 @@ struct Index {
       let bestAt: number = -1;
       for (let j = 0; j < this.rows.length; j++) {
         const row = this.rows[j];
+        // A bot's facts come from its own computer's rows; a same-named bot elsewhere is another bot.
+        if (row.hostId !== bot.hostId) {
+          continue;
+        }
         const owned = (bot.name.length > 0 && row.bot === bot.name)
           || (bot.homeId.length > 0 && row.id === bot.homeId);
         if (owned && row.lastActivityAt >= bestAt) {
@@ -178,7 +185,7 @@ struct Index {
       const bot = this.bots[i];
       if (bot.avatar.indexOf('upload:') === 0 && !bot.pngLoaded) {
         try {
-          bot.png = await this.service.readBotAvatar(bot.id);
+          bot.png = await this.service.readBotAvatar(bot.id, bot.hostId);
           bot.pngLoaded = true;
         } catch (err) {
           hilog.warn(DOMAIN, TAG, 'bots.avatar.read failed for %{public}s', bot.id);
@@ -199,7 +206,7 @@ struct Index {
     this.retryNote = '连接中断，正在自动重连…';
     this.detailLoading = false;
     Haptics.soft();
-    this.connectWithRetry(this.savedLink);
+    this.connectWithRetry(this.savedLinks);
   }
 
   private async manualConnect(): Promise<void> {
@@ -211,19 +218,46 @@ struct Index {
     }
     this.wantConnection = true;
     this.errorText = '';
-    await this.connectWithRetry(trimmed);
+    await this.connectWithRetry([trimmed]);
     if (this.status === STATUS_CONNECTED && this.store !== undefined) {
-      await this.store.save(trimmed);
+      this.savedLinks = [trimmed];
+      await this.store.saveAll(this.savedLinks);
     }
   }
 
   private async retryNow(): Promise<void> {
-    if (this.savedLink.length === 0) {
+    if (this.savedLinks.length === 0) {
       return;
     }
     this.wantConnection = true;
     this.errorText = '';
-    await this.connectWithRetry(this.savedLink);
+    await this.connectWithRetry(this.savedLinks);
+  }
+
+  /** Settings' add-box: one more computer, saved with the others and connected in the same fleet. */
+  private async addHostLink(link: string): Promise<void> {
+    const trimmed: string = link.trim();
+    if (trimmed.length === 0 || this.savedLinks.indexOf(trimmed) >= 0) {
+      return;
+    }
+    this.wantConnection = true;
+    const next = this.savedLinks.concat([trimmed]);
+    if (this.store !== undefined) {
+      await this.store.saveAll(next);
+    }
+    await this.connectWithRetry(next);
+  }
+
+  /** Distinct computer names among the rows, for the settings host list. */
+  private computerLabels(): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      const label = this.rows[i].hostLabel.length > 0 ? this.rows[i].hostLabel : '这台电脑';
+      if (out.indexOf(label) < 0) {
+        out.push(label);
+      }
+    }
+    return out;
   }
 
   private async doRefresh(): Promise<void> {
@@ -233,9 +267,9 @@ struct Index {
     }
     this.refreshing = true;
     try {
-      this.rows = await this.service.refresh();
-      const snapshot = await this.service.refreshBots(this.rows);
-      this.bots = this.mergeBotFacts(snapshot);
+      const snapshot = await this.service.refreshAll();
+      this.rows = snapshot.rows;
+      this.bots = this.mergeBotFacts(snapshot.bots);
       this.loadAvatars();
       Haptics.soft();
     } catch (err) {
@@ -252,8 +286,8 @@ struct Index {
     this.detailLoading = true;
     this.paths.pushPath({ name: 'workspace' });
     try {
-      this.detailSessions = await this.service.listSessions(row.id);
-      this.detailTerminals = await this.service.listTerminals(row.id);
+      this.detailSessions = await this.service.listSessions(row.id, row.hostId);
+      this.detailTerminals = await this.service.listTerminals(row.id, row.hostId);
     } catch (err) {
       this.detailError = '读取会话失败：' + (err instanceof Error ? err.message : '未知错误');
     }
@@ -267,11 +301,13 @@ struct Index {
 
   private openSession(ref: SessionRef): void {
     this.selectedChat = ref.agent;
+    this.chatHost = ref.hostId;
     this.paths.pushPath({ name: 'chat' });
   }
 
   private openTerminal(terminal: TerminalInfo): void {
     this.selectedTerminal = terminal;
+    this.terminalHost = terminal.hostId;
     this.paths.pushPath({ name: 'terminal' });
   }
 
@@ -298,8 +334,10 @@ struct Index {
   private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
     isPinned: boolean | undefined): Promise<void> {
     try {
-      await this.service.setWorkspaceFlags(row.id, isUnread, isPinned);
-      this.rows = await this.service.refresh();
+      await this.service.setWorkspaceFlags(row.id, isUnread, isPinned, row.hostId);
+      const snapshot = await this.service.refreshAll();
+      this.rows = snapshot.rows;
+      this.bots = this.mergeBotFacts(snapshot.bots);
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'worktree.set failed');
     }
@@ -307,10 +345,12 @@ struct Index {
 
   private async deleteSelected(): Promise<void> {
     try {
-      await this.service.deleteWorkspace(this.selected.id);
+      await this.service.deleteWorkspace(this.selected.id, this.selected.hostId);
       Haptics.success();
       this.paths.pop();
-      this.rows = await this.service.refresh();
+      const snapshot = await this.service.refreshAll();
+      this.rows = snapshot.rows;
+      this.bots = this.mergeBotFacts(snapshot.bots);
     } catch (err) {
       this.detailError = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
       hilog.error(DOMAIN, TAG, 'worktree.rm failed');
@@ -327,7 +367,9 @@ struct Index {
       await this.service.createWorkspace(repo.id, this.newName.trim());
       this.showCreate = false;
       this.newName = '';
-      this.rows = await this.service.refresh();
+      const snapshot = await this.service.refreshAll();
+      this.rows = snapshot.rows;
+      this.bots = this.mergeBotFacts(snapshot.bots);
       Haptics.success();
     } catch (err) {
       this.errorText = '新建失败：' + (err instanceof Error ? err.message : '未知错误');
@@ -345,9 +387,9 @@ struct Index {
     }
     if (clearSaved) {
       this.input = '';
-      this.savedLink = '';
+      this.savedLinks = [];
     } else {
-      this.input = this.savedLink;
+      this.input = this.savedLinks.length > 0 ? this.savedLinks[0] : '';
     }
     this.rows = [];
     this.bots = [];
@@ -439,6 +481,8 @@ struct Index {
             runtimeId: this.runtimeId,
             workspaceCount: this.rows.length,
             botCount: this.bots.length,
+            computers: this.computerLabels(),
+            onAddLink: (link: string): void => { this.addHostLink(link); },
             onReconnect: (): void => { this.retryNow(); },
             onDisconnectKeep: (): void => { this.disconnect(false); },
             onChangeLink: (): void => { this.disconnect(true); },
@@ -457,6 +501,7 @@ struct Index {
           TerminalPage({
             handle: this.selectedTerminal.handle,
             title: this.selectedTerminal.title,
+            executionHost: this.terminalHost,
             service: this.service,
             onBack: (): void => { this.paths.pop(); }
           })
@@ -472,6 +517,7 @@ struct Index {
           OrcaBackdrop()
           ChatPage({
             session: this.selectedChat,
+            executionHost: this.chatHost,
             service: this.service,
             onBack: (): void => { this.paths.pop(); }
           })
@@ -488,6 +534,7 @@ struct Index {
           FilesPage({
             worktreeId: this.selected.id,
             workspaceName: this.selected.name,
+            executionHost: this.selected.hostId,
             service: this.service,
             onOpenFile: (relativePath: string, fileName: string): void => {
               this.openFile(relativePath, fileName);
@@ -508,6 +555,7 @@ struct Index {
             worktreeId: this.selected.id,
             relativePath: this.previewPath,
             fileName: this.previewName,
+            executionHost: this.selected.hostId,
             service: this.service,
             onBack: (): void => { this.paths.pop(); }
           })

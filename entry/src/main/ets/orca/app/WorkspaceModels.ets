@@ -52,6 +52,8 @@ export class WorkspaceRow {
   displayName: string = '';
   workspaceKind: string = '';
   hostId: string = '';
+  /** Display name of the computer this row lives on; empty reads as the paired desktop. */
+  hostLabel: string = '';
   bot: string = '';
   botHome: boolean = false;
   isMainWorktree: boolean = false;
@@ -80,6 +82,9 @@ export class WorkspaceRow {
 /** One bot as `bots.list` sends it, plus roster facts merged by the service. */
 export class BotRow {
   id: string = '';
+  /** The computer this bot lives on: empty is the paired desktop, `runtime:` is a relayed server. */
+  hostId: string = '';
+  hostLabel: string = '';
   name: string = '';
   agent: string = '';
   avatar: string = '';
@@ -212,6 +217,7 @@ export function isEmptyId(id: string): boolean {
 export class SessionRef {
   workspaceId: string = '';
   workspaceName: string = '';
+  hostId: string = '';
   repo: string = '';
   agent: AgentSession = new AgentSession();
 }
@@ -256,6 +262,7 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
       const ref = new SessionRef();
       ref.workspaceId = row.id;
       ref.workspaceName = rowTitle(row);
+      ref.hostId = row.hostId;
       ref.repo = row.repo;
       ref.agent = agent;
       out.push(ref);

@@ -118,23 +118,23 @@ function mtimeToMs(raw: number): number {
   return raw > 0 && raw < 100000000000 ? raw * 1000 : raw;
 }
 
-/** files.readDir, falling back to the capped files.list older hosts answer. */
+/** files.readDir, falling back to the capped files.list older hosts answer. `executionHost` is top-level routing. */
 export async function listDirectory(client: OrcaRpcClient, worktreeId: string,
-  relativePath: string, limit: number): Promise<FileListing> {
+  relativePath: string, limit: number, executionHost?: string): Promise<FileListing> {
   const params = new DirReadParams();
   params.worktree = 'id:' + worktreeId;
   params.relativePath = relativePath;
   params.limit = limit;
   const listing = new FileListing();
   try {
-    const reply = await client.call<DirPageReply>('files.readDir', params);
+    const reply = await client.call<DirPageReply>('files.readDir', params, executionHost);
     const rows = reply.result.entries !== undefined ? reply.result.entries : [];
     for (let i = 0; i < rows.length; i++) {
       listing.entries.push(toEntry(rows[i], relativePath));
     }
     listing.total = reply.result.total !== undefined ? reply.result.total : rows.length;
     listing.hasMore = reply.result.hasMore === true;
-    await enrichStats(client, worktreeId, listing.entries);
+    await enrichStats(client, worktreeId, listing.entries, executionHost);
     hilog.info(DOMAIN, TAG, 'files.readDir ok %{public}s count=%{public}d total=%{public}d',
       relativePath.length > 0 ? relativePath : '/', listing.entries.length, listing.total);
     return listing;
@@ -146,7 +146,7 @@ export async function listDirectory(client: OrcaRpcClient, worktreeId: string,
   }
   const legacyParams = new WorktreeOnlyParams();
   legacyParams.worktree = 'id:' + worktreeId;
-  const reply = await client.call<LegacyListReply>('files.list', legacyParams);
+  const reply = await client.call<LegacyListReply>('files.list', legacyParams, executionHost);
   const files = reply.result.files !== undefined ? reply.result.files : [];
   const dirs: FileEntry[] = [];
   const leaves: FileEntry[] = [];
@@ -193,7 +193,8 @@ function toEntry(row: DirEntryRow, parent: string): FileEntry {
 }
 
 /** Size and mtime come from files.stat; the listing protocol itself carries neither. */
-async function enrichStats(client: OrcaRpcClient, worktreeId: string, entries: FileEntry[]): Promise<void> {
+async function enrichStats(client: OrcaRpcClient, worktreeId: string, entries: FileEntry[],
+  executionHost?: string): Promise<void> {
   let done: number = 0;
   for (let i = 0; i < entries.length && done < STAT_ENRICH_LIMIT; i++) {
     const entry = entries[i];
@@ -202,7 +203,7 @@ async function enrichStats(client: OrcaRpcClient, worktreeId: string, entries: F
     }
     done++;
     try {
-      const info = await statPath(client, worktreeId, entry.relativePath);
+      const info = await statPath(client, worktreeId, entry.relativePath, executionHost);
       entry.size = info.size;
       entry.mtimeMs = info.mtimeMs;
     } catch (err) {
@@ -212,11 +213,11 @@ async function enrichStats(client: OrcaRpcClient, worktreeId: string, entries: F
 }
 
 export async function statPath(client: OrcaRpcClient, worktreeId: string,
-  relativePath: string): Promise<FileStat> {
+  relativePath: string, executionHost?: string): Promise<FileStat> {
   const params = new WorktreePathParams();
   params.worktree = 'id:' + worktreeId;
   params.relativePath = relativePath;
-  const reply = await client.call<StatReply>('files.stat', params);
+  const reply = await client.call<StatReply>('files.stat', params, executionHost);
   const info = new FileStat();
   info.size = reply.result.size !== undefined ? reply.result.size : -1;
   info.isDirectory = reply.result.isDirectory === true;
@@ -225,11 +226,11 @@ export async function statPath(client: OrcaRpcClient, worktreeId: string,
 }
 
 export async function readTextFile(client: OrcaRpcClient, worktreeId: string,
-  relativePath: string): Promise<FileText> {
+  relativePath: string, executionHost?: string): Promise<FileText> {
   const params = new WorktreePathParams();
   params.worktree = 'id:' + worktreeId;
   params.relativePath = relativePath;
-  const reply = await client.call<TextReply>('files.read', params);
+  const reply = await client.call<TextReply>('files.read', params, executionHost);
   const text = new FileText();
   text.content = reply.result.content !== undefined ? reply.result.content : '';
   text.truncated = reply.result.truncated === true;
@@ -241,11 +242,11 @@ export async function readTextFile(client: OrcaRpcClient, worktreeId: string,
 }
 
 export async function readImagePreview(client: OrcaRpcClient, worktreeId: string,
-  relativePath: string): Promise<FileImage> {
+  relativePath: string, executionHost?: string): Promise<FileImage> {
   const params = new WorktreePathParams();
   params.worktree = 'id:' + worktreeId;
   params.relativePath = relativePath;
-  const reply = await client.call<ImageReply>('files.readPreview', params);
+  const reply = await client.call<ImageReply>('files.readPreview', params, executionHost);
   const image = new FileImage();
   const content = reply.result.content;
   const mime = reply.result.mimeType;

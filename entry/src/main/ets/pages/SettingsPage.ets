@@ -9,10 +9,15 @@ export struct SettingsPage {
   @Param runtimeId: string = '';
   @Param workspaceCount: number = 0;
   @Param botCount: number = 0;
+  /** Display names of every computer in the current fleet. */
+  @Param computers: string[] = [];
+  @Event onAddLink: (link: string) => void = (link: string): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onReconnect: () => void = (): void => {};
   @Event onDisconnectKeep: () => void = (): void => {};
   @Event onChangeLink: () => void = (): void => {};
+
+  @Local newLink: string = '';
 
   @Builder
   metaRow(label: string, value: string) {
@@ -55,6 +60,56 @@ export struct SettingsPage {
             this.metaRow('主机', this.endpoint)
             this.metaRow('运行时', this.runtimeId)
             this.metaRow('工作区', this.workspaceCount + ' 个 · ' + this.botCount + ' 个机器人')
+            this.metaRow('电脑', this.computers.length + ' 台')
+            ForEach(this.computers, (name: string): void => {
+              Row({ space: 8 }) {
+                Circle({ width: 7, height: 7 })
+                  .fill($r('app.color.running'))
+                Text(name)
+                  .fontSize(12)
+                  .fontColor($r('app.color.ink_soft'))
+                  .layoutWeight(1)
+                  .maxLines(1)
+              }
+              .width('100%')
+              .padding({ left: 70 })
+            }, (name: string): string => 'host|' + name)
+          }
+          .width('100%')
+          .padding(18)
+          .borderRadius(22)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+
+          Column({ space: 10 }) {
+            Text('再连一台电脑')
+              .fontSize(12)
+              .fontColor($r('app.color.muted'))
+              .width('100%')
+            TextInput({ text: this.newLink, placeholder: '粘贴另一台机器的 orca://pair 链接' })
+              .type(InputType.Password)
+              .height(44)
+              .fontSize(13)
+              .onChange((value: string): void => { this.newLink = value; })
+            Button('添加并连接')
+              .width('100%')
+              .height(44)
+              .fontSize(14)
+              .fontColor($r('app.color.ink'))
+              .backgroundColor(Color.Transparent)
+              .backgroundBlurStyle(GLASS_BLUR_THIN)
+              .systemMaterial(glassThin())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .borderRadius(16)
+              .onClick((): void => {
+                const link = this.newLink;
+                this.newLink = '';
+                this.onAddLink(link);
+              })
+            Text('每台电脑一条独立连接，列表按电脑分段；配对链接含 device token，不要外发。')
+              .fontSize(11)
+              .fontColor($r('app.color.faint'))
           }
           .width('100%')
           .padding(18)

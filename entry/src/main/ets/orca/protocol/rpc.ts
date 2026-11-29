@@ -55,6 +55,8 @@ export interface OrcaRequest {
   deviceToken: string
   method: string
   params?: Object
+  /** Top-level routing field: the host forwards the call to this relayed server. */
+  executionHost?: string
 }
 
 export interface OrcaRpcClientOptions {
@@ -70,6 +72,8 @@ export interface OrcaRpcClientOptions {
 
 /** A host that stops answering must surface as an error so the page can retry. */
 const CALL_TIMEOUT_MS: number = 15000;
+/** A relayed call is two hops (desktop -> server); it needs more room than a local one. */
+const RELAY_TIMEOUT_MS: number = 25000;
 
 export class OrcaRpcClient {
   private readonly endpointUrl: string
@@ -138,15 +142,15 @@ export class OrcaRpcClient {
     })
   }
 
-  call<T>(method: string, params?: Object): Promise<RpcCallResult<T>> {
+  call<T>(method: string, params?: Object, executionHost?: string): Promise<RpcCallResult<T>> {
     if (this.state !== 'ready') {
       return Promise.reject(new Error('not connected: ' + this.state))
     }
     const id = 'rpc-' + (++this.requestCounter) + '-' + Date.now()
-    const request: OrcaRequest = { id: id, deviceToken: this.deviceToken, method: method }
-    if (params !== undefined) {
-      request.params = params
-    }
+    const relayed = executionHost !== undefined && executionHost.length > 0
+    const hostText = relayed && executionHost !== undefined ? executionHost : 'local'
+    this.log('info', 'rpc ' + method + ' host=' + hostText)
+    const request = this.buildRequest(id, method, params, executionHost)
     const sealed = this.session.sealText(JSON.stringify(request))
     const sent = this.socket.send(sealed)
     return new Promise<RpcCallResult<T>>((resolve, reject) => {
@@ -167,7 +171,7 @@ export class OrcaRpcClient {
         if (rejecter !== undefined) {
           rejecter(new Error('rpc timeout: ' + method))
         }
-      }, CALL_TIMEOUT_MS))
+      }, relayed ? RELAY_TIMEOUT_MS : CALL_TIMEOUT_MS))
       sent.then(
         () => {},
         (error: Error) => {
@@ -180,16 +184,33 @@ export class OrcaRpcClient {
     })
   }
 
+  /** `executionHost` must sit at the request's top level; inside params it would be a server argument. */
+  private buildRequest(id: string, method: string, params: Object | undefined,
+    executionHost: string | undefined): OrcaRequest {
+    const request: OrcaRequest = { id: id, deviceToken: this.deviceToken, method: method }
+    if (params !== undefined) {
+      request.params = params
+    }
+    if (executionHost !== undefined && executionHost.length > 0) {
+      request.executionHost = executionHost
+    }
+    return request
+  }
+
   /**
    * Opens a host stream (terminal.subscribe / nativeChat.subscribe). The host answers every
    * frame with the request id, including the final `{type:'end'|'error'}` frame.
    */
-  subscribe(method: string, params: Object, onFrame: (envelope: RpcEnvelope) => void): string {
+  subscribe(method: string, params: Object, onFrame: (envelope: RpcEnvelope) => void,
+    executionHost?: string): string {
     if (this.state !== 'ready') {
       throw new Error('not connected: ' + this.state)
     }
     const id = 'stream-' + (++this.requestCounter) + '-' + Date.now()
-    const request: OrcaRequest = { id: id, deviceToken: this.deviceToken, method: method, params: params }
+    const relayed = executionHost !== undefined && executionHost.length > 0
+    const hostText = relayed && executionHost !== undefined ? executionHost : 'local'
+    this.log('info', 'rpc stream ' + method + ' host=' + hostText)
+    const request = this.buildRequest(id, method, params, executionHost)
     this.streams.set(id, onFrame)
     this.socket.send(this.session.sealText(JSON.stringify(request))).catch((error: Error) => {
       this.streams.delete(id)
