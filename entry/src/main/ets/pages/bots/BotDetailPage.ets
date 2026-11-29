@@ -1,0 +1,269 @@
+/** Bot hub: face, name, specialty, run state, agent, computer, and every settings page. */
+import { BotRow } from '../../orca/app/WorkspaceModels';
+import { ConnectionService } from '../../orca/app/ConnectionService';
+import { BotConfig, readBot, agentLabel, permissionModeLabel } from '../../orca/app/botApi';
+import { BotAvatar } from '../../orca/ui/BotAvatar';
+import { StateMark } from '../../orca/ui/StatusDot';
+import { GLASS_BLUR, glassSurface, glassThin } from '../../orca/ui/Chrome';
+import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
+import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
+
+const PAGE_IDENTITY: string = 'identity';
+const PAGE_PERMISSIONS: string = 'permissions';
+const PAGE_WHO_CAN_ASK: string = 'who-can-ask';
+const PAGE_CONNECTORS: string = 'connectors';
+const PAGE_TOOLS: string = 'tools';
+const PAGE_COMPUTER: string = 'computer';
+const PAGE_AGENT: string = 'agent';
+
+function runStateLabel(status: string, paused: boolean): string {
+  if (paused) {
+    return '已暂停';
+  }
+  if (status === 'working') {
+    return '工作中';
+  }
+  if (status === 'waiting' || status === 'active') {
+    return '空闲';
+  }
+  if (status === 'permission' || status === 'blocked') {
+    return '需要你批准';
+  }
+  if (status === 'done') {
+    return '已完成';
+  }
+  return '空闲';
+}
+
+@ComponentV2
+export struct BotDetailPage {
+  @Param bot: BotRow = new BotRow();
+  @Param service: ConnectionService = new ConnectionService();
+  /** Empty for the paired desktop; `runtime:…` for a relayed server. */
+  @Param hostId: string = '';
+  @Event onBack: () => void = (): void => {};
+  /** One of identity | permissions | who-can-ask | connectors | tools | computer | agent. */
+  @Event onOpenPage: (page: string) => void = (page: string): void => {};
+
+  @Local config: BotConfig | undefined = undefined;
+  @Local loading: boolean = true;
+  @Local errorText: string = '';
+  @Local insets: WindowInsets = windowInsets();
+
+  aboutToAppear(): void {
+    this.load();
+  }
+
+  private topInset(): number {
+    return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  private async load(): Promise<void> {
+    if (!this.service.isConnected()) {
+      this.loading = false;
+      this.errorText = '连接已断开';
+      return;
+    }
+    this.loading = true;
+    try {
+      const config = await readBot(this.service, this.hostId, this.bot.id);
+      if (config === null) {
+        this.errorText = '服务端没有这个机器人，可能需要更新服务端';
+      } else {
+        this.config = config;
+      }
+    } catch (err) {
+      this.errorText = '读取机器人失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+    this.loading = false;
+  }
+
+  private agentText(): string {
+    const agent = this.config !== undefined ? this.config.agent : this.bot.agent;
+    return agentLabel(agent);
+  }
+
+  private permissionText(): string {
+    if (this.config === undefined || this.config.permissionMode.length === 0) {
+      return '跟随聊天设置';
+    }
+    return permissionModeLabel(this.config.permissionMode);
+  }
+
+  private memberText(): string {
+    if (this.config === undefined) {
+      return this.loading ? '读取中…' : '需要更新服务端';
+    }
+    return this.config.members.length === 0 ? '只有你' : this.config.members.length + ' 个人可以问';
+  }
+
+  private connectorText(): string {
+    if (this.config === undefined) {
+      return this.loading ? '读取中…' : '需要更新服务端';
+    }
+    const names: string[] = [];
+    if (this.config.slackApps.length > 0) {
+      names.push('Slack');
+    }
+    if (this.config.linearWorkspaces.length > 0) {
+      names.push('Linear');
+    }
+    if (this.config.githubLinked) {
+      names.push('GitHub');
+    }
+    if (this.config.google) {
+      names.push('Google');
+    }
+    return names.length > 0 ? names.join(' · ') : '未连接';
+  }
+
+  private modelText(): string {
+    if (this.config === undefined) {
+      return '聊天默认';
+    }
+    return this.config.launchModel.length > 0 ? this.config.launchModel : '聊天默认';
+  }
+
+  private folderText(): string {
+    if (this.config !== undefined && this.config.folder.length > 0) {
+      return this.config.folder;
+    }
+    return this.bot.folder.length > 0 ? this.bot.folder : '未设置目录';
+  }
+
+  private hostText(): string {
+    return this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑';
+  }
+
+  @Builder
+  entry(icon: string, title: string, subtitle: string, page: string) {
+    Row({ space: 12 }) {
+      Stack() {
+        Text(icon)
+          .fontSize(17)
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(11)
+      .backgroundColor(BOT_ROW_ICON_BG)
+
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(15)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+        Text(subtitle)
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([$r('app.color.faint')])
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .onClick((): void => { this.onOpenPage(page); })
+  }
+
+  @Builder
+  divider() {
+    Divider()
+      .strokeWidth(1)
+      .color($r('app.color.divider'))
+      .margin({ left: 60 })
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      BotPageHeader({ title: '机器人', topInset: this.topInset(), onBack: this.onBack })
+
+      Scroll() {
+        Column({ space: 12 }) {
+          Row({ space: 14 }) {
+            BotAvatar({ bot: this.bot, diameter: 64, surface: $r('app.color.canvas'), showStatus: true })
+            Column({ space: 4 }) {
+              Text(this.bot.name.length > 0 ? this.bot.name : '未命名机器人')
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.ink'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.bot.specialty.length > 0 ? this.bot.specialty
+                : (this.bot.paused ? '已暂停' : '没有写 SOUL 简介'))
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Row({ space: 6 }) {
+                StateMark({ state: this.bot.paused ? 'inactive' : this.bot.status, diameter: 8 })
+                Text(runStateLabel(this.bot.status, this.bot.paused) + ' · ' + this.agentText())
+                  .fontSize(11)
+                  .fontColor($r('app.color.muted'))
+              }
+              Text('在 ' + this.hostText())
+                .fontSize(11)
+                .fontColor($r('app.color.faint'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(16)
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
+          .systemMaterial(glassThin())
+          .border({ width: 1, color: $r('app.color.card_border') })
+
+          if (this.errorText.length > 0) {
+            Text(this.errorText)
+              .fontSize(12)
+              .fontColor($r('app.color.error_text'))
+              .width('100%')
+              .padding(12)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.error_surface'))
+          }
+
+          Column({ space: 0 }) {
+            this.entry('🎭', '身份与头像', this.bot.name + ' · ' + this.agentText(), PAGE_IDENTITY)
+            this.divider()
+            this.entry('🛡️', '权限', this.permissionText(), PAGE_PERMISSIONS)
+            this.divider()
+            this.entry('👥', '谁可以问', this.memberText(), PAGE_WHO_CAN_ASK)
+            this.divider()
+            this.entry('🔌', '连接器', this.connectorText(), PAGE_CONNECTORS)
+            this.divider()
+            this.entry('🧰', 'MCP 工具', '查看、添加、查看工具值和登录', PAGE_TOOLS)
+            this.divider()
+            this.entry('📁', '导出目录', this.folderText(), PAGE_COMPUTER)
+            this.divider()
+            this.entry('💻', '电脑', this.hostText(), PAGE_COMPUTER)
+            this.divider()
+            this.entry('⚙️', 'Agent 配置', this.agentText() + ' · ' + this.modelText(), PAGE_AGENT)
+          }
+          .width('100%')
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .clip(true)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 40 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
