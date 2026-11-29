@@ -1,12 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HdsNavigation, HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
+import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef } from '../orca/app/WorkspaceModels';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop } from '../orca/ui/Chrome';
+import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
 import { ChatPage } from './ChatPage';
@@ -28,6 +29,12 @@ const STATUS_CONNECTED: number = 2;
 const STATUS_ERROR: number = 3;
 
 const RETRY_DELAYS: number[] = [0, 1200, 2500, 4000, 7000, 10000];
+
+/** Immersive material for the floating bar, same pair the system glass uses. */
+const GLASS_MATERIAL: SystemMaterialParams = {
+  materialType: hdsMaterial.MaterialType.IMMERSIVE,
+  materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve: () => void): void => {
@@ -72,6 +79,7 @@ struct Index {
   @Local previewName: string = '';
 
   private paths: NavPathStack = new NavPathStack();
+  @Local private insets: WindowInsets = windowInsets();
   private service: ConnectionService = new ConnectionService();
   private store: OfferStore | undefined = undefined;
   private savedLinks: string[] = [];
@@ -655,11 +663,16 @@ struct Index {
     .justifyContent(FlexAlign.Center)
   }
 
+  private topInset(): number {
+    return this.getUIContext().px2vp(this.insets.top);
+  }
+
   @Builder
   tabsView() {
     HdsTabs({ barPosition: BarPosition.End }) {
       TabContent() {
         OverviewTab({
+          topInset: this.topInset(),
           bots: this.bots,
           rows: this.rows,
           refreshing: this.refreshing,
@@ -678,6 +691,7 @@ struct Index {
       .tabBar('总览')
       TabContent() {
         BotsTab({
+          topInset: this.topInset(),
           bots: this.bots,
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
@@ -689,6 +703,7 @@ struct Index {
       .tabBar('机器人')
       TabContent() {
         SessionsTab({
+          topInset: this.topInset(),
           rows: this.rows,
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
@@ -700,6 +715,7 @@ struct Index {
       .tabBar('会话')
       TabContent() {
         WorkspacesTab({
+          topInset: this.topInset(),
           rows: this.rows,
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
@@ -715,16 +731,13 @@ struct Index {
     .vertical(false)
     .barOverlap(true)
     .barBackgroundColor(Color.Transparent)
-    .barBackgroundEffect({ radius: 28, saturation: 1.8, brightness: 1.06, color: '#D9F4F7FC' })
     .barFloatingStyle({
-      barBottomMargin: 18,
-      barOpacity: 0.92,
-      lightColor: '#5CFFFFFF',
-      systemMaterialEffect: {
-        materialType: hdsMaterial.MaterialType.IMMERSIVE,
-        materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
-      }
+      barBottomMargin: 28,
+      adaptToHandedness: true,
+      systemMaterialEffect: GLASS_MATERIAL
     })
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    .safeAreaPadding({ bottom: 0 })
     .onChange((index: number): void => {
       this.activeTab = index;
     })
@@ -841,6 +854,6 @@ struct Index {
     .mode(NavigationMode.Stack)
     .hideTitleBar(true)
     .hideBackButton(true)
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }
 }

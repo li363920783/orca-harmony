@@ -4,7 +4,7 @@ import { BotRow, botSubtitle, relativeTime } from '../../orca/app/WorkspaceModel
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
-import { GLASS_BLUR, glassSurface, SPRING } from '../../orca/ui/Chrome';
+import { GLASS_BLUR_THIN, glassThin, SPRING } from '../../orca/ui/Chrome';
 
 /** needs-you first, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
@@ -54,6 +54,8 @@ export struct BotsTab {
   @Event onSettings: () => void = (): void => {};
   @Event onOpenBot: (bot: BotRow) => void = (bot: BotRow): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
+  /** Status-bar height in vp, handed down from the window insets. */
+  @Param topInset: number = 0;
 
   @Local pressedId: string = '';
 
@@ -121,6 +123,7 @@ export struct BotsTab {
   build() {
     Column() {
       HomeHeader({
+        topInset: this.topInset,
         title: '机器人',
         subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
         refreshing: this.refreshing,
@@ -176,8 +179,8 @@ export struct BotsTab {
           endMargin: 18
         })
         .padding({ bottom: 120 })
-        .backgroundBlurStyle(GLASS_BLUR)
-        .systemMaterial(glassSurface())
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .systemMaterial(glassThin())
         .margin({ left: 12, right: 12, bottom: 8 })
         .borderRadius(22)
         .animation({ curve: curves.springMotion(0.5, 0.85) })

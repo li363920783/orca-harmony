@@ -67,21 +67,36 @@ export struct OrcaBackdrop {
           .opacity(0.18)
           .blur(70)
           .offset({ x: 170, y: 760 })
+        // Structure low on the screen: the tab bar blurs what sits behind it, and a
+        // flat gradient blurs to a flat wash, so the glass needs shapes to pick up.
+        Circle({ width: 320, height: 320 })
+          .fill('#4C74D8')
+          .opacity(0.34)
+          .blur(80)
+          .offset({ x: -140, y: 520 })
+        Circle({ width: 280, height: 280 })
+          .fill('#7FA8F2')
+          .opacity(0.30)
+          .blur(70)
+          .offset({ x: 150, y: 540 })
       }
       .width('100%')
       .height('100%')
       .translate({ y: this.parallax * 0.06 })
 
       // Bottom sink: gives the floating tab bar a body to sit in instead of dead white glass.
+      // Full-height gradient rather than a positioned 260vp block: Stack children have no
+      // .align() positioner, so a fixed-height block just stacks at the top.
       Column()
         .width('100%')
-        .height(260)
+        .height('100%')
         .linearGradient({
-          angle: 180,
+          angle: 160,
           colors: [[$r('app.color.backdrop_sink_clear'), 0.0],
-            [$r('app.color.backdrop_sink'), 1.0]]
+            [$r('app.color.backdrop_sink_clear'), 0.55],
+            [$r('app.color.backdrop_sink'), 0.82],
+            [$r('app.color.backdrop_sink_deep'), 1.0]]
         })
-        .align(Alignment.Bottom)
 
       ForEach(GRAIN, (dot: number[]): void => {
         Circle({ width: dot[2] * 1.6, height: dot[2] * 1.6 })

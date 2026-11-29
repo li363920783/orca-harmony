@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { observeWindowInsets } from '../orca/platform/WindowInsets';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaShell';
@@ -30,6 +31,8 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, '%{public}s', 'Succeeded in loading the content.');
       // 沉浸式：窗口全屏布局，内容延伸到状态栏和导航条下方，避让由页面按安全区处理。
       try {
+        // Insets before the first frame, so the page dodges the status bar without a jump.
+        observeWindowInsets(windowStage.getMainWindowSync());
         windowStage.getMainWindowSync().setWindowLayoutFullScreen(true).then((): void => {
           hilog.info(DOMAIN, TAG, '%{public}s', 'Window layout set to full screen.');
         }).catch((e: Error): void => {

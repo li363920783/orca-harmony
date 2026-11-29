@@ -55,6 +55,8 @@ export struct SessionsTab {
   @Event onSettings: () => void = (): void => {};
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
+  /** Status-bar height in vp, handed down from the window insets. */
+  @Param topInset: number = 0;
 
   @Local showFilter: boolean = false;
   @Local groupBy: number = GROUP_STATE;
@@ -314,6 +316,7 @@ export struct SessionsTab {
   build() {
     Column() {
       HomeHeader({
+        topInset: this.topInset,
         title: '会话',
         subtitle: this.filtered().length + ' 个会话',
         refreshing: this.refreshing,
@@ -352,8 +355,8 @@ export struct SessionsTab {
         .padding({ bottom: 120 })
         .margin({ left: 12, right: 12 })
         .borderRadius(22)
-        .backgroundBlurStyle(GLASS_BLUR)
-        .systemMaterial(glassSurface())
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .systemMaterial(glassThin())
         .animation({ curve: curves.springMotion(0.5, 0.85) })
       } else {
         Column({ space: 6 }) {

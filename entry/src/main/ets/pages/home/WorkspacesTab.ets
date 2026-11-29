@@ -36,6 +36,8 @@ export struct WorkspacesTab {
   @Event onSettings: () => void = (): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
+  /** Status-bar height in vp, handed down from the window insets. */
+  @Param topInset: number = 0;
   @Event onTogglePin: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onToggleRead: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
 
@@ -346,6 +348,7 @@ export struct WorkspacesTab {
   build() {
     Column() {
       HomeHeader({
+        topInset: this.topInset,
         title: '工作区',
         subtitle: this.rows.length + ' 个工作区 · ' + groupProjects(this.rows).length + ' 个项目',
         refreshing: this.refreshing,
@@ -381,8 +384,8 @@ export struct WorkspacesTab {
       .padding({ bottom: 120 })
       .margin({ left: 12, right: 12 })
       .borderRadius(22)
-      .backgroundBlurStyle(GLASS_BLUR)
-      .systemMaterial(glassSurface())
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
       .animation({ curve: curves.springMotion(0.5, 0.85) })
     }
     .width('100%')

@@ -53,6 +53,8 @@ export struct HomeHeader {
   @Param showRefresh: boolean = true;
   @Param showSettings: boolean = false;
   @Param showFilter: boolean = false;
+  /** Status-bar height in vp; the header pads itself so the title never sits under it. */
+  @Param topInset: number = 0;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onFilter: () => void = (): void => {};
@@ -89,7 +91,7 @@ export struct HomeHeader {
       }
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 6, bottom: 10 })
+    .padding({ left: 18, right: 18, top: this.topInset + 6, bottom: 10 })
     .alignItems(VerticalAlign.Center)
     .backgroundBlurStyle(GLASS_BLUR_THIN)
     .systemMaterial(glassThin())

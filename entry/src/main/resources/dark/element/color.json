@@ -186,11 +186,15 @@
     },
     {
       "name": "backdrop_sink",
-      "value": "#14161C"
+      "value": "#1B2233"
     },
     {
       "name": "backdrop_sink_clear",
-      "value": "#0014161C"
+      "value": "#001B2233"
+    },
+    {
+      "name": "backdrop_sink_deep",
+      "value": "#0E1A33"
     }
   ]
 }

@@ -50,6 +50,8 @@ export struct OverviewTab {
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onNewWorkspace: () => void = (): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
+  /** Status-bar height in vp, handed down from the window insets. */
+  @Param topInset: number = 0;
 
   @Local fabIn: boolean = false;
   @Local fabPressed: boolean = false;
@@ -199,6 +201,7 @@ export struct OverviewTab {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Column() {
         HomeHeader({
+          topInset: this.topInset,
           title: '总览',
           subtitle: this.rows.length + ' 个工作区 · ' + this.bots.length + ' 个机器人',
           refreshing: this.refreshing,
@@ -227,8 +230,8 @@ export struct OverviewTab {
           }
           .width('100%')
           .padding({ bottom: 150 })
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
           .margin({ left: 12, right: 12 })
           .borderRadius(22)
         }
