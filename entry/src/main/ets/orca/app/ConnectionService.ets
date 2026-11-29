@@ -740,8 +740,7 @@ export class ConnectionService {
   }
 
   closeTerminalStream(streamId: string, handle: string, executionHost?: string): void {
-    const client = executionHost !== undefined && executionHost.length > 0
-      ? this.hosts.get(executionHost) : this.client;
+    const client = this.clientFor(executionHost);
     if (client === undefined) {
       return;
     }
@@ -856,13 +855,28 @@ export class ConnectionService {
   private requireClient(executionHost?: string): OrcaRpcClient {
     if (executionHost !== undefined && executionHost.length > 0) {
       const host = this.hosts.get(executionHost);
-      if (host === undefined) {
-        throw new Error('未连接：' + executionHost);
+      if (host !== undefined) {
+        return host;
       }
-      return host;
+      // Relayed servers have no socket of their own: the paired desktop forwards any
+      // request whose top-level executionHost is a `runtime:` id. Use the primary
+      // client and let the envelope do the routing.
+      if (this.client !== undefined) {
+        return this.client;
+      }
+      throw new Error('未连接：' + executionHost);
     }
     if (this.client === undefined) {
       throw new Error('未连接：' + 'no active session');
+    }
+    return this.client;
+  }
+
+  /** Socket carrying a host's traffic, or undefined when nothing can carry it. */
+  private clientFor(executionHost?: string): OrcaRpcClient | undefined {
+    if (executionHost !== undefined && executionHost.length > 0) {
+      const host = this.hosts.get(executionHost);
+      return host !== undefined ? host : this.client;
     }
     return this.client;
   }
