@@ -28,6 +28,16 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, TAG, '%{public}s', 'Succeeded in loading the content.');
+      // 沉浸式：窗口全屏布局，内容延伸到状态栏和导航条下方，避让由页面按安全区处理。
+      try {
+        windowStage.getMainWindowSync().setWindowLayoutFullScreen(true).then((): void => {
+          hilog.info(DOMAIN, TAG, '%{public}s', 'Window layout set to full screen.');
+        }).catch((e: Error): void => {
+          hilog.error(DOMAIN, TAG, 'Failed to set full screen layout. Cause: %{public}s', JSON.stringify(e));
+        });
+      } catch (e) {
+        hilog.error(DOMAIN, TAG, 'getMainWindowSync failed. Cause: %{public}s', JSON.stringify(e));
+      }
     });
   }
 
