@@ -1,7 +1,16 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { parsePairingInput } from '../protocol/pairing';
-import { OrcaRpcClient, RpcEnvelope, StreamFrame } from '../protocol/rpc';
+import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+import {
+  decodeTerminalStreamFrame,
+  frameText,
+  TERMINAL_OP_ERROR,
+  TERMINAL_OP_OUTPUT,
+  TERMINAL_OP_SNAPSHOT_CHUNK,
+  TERMINAL_OP_SNAPSHOT_END,
+  TERMINAL_OP_SNAPSHOT_START
+} from '../protocol/terminalStream';
 import { WsAdapter } from '../platform/WsAdapter';
 import { runSelfTests } from '../core/selftest';
 
@@ -146,10 +155,15 @@ class TerminalSendParams {
   enter: boolean = true;
 }
 
+class TerminalCapabilities {
+  terminalBinaryStream: number = 1;
+}
+
 class TerminalSubscribeParams {
   terminal: string = '';
   client: TerminalClient = new TerminalClient();
   viewport: Viewport = new Viewport();
+  capabilities: TerminalCapabilities = new TerminalCapabilities();
 }
 
 class TerminalUnsubscribeParams {
@@ -416,27 +430,44 @@ export class ConnectionService {
     const client = this.requireClient();
     const params = new TerminalSubscribeParams();
     params.terminal = handle;
+    let inSnapshot: boolean = false;
+    // Mobile terminal output is binary; the stream header carries the opcode.
+    client.setBinaryHandler((bytes: Uint8Array): void => {
+      const frame = decodeTerminalStreamFrame(bytes);
+      if (frame === null) {
+        return;
+      }
+      if (frame.opcode === TERMINAL_OP_SNAPSHOT_START) {
+        inSnapshot = true;
+        onChunk('', true);
+        return;
+      }
+      if (frame.opcode === TERMINAL_OP_SNAPSHOT_CHUNK) {
+        if (inSnapshot) {
+          onChunk(frameText(frame), false);
+        }
+        return;
+      }
+      if (frame.opcode === TERMINAL_OP_SNAPSHOT_END) {
+        inSnapshot = false;
+        return;
+      }
+      if (frame.opcode === TERMINAL_OP_OUTPUT) {
+        onChunk(frameText(frame), false);
+        return;
+      }
+      if (frame.opcode === TERMINAL_OP_ERROR) {
+        client.setBinaryHandler(undefined);
+        onEnd(frameText(frame));
+      }
+    });
     return client.subscribe('terminal.subscribe', params, (envelope: RpcEnvelope): void => {
-      const frame = envelope.result as StreamFrame;
-      if (!envelope.ok || frame === undefined) {
-        onEnd(envelope.error !== undefined ? envelope.error.message : '终端流已断开');
+      if (envelope.ok) {
+        // JSON control reply ("subscribed"); frames arrive on the binary path.
         return;
       }
-      if (frame.type === 'scrollback' && frame.serialized !== undefined) {
-        onChunk(frame.serialized, true);
-        return;
-      }
-      if (frame.chunk !== undefined) {
-        onChunk(frame.chunk, false);
-        return;
-      }
-      if (frame.type === 'error') {
-        onEnd(frame.message !== undefined ? frame.message : '终端流出错');
-        return;
-      }
-      if (frame.type === 'end') {
-        onEnd('');
-      }
+      client.setBinaryHandler(undefined);
+      onEnd(envelope.error !== undefined ? envelope.error.message : '终端流已断开');
     });
   }
 
@@ -445,6 +476,7 @@ export class ConnectionService {
     if (client === undefined) {
       return;
     }
+    client.setBinaryHandler(undefined);
     client.unsubscribeStream(streamId);
     const params = new TerminalUnsubscribeParams();
     params.subscriptionId = handle + ':' + CLIENT_ID;

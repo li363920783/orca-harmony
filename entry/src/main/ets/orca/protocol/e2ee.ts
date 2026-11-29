@@ -342,6 +342,26 @@ export class E2EESession {
     return utf8Decode(plaintext)
   }
 
+  /** Opens a binary-kind frame; mobile terminal streams arrive this way. */
+  openBinary(frame: Uint8Array): Uint8Array | null {
+    if (this.schedule === null) {
+      return null
+    }
+    const plaintext = openFrame(
+      frame,
+      this.schedule.desktopToMobileKey,
+      this.schedule.sessionId,
+      'desktop-to-mobile',
+      'binary',
+      this.inboundCounter
+    )
+    if (plaintext === null) {
+      return null
+    }
+    this.inboundCounter++
+    return plaintext
+  }
+
   /** Sealed auth frame carrying this session's transcript hash and the device token. */
   sealAuth(deviceToken: string): string {
     return this.sealText(JSON.stringify({

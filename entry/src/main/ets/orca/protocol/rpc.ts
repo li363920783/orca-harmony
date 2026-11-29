@@ -68,6 +68,9 @@ export interface OrcaRpcClientOptions {
   onClosed?: (reason: string) => void
 }
 
+/** A host that stops answering must surface as an error so the page can retry. */
+const CALL_TIMEOUT_MS: number = 15000;
+
 export class OrcaRpcClient {
   private readonly endpointUrl: string
   private readonly session: E2EESession
@@ -80,6 +83,7 @@ export class OrcaRpcClient {
   private handshakeReject: ((error: Error) => void) | null = null
   private readonly pending: Map<string, (envelope: RpcEnvelope) => void> = new Map()
   private readonly pendingReject: Map<string, (error: Error) => void> = new Map()
+  private readonly pendingTimers: Map<string, number> = new Map()
   private readonly streams: Map<string, (envelope: RpcEnvelope) => void> = new Map()
   private readonly onClosed: (reason: string) => void
   private closedNotified: boolean = false
@@ -155,9 +159,19 @@ export class OrcaRpcClient {
         }
       })
       this.pendingReject.set(id, reject)
+      this.pendingTimers.set(id, setTimeout(() => {
+        this.pendingTimers.delete(id)
+        this.pending.delete(id)
+        const rejecter = this.pendingReject.get(id)
+        this.pendingReject.delete(id)
+        if (rejecter !== undefined) {
+          rejecter(new Error('rpc timeout: ' + method))
+        }
+      }, CALL_TIMEOUT_MS))
       sent.then(
         () => {},
         (error: Error) => {
+          this.clearTimer(id)
           this.pending.delete(id)
           this.pendingReject.delete(id)
           reject(error)
@@ -214,10 +228,25 @@ export class OrcaRpcClient {
     })
   }
 
+  private binaryHandler: ((bytes: Uint8Array) => void) | undefined = undefined
+
+  /** Terminal output arrives as binary-kind frames; the owner parses the inner stream header. */
+  setBinaryHandler(handler: ((bytes: Uint8Array) => void) | undefined): void {
+    this.binaryHandler = handler
+  }
+
   private handleMessage(data: string | ArrayBuffer): void {
     if (typeof data !== 'string') {
-      // Phase 1 advertises no compressed frames, so the host never sends binary here.
-      this.log('warn', 'ignored a binary frame')
+      if (this.state !== 'ready' || this.binaryHandler === undefined) {
+        this.log('warn', 'ignored a binary frame: no terminal stream is open')
+        return
+      }
+      const plaintext = this.session.openBinary(new Uint8Array(data))
+      if (plaintext === null) {
+        this.log('warn', 'dropped a binary frame that failed to open')
+        return
+      }
+      this.binaryHandler(plaintext)
       return
     }
     if (this.state === 'awaiting-ready') {
@@ -290,24 +319,34 @@ export class OrcaRpcClient {
       this.log('warn', 'dropped a non-JSON payload')
       return
     }
+    // Read the pending entry before deleting it: delete-then-get made every reply look unsolicited.
+    const settle = this.pending.get(envelope.id)
+    this.clearTimer(envelope.id)
     this.pending.delete(envelope.id)
     this.pendingReject.delete(envelope.id)
     const settleStream = this.streams.get(envelope.id)
     if (settleStream !== undefined) {
       const frame = envelope.result as StreamFrame
-      const isEnd = !envelope.ok || frame.type === 'end' || frame.type === 'error'
+      const isEnd = !envelope.ok || frame === undefined || frame.type === 'end' || frame.type === 'error'
       if (isEnd) {
         this.streams.delete(envelope.id)
       }
       settleStream(envelope)
       return
     }
-    const settle = this.pending.get(envelope.id)
     if (settle === undefined) {
       // Host-initiated event we did not subscribe to.
       return
     }
     settle(envelope)
+  }
+
+  private clearTimer(id: string): void {
+    const timer = this.pendingTimers.get(id)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.pendingTimers.delete(id)
+    }
   }
 
   private failAll(error: Error): void {
@@ -325,7 +364,10 @@ export class OrcaRpcClient {
     if (rejectHandshake !== null) {
       rejectHandshake(error)
     }
+    this.binaryHandler = undefined
     this.pending.clear()
+    this.pendingTimers.forEach((timer: number) => clearTimeout(timer))
+    this.pendingTimers.clear()
     this.streams.clear()
     const rejecters = this.pendingReject
     rejecters.forEach((reject: (error: Error) => void) => reject(error))
