@@ -13,6 +13,9 @@ export class StructuredItem {
   id: string = '';
   revision: number = 0;
   views: ChatMessageView[] = [];
+  /** The pending approval this item holds, empty for every other item and once it is resolved. */
+  approvalTitle: string = '';
+  approvalDetail: string = '';
 }
 
 export class StructuredEvent {
@@ -33,6 +36,10 @@ interface WireBounded {
   head?: string;
 }
 
+interface WireResolution {
+  state?: string;
+}
+
 interface WireJournalBody {
   kind?: string;
   role?: string;
@@ -44,6 +51,9 @@ interface WireJournalBody {
   path?: string;
   title?: string;
   question?: string;
+  description?: string;
+  detail?: string | null;
+  resolution?: WireResolution;
 }
 
 interface WireJournalItem {
@@ -136,6 +146,30 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
   return views;
 }
 
+/** The pending approval's title and detail; empty for every other body and once resolved. */
+class PendingApproval {
+  title: string = '';
+  detail: string = '';
+}
+
+function pendingApprovalOf(body: WireJournalBody | undefined): PendingApproval {
+  const out = new PendingApproval();
+  if (body === undefined || body.kind !== 'approval') {
+    return out;
+  }
+  // An answered or cancelled prompt is transcript history, not something to answer now.
+  if (body.resolution === undefined || body.resolution.state !== 'pending') {
+    return out;
+  }
+  out.title = body.title !== undefined && body.title.length > 0 ? body.title : '等待审批';
+  if (body.detail !== undefined && body.detail !== null && body.detail.length > 0) {
+    out.detail = body.detail;
+  } else if (body.description !== undefined) {
+    out.detail = body.description;
+  }
+  return out;
+}
+
 function toStructuredEvent(payload: Object | undefined): StructuredEvent {
   const event = new StructuredEvent();
   if (payload === undefined) {
@@ -162,6 +196,9 @@ function toStructuredEvent(payload: Object | undefined): StructuredEvent {
     entry.id = source.itemId !== undefined ? source.itemId : 'item-' + i;
     entry.revision = source.revision !== undefined ? source.revision : 0;
     entry.views = views;
+    const pending = pendingApprovalOf(source.body);
+    entry.approvalTitle = pending.title;
+    entry.approvalDetail = pending.detail;
     event.items.push(entry);
   }
   if (event.type === 'error' && wire.message !== undefined) {

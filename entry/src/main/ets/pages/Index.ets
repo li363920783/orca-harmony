@@ -32,6 +32,7 @@ import { TaskDetailPage } from './tasks/TaskDetailPage';
 import { LinearIssueInfo } from '../orca/app/tasksApi';
 import { AutomationsPage } from './automations/AutomationsPage';
 import { McpServersPage } from './mcp/McpServersPage';
+import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
 
 const DOMAIN: number = 0x0000;
@@ -398,6 +399,10 @@ struct Index {
     this.paths.pushPath({ name: 'mcp' });
   }
 
+  private openHistory(): void {
+    this.paths.pushPath({ name: 'agent-history' });
+  }
+
   /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
   private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
     isPinned: boolean | undefined): Promise<void> {
@@ -637,6 +642,21 @@ struct Index {
         Stack() {
           OrcaBackdrop()
           McpServersPage({
+            service: this.service,
+            hostId: '',
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'agent-history') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          AgentHistoryPage({
             service: this.service,
             hostId: '',
             onBack: (): void => { this.paths.pop(); }
@@ -900,6 +920,7 @@ struct Index {
             this.showCreate = true;
           },
           onOpenTasks: (): void => { this.openTasks(); },
+          onOpenHistory: (): void => { this.openHistory(); },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }

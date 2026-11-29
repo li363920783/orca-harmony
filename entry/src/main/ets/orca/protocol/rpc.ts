@@ -142,12 +142,17 @@ export class OrcaRpcClient {
     })
   }
 
-  call<T>(method: string, params?: Object, executionHost?: string): Promise<RpcCallResult<T>> {
+  /** `timeoutMs` overrides the default budget for a method the host answers slowly (a history scan). */
+  call<T>(method: string, params?: Object, executionHost?: string,
+    timeoutMs?: number): Promise<RpcCallResult<T>> {
     if (this.state !== 'ready') {
       return Promise.reject(new Error('not connected: ' + this.state))
     }
     const id = 'rpc-' + (++this.requestCounter) + '-' + Date.now()
     const relayed = executionHost !== undefined && executionHost.length > 0
+    const budget = timeoutMs !== undefined && timeoutMs > 0
+      ? timeoutMs
+      : (relayed ? RELAY_TIMEOUT_MS : CALL_TIMEOUT_MS)
     const hostText = relayed && executionHost !== undefined ? executionHost : 'local'
     this.log('info', 'rpc ' + method + ' host=' + hostText)
     const request = this.buildRequest(id, method, params, executionHost)
@@ -171,7 +176,7 @@ export class OrcaRpcClient {
         if (rejecter !== undefined) {
           rejecter(new Error('rpc timeout: ' + method))
         }
-      }, relayed ? RELAY_TIMEOUT_MS : CALL_TIMEOUT_MS))
+      }, budget))
       sent.then(
         () => {},
         (error: Error) => {
