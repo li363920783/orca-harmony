@@ -321,6 +321,9 @@ struct Index {
 
   private openChat(session: AgentSession): void {
     this.selectedChat = session;
+    // Sessions come from the workspace's host; without this the chat reads the
+    // paired desktop and a server session looks empty.
+    this.chatHost = this.selected.hostId;
     this.paths.pushPath({ name: 'chat' });
   }
 
