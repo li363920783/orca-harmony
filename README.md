@@ -20,7 +20,7 @@ Orca 鸿蒙壳（路线 A）：ArkWeb 加载 Orca 桌面自带的 Web 客户端�
 ```bash
 export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
 export PATH=/Applications/DevEco-Studio.app/Contents/tools/node/bin:/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin:/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin:$PATH
-cd /Users/limaolin/orca/workspaces/orca-harmony/orca-harmony-shell
+cd /Users/limaolin/DevEcoStudioProjects/orca-harmony
 ohpm install --all
 hvigorw --no-daemon assembleHap --mode module -p product=default -p module=entry@default
 ```
