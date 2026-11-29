@@ -181,6 +181,29 @@ export function isBusyState(state: string): boolean {
   return state === 'working' || state === 'waiting';
 }
 
+/** Low to high; unknown states never win a fold. */
+const BOT_STATUS_ORDER: string[] = ['inactive', 'done', 'active', 'working', 'permission'];
+
+/** Highest-priority run state among the rows a bot owns; `bots.list` has no status of its own. */
+export function foldBotStatus(rows: WorkspaceRow[], name: string): string {
+  if (name.length === 0) {
+    return '';
+  }
+  let best: string = '';
+  let bestRank: number = -1;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].bot !== name) {
+      continue;
+    }
+    const rank = BOT_STATUS_ORDER.indexOf(rows[i].status);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = rows[i].status;
+    }
+  }
+  return best;
+}
+
 export function isEmptyId(id: string): boolean {
   return id.length === 0;
 }

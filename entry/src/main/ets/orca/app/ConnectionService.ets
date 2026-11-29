@@ -14,7 +14,7 @@ import {
   TERMINAL_OP_SNAPSHOT_START
 } from '../protocol/terminalStream';
 import { WsAdapter } from '../platform/WsAdapter';
-import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
+import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, foldBotStatus, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
 import { runSelfTests } from '../core/selftest';
 
 const DOMAIN: number = 0x0000;
@@ -417,7 +417,7 @@ export class ConnectionService {
     out.endpoint = offer.endpoint;
     out.rows = await this.fetchRows(client);
     out.repos = await this.fetchRepos(client);
-    out.bots = await this.fetchBots(client);
+    out.bots = await this.fetchBots(client, out.rows);
     this.linking = false;
     hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces', out.rows.length);
     return out;
@@ -432,9 +432,9 @@ export class ConnectionService {
   }
 
   /** Re-reads bots and their roster facts; a host without bots answers `botsEnabled:false`. */
-  async refreshBots(): Promise<BotsSnapshot> {
+  async refreshBots(rows: WorkspaceRow[]): Promise<BotsSnapshot> {
     const client = this.requireClient();
-    return await this.fetchBots(client);
+    return await this.fetchBots(client, rows);
   }
 
   /** A `upload:<revision>` avatar's PNG bytes, base64; empty when the host has none. */
@@ -798,7 +798,7 @@ export class ConnectionService {
     return agent;
   }
 
-  private async fetchBots(client: OrcaRpcClient): Promise<BotsSnapshot> {
+  private async fetchBots(client: OrcaRpcClient, rows: WorkspaceRow[]): Promise<BotsSnapshot> {
     const snapshot = new BotsSnapshot();
     try {
       const reply = await client.call<BotsListResult>('bots.list');
@@ -849,6 +849,10 @@ export class ConnectionService {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown';
       hilog.warn(DOMAIN, TAG, 'bots.roster failed: %{public}s', message);
+    }
+    // bots.list carries no run state: fold it from the ps rows named after the bot.
+    for (let i = 0; i < snapshot.bots.length; i++) {
+      snapshot.bots[i].status = foldBotStatus(rows, snapshot.bots[i].name);
     }
     // Recent activity and preview come from the bot's home workspace, when the ps list carries it.
     return snapshot;

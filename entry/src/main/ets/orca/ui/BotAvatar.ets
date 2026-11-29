@@ -1,6 +1,6 @@
 /** Bot face: shipped mascot, uploaded PNG, emoji, or the name's initial — never a blank square. */
 import { BotRow } from '../app/WorkspaceModels';
-import { C_BLOCKED, C_IDLE } from './StatusDot';
+import { C_BLOCKED, C_IDLE, stateColor } from './StatusDot';
 import { glassThin } from './Chrome';
 
 const MASCOT_PREFIX: string = 'mascot:';
@@ -55,8 +55,15 @@ export struct BotAvatar {
     return '';
   }
 
+  /** `bots.list` sends no run state; the service folds it from the bot's ps rows. */
+  private spins(): boolean {
+    return this.bot.status === 'working'
+      || this.bot.status === 'waiting'
+      || this.bot.status === 'permission';
+  }
+
   private needsMark(): boolean {
-    return this.showStatus && (this.bot.paused || this.bot.needsYou > 0);
+    return this.showStatus && (this.bot.paused || this.spins() || this.bot.needsYou > 0);
   }
 
   build() {
@@ -98,14 +105,24 @@ export struct BotAvatar {
       .clip(true)
       if (this.needsMark()) {
         Stack() {
-          Circle({ width: this.diameter * 0.36, height: this.diameter * 0.36 })
-            .fill(this.bot.paused ? C_IDLE : C_BLOCKED)
+          if (this.bot.paused) {
+            Circle({ width: this.diameter * 0.36, height: this.diameter * 0.36 })
+              .fill(C_IDLE)
+          } else if (this.spins()) {
+            LoadingProgress()
+              .width(this.diameter * 0.42)
+              .height(this.diameter * 0.42)
+              .color(stateColor(this.bot.status))
+          } else {
+            Circle({ width: this.diameter * 0.36, height: this.diameter * 0.36 })
+              .fill(C_BLOCKED)
+          }
         }
-        .width(this.diameter * 0.36 + 4)
-        .height(this.diameter * 0.36 + 4)
+        .width(this.diameter * 0.42 + 8)
+        .height(this.diameter * 0.42 + 8)
         .borderRadius(this.diameter)
         .backgroundColor(this.surface)
-        .offset({ x: this.diameter * 0.32, y: this.diameter * 0.32 })
+        .offset({ x: this.diameter * 0.3, y: this.diameter * 0.3 })
       }
     }
     .width(this.diameter + 4)

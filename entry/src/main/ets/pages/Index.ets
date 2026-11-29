@@ -234,7 +234,7 @@ struct Index {
     this.refreshing = true;
     try {
       this.rows = await this.service.refresh();
-      const snapshot = await this.service.refreshBots();
+      const snapshot = await this.service.refreshBots(this.rows);
       this.bots = this.mergeBotFacts(snapshot);
       this.loadAvatars();
       Haptics.soft();
