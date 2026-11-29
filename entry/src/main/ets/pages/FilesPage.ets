@@ -1,70 +1,24 @@
-import { curves } from '@kit.ArkUI';
+import { curves, promptAction } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
-import { FileEntry, FileListing, listDirectory } from '../orca/app/filesApi';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING } from '../orca/ui/Chrome';
+import { FileEntry, FileListing, FileText, listDirectory, readTextFile, statPath } from '../orca/app/filesApi';
+import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GlassChip } from './PageChips';
+import {
+  breadcrumbSegments, classify, FILTER_ALL, FILTER_CODE, FILTER_DIRECTORY, FILTER_IMAGE, FILTER_TEXT,
+  formatSize, formatTime, iconOf, KIND_BINARY, KIND_DIRECTORY, kindLabel, pathAtSegments, SORT_NAME,
+  SORT_SIZE, SORT_TIME, visibleEntries
+} from './FileTypes';
 
 // Imported by Index.ets (destination 'files'). Reads through ConnectionService.rpcClient() + filesApi.
 // No wire schema is added here: files.readDir replies {entries[{name,isDirectory,isSymlink}],total,hasMore}.
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 const PAGE_LIMIT: number = 300;
-
-class EntrySource implements IDataSource {
-  private entries: FileEntry[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.entries.length;
-  }
-
-  getData(index: number): FileEntry {
-    return this.entries[index];
-  }
-
-  set(next: FileEntry[]): void {
-    this.entries = next;
-    for (let i = 0; i < this.listeners.length; i++) {
-      this.listeners[i].onDataReloaded();
-    }
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const at = this.listeners.indexOf(listener);
-    if (at >= 0) {
-      this.listeners.splice(at, 1);
-    }
-  }
-}
-
-function formatSize(size: number): string {
-  if (size < 0) {
-    return '';
-  }
-  if (size < 1024) {
-    return size + ' B';
-  }
-  if (size < 1024 * 1024) {
-    return (size / 1024).toFixed(1) + ' KB';
-  }
-  return (size / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-function formatTime(ms: number): string {
-  if (ms <= 0) {
-    return '';
-  }
-  const date = new Date(ms);
-  const pad = (value: number): string => value < 10 ? '0' + value : '' + value;
-  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
-    ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
-}
+/** Row stat calls are one round trip each; enrich at most this many rows per directory. */
+const ROW_STAT_LIMIT: number = 120;
 
 @ComponentV2
 export struct FilesPage {
@@ -84,10 +38,19 @@ export struct FilesPage {
   @Local hasMore: boolean = false;
   @Local legacy: boolean = false;
   @Local pressed: string = '';
-  private source: EntrySource = new EntrySource();
+  @Local entries: FileEntry[] = [];
+  @Local query: string = '';
+  @Local filter: number = FILTER_ALL;
+  @Local sort: number = SORT_NAME;
+  @Local ascending: boolean = true;
+  @Local private insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
     this.load('');
+  }
+
+  private topPad(): number {
+    return this.getUIContext().px2vp(this.insets.top);
   }
 
   private async load(path: string): Promise<void> {
@@ -105,7 +68,9 @@ export struct FilesPage {
       this.total = listing.total;
       this.hasMore = listing.hasMore;
       this.legacy = listing.legacy;
-      this.source.set(listing.entries);
+      this.query = '';
+      await this.enrichMissing(listing.entries);
+      this.entries = listing.entries.slice();
     } catch (err) {
       this.errorText = '读取目录失败：' + (err instanceof Error ? err.message : '未知错误');
       hilog.error(DOMAIN, TAG, 'files.readDir failed for %{public}s', path);
@@ -113,10 +78,29 @@ export struct FilesPage {
     this.loading = false;
   }
 
+  /** filesApi stops after 40 stats; the list still shows sizes/mtimes for the visible page. */
+  private async enrichMissing(entries: FileEntry[]): Promise<void> {
+    let done: number = 0;
+    for (let i = 0; i < entries.length && done < ROW_STAT_LIMIT; i++) {
+      const entry = entries[i];
+      if (entry.isDirectory || entry.size >= 0) {
+        continue;
+      }
+      done++;
+      try {
+        const info = await statPath(this.service.rpcClient(this.executionHost), this.worktreeId,
+          entry.relativePath, this.executionHost);
+        entry.size = info.size;
+        entry.mtimeMs = info.mtimeMs;
+      } catch (err) {
+        // A vanished row keeps its name; only metadata is missing.
+      }
+    }
+  }
+
   private goUp(): void {
     const at = this.currentPath.lastIndexOf('/');
-    const parent = at < 0 ? '' : this.currentPath.substring(0, at);
-    this.load(parent);
+    this.load(at < 0 ? '' : this.currentPath.substring(0, at));
   }
 
   private open(entry: FileEntry): void {
@@ -127,18 +111,118 @@ export struct FilesPage {
     this.onOpenFile(entry.relativePath, entry.name);
   }
 
-  private pathLabel(): string {
-    return this.currentPath.length === 0 ? '/ 根目录' : '/ ' + this.currentPath;
+  private segments(): string[] {
+    return breadcrumbSegments(this.currentPath);
+  }
+
+  private visible(): FileEntry[] {
+    return visibleEntries(this.entries, this.query, this.filter, this.sort, this.ascending);
+  }
+
+  private toggleSort(next: number): void {
+    if (this.sort === next) {
+      this.ascending = !this.ascending;
+    } else {
+      this.sort = next;
+      this.ascending = true;
+    }
+  }
+
+  private sortLabel(label: string, mode: number): string {
+    return this.sort === mode ? label + (this.ascending ? ' ↑' : ' ↓') : label;
+  }
+
+  private toast(message: string): void {
+    promptAction.showToast({ message: message });
+  }
+
+  private copyText(text: string, label: string): void {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    pasteboard.getSystemPasteboard().setData(data).then((): void => {
+      this.toast(label + '已复制');
+    }, (): void => {
+      this.toast('复制失败');
+    });
+  }
+
+  private copyPath(entry: FileEntry): void {
+    this.copyText(entry.relativePath, '路径');
+  }
+
+  private async copyContent(entry: FileEntry): Promise<void> {
+    if (!this.service.isConnected()) {
+      this.toast('连接已断开');
+      return;
+    }
+    try {
+      const text: FileText = await readTextFile(this.service.rpcClient(this.executionHost),
+        this.worktreeId, entry.relativePath, this.executionHost);
+      if (text.isBinary) {
+        this.toast('二进制文件没有可复制的文本');
+        return;
+      }
+      this.copyText(text.content, '内容');
+    } catch (err) {
+      this.toast('读取内容失败：' + (err instanceof Error ? err.message : '未知错误'));
+    }
+  }
+
+  private metaOf(entry: FileEntry): string {
+    const kind = classify(entry);
+    const size = entry.isDirectory ? '' : formatSize(entry.size);
+    const time = entry.mtimeMs > 0 ? formatTime(entry.mtimeMs) : '';
+    if (entry.isDirectory) {
+      return time.length > 0 ? '目录 · ' + time : '目录';
+    }
+    const head = size.length > 0 ? size : kindLabel(kind);
+    return time.length > 0 ? head + ' · ' + time : head;
   }
 
   @Builder
-  row(entry: FileEntry) {
-    Row({ space: 12 }) {
-      Text(entry.isDirectory ? '▸' : (entry.isSymlink ? '↗' : '·'))
-        .fontSize(16)
-        .fontColor($r('app.color.muted'))
-        .width(18)
-        .textAlign(TextAlign.Center)
+  iconTile(entry: FileEntry) {
+    Stack() {
+      if (classify(entry) === KIND_DIRECTORY) {
+        SymbolGlyph($r('sys.symbol.folder'))
+          .fontSize(18)
+          .fontColor([$r('app.color.ink_soft')])
+      } else {
+        Text(iconOf(classify(entry)))
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(classify(entry) === KIND_BINARY ? $r('app.color.faint') : $r('app.color.ink_soft'))
+      }
+    }
+    .width(38)
+    .height(38)
+    .borderRadius(12)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
+  @Builder
+  rowMenu(entry: FileEntry) {
+    Menu() {
+      if (entry.isDirectory) {
+        MenuItem({ content: '打开目录' })
+          .onClick((): void => { this.open(entry); })
+      } else {
+        MenuItem({ content: '打开预览' })
+          .onClick((): void => { this.open(entry); })
+        if (classify(entry) !== KIND_BINARY) {
+          MenuItem({ content: '复制内容' })
+            .onClick((): void => { this.copyContent(entry); })
+        }
+      }
+      MenuItem({ content: '复制路径' })
+        .onClick((): void => { this.copyPath(entry); })
+    }
+  }
+
+  @Builder
+  fileRow(entry: FileEntry) {
+    Row({ space: 11 }) {
+      this.iconTile(entry)
       Column({ space: 3 }) {
         Text(entry.name)
           .fontSize(15)
@@ -147,8 +231,7 @@ export struct FilesPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-        Text((entry.isDirectory ? '目录' : (formatSize(entry.size).length > 0 ? formatSize(entry.size) : '文件')) +
-          (entry.mtimeMs > 0 ? ' · ' + formatTime(entry.mtimeMs) : ''))
+        Text(this.metaOf(entry))
           .fontSize(11)
           .fontColor($r('app.color.muted'))
           .maxLines(1)
@@ -157,18 +240,28 @@ export struct FilesPage {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      Text('⋯')
+        .fontSize(18)
+        .fontColor($r('app.color.muted'))
+        .width(34)
+        .height(34)
+        .textAlign(TextAlign.Center)
+        .borderRadius(17)
+        .bindMenu(this.rowMenu(entry))
       if (entry.isDirectory) {
-        Text('›').fontSize(18).fontColor($r('app.color.faint'))
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([$r('app.color.faint')])
       }
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .padding({ left: 10, right: 12, top: 9, bottom: 9 })
     .borderRadius(16)
     .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassSurface())
     .border({ width: 1, color: $r('app.color.card_border') })
     .scale({ x: this.pressed === entry.relativePath ? 0.985 : 1, y: this.pressed === entry.relativePath ? 0.985 : 1 })
-    .animation({ curve: curves.responsiveSpringMotion(0.25, 0.7) })
+    .animation({ curve: SPRING_SOFT })
     .onClick((): void => { this.open(entry); })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
@@ -177,102 +270,242 @@ export struct FilesPage {
         this.pressed = '';
       }
     })
+    .bindContextMenu(this.rowMenu(entry), ResponseType.LongPress)
+  }
+
+  @Builder
+  header() {
+    Row({ space: 10 }) {
+      Button('‹')
+        .width(38)
+        .height(38)
+        .fontSize(22)
+        .fontColor($r('app.color.ink'))
+        .backgroundColor(Color.Transparent)
+        .borderRadius(19)
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .border({ width: 1, color: $r('app.color.card_border') })
+        .onClick((): void => { this.onBack(); })
+      Column({ space: 1 }) {
+        Text('文件')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+        Text((this.workspaceName.length > 0 ? this.workspaceName + ' · ' : '') +
+          (this.currentPath.length === 0 ? '根目录' : this.currentPath))
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text('↻')
+        .fontSize(17)
+        .fontColor($r('app.color.ink_soft'))
+        .width(38)
+        .height(38)
+        .textAlign(TextAlign.Center)
+        .borderRadius(19)
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .border({ width: 1, color: $r('app.color.card_border') })
+        .onClick((): void => { this.load(this.currentPath); })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 4 })
+  }
+
+  @Builder
+  breadcrumbs() {
+    Scroll() {
+      Row({ space: 6 }) {
+        GlassChip({
+          label: '根',
+          active: this.currentPath.length === 0,
+          onTap: (): void => { this.load(''); }
+        })
+        ForEach(this.segments(), (segment: string, index: number): void => {
+          Text('/')
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+          GlassChip({
+            label: segment,
+            active: index === this.segments().length - 1,
+            onTap: (): void => { this.load(pathAtSegments(this.segments(), index + 1)); }
+          })
+        }, (segment: string, index: number): string => index + '|' + segment)
+      }
+      .padding({ left: 16, right: 16 })
+    }
+    .width('100%')
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  filterBar() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text('⌕')
+          .fontSize(16)
+          .fontColor($r('app.color.muted'))
+        TextInput({ text: $$this.query, placeholder: '搜索当前目录' })
+          .layoutWeight(1)
+          .height(36)
+          .fontSize(13)
+          .borderRadius(12)
+          .backgroundColor(Color.Transparent)
+        if (this.query.length > 0) {
+          Text('✕')
+            .fontSize(13)
+            .fontColor($r('app.color.muted'))
+            .width(28)
+            .height(28)
+            .textAlign(TextAlign.Center)
+            .onClick((): void => { this.query = ''; })
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 6 })
+      .borderRadius(14)
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .border({ width: 1, color: $r('app.color.card_border') })
+
+      Scroll() {
+        Row({ space: 6 }) {
+          GlassChip({
+            label: this.sortLabel('名称', SORT_NAME),
+            active: this.sort === SORT_NAME,
+            onTap: (): void => { this.toggleSort(SORT_NAME); }
+          })
+          GlassChip({
+            label: this.sortLabel('时间', SORT_TIME),
+            active: this.sort === SORT_TIME,
+            onTap: (): void => { this.toggleSort(SORT_TIME); }
+          })
+          GlassChip({
+            label: this.sortLabel('大小', SORT_SIZE),
+            active: this.sort === SORT_SIZE,
+            onTap: (): void => { this.toggleSort(SORT_SIZE); }
+          })
+          Text('·').fontSize(12).fontColor($r('app.color.faint'))
+          GlassChip({
+            label: '全部',
+            active: this.filter === FILTER_ALL,
+            onTap: (): void => { this.filter = FILTER_ALL; }
+          })
+          GlassChip({
+            label: '目录',
+            active: this.filter === FILTER_DIRECTORY,
+            onTap: (): void => { this.filter = FILTER_DIRECTORY; }
+          })
+          GlassChip({
+            label: '代码',
+            active: this.filter === FILTER_CODE,
+            onTap: (): void => { this.filter = FILTER_CODE; }
+          })
+          GlassChip({
+            label: '图片',
+            active: this.filter === FILTER_IMAGE,
+            onTap: (): void => { this.filter = FILTER_IMAGE; }
+          })
+          GlassChip({
+            label: '文本',
+            active: this.filter === FILTER_TEXT,
+            onTap: (): void => { this.filter = FILTER_TEXT; }
+          })
+        }
+        .padding({ left: 16, right: 16 })
+      }
+      .width('100%')
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 6 })
+  }
+
+  @Builder
+  bodyState() {
+    if (this.loading) {
+      Row({ space: 8 }) {
+        LoadingProgress().width(18).height(18).color($r('app.color.muted'))
+        Text('正在读取目录…').fontSize(12).fontColor($r('app.color.muted'))
+      }
+      .width('100%')
+      .padding({ left: 22, top: 10 })
+    }
+    if (this.errorText.length > 0) {
+      Column({ space: 10 }) {
+        Text(this.errorText)
+          .fontSize(12)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+          .padding(12)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.error_surface'))
+        Button('重试')
+          .height(40)
+          .fontSize(13)
+          .backgroundColor($r('app.color.primary_action'))
+          .fontColor($r('app.color.on_primary_action'))
+          .borderRadius(20)
+          .onClick((): void => { this.load(this.currentPath); })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8 })
+    }
+    if (!this.loading && this.errorText.length === 0 && this.visible().length === 0) {
+      Column({ space: 8 }) {
+        Text(this.query.length > 0 ? '没有匹配的文件' : '这个目录是空的')
+          .fontSize(14)
+          .fontColor($r('app.color.muted'))
+        Text(this.query.length > 0 ? '换个关键词试试' : '换个目录看看，或返回上级')
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+      .padding({ top: 48 })
+      .alignItems(HorizontalAlign.Center)
+    }
   }
 
   build() {
     Column() {
-      Row({ space: 10 }) {
-        Button('‹')
-          .width(38)
-          .height(38)
-          .fontSize(22)
-          .fontColor($r('app.color.ink'))
-          .backgroundColor(Color.Transparent)
-          .borderRadius(19)
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .onClick((): void => { this.onBack(); })
-        Column({ space: 1 }) {
-          Text('文件')
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.ink'))
-            .width('100%')
-          Text((this.workspaceName.length > 0 ? this.workspaceName + ' · ' : '') + this.pathLabel())
-            .fontSize(11)
-            .fontColor($r('app.color.muted'))
-            .width('100%')
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        if (this.currentPath.length > 0) {
-          Button('↑ 上级')
-            .height(32)
+      this.header()
+      if (this.currentPath.length > 0) {
+        Row() {
+          Button('↑ 上级目录')
+            .height(30)
             .padding({ left: 12, right: 12 })
             .fontSize(12)
-            .fontColor($r('app.color.ink'))
+            .fontColor($r('app.color.ink_soft'))
             .backgroundColor(Color.Transparent)
-            .borderRadius(16)
+            .borderRadius(15)
             .backgroundBlurStyle(GLASS_BLUR_THIN)
             .border({ width: 1, color: $r('app.color.card_border') })
             .onClick((): void => { this.goUp(); })
         }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 62, bottom: 8 })
-
-      if (this.loading) {
-        Row({ space: 8 }) {
-          LoadingProgress().width(18).height(18).color($r('app.color.muted'))
-          Text('正在读取目录…').fontSize(12).fontColor($r('app.color.muted'))
-        }
         .width('100%')
-        .padding({ left: 22, top: 6 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 2 })
       }
-
-      if (this.errorText.length > 0) {
-        Column({ space: 10 }) {
-          Text(this.errorText)
-            .fontSize(12)
-            .fontColor($r('app.color.error_text'))
-            .width('100%')
-            .padding(12)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.error_surface'))
-          Button('重试')
-            .height(40)
-            .fontSize(13)
-            .backgroundColor($r('app.color.primary_action'))
-            .fontColor($r('app.color.on_primary_action'))
-            .borderRadius(20)
-            .onClick((): void => { this.load(this.currentPath); })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 4 })
-      }
-
-      if (!this.loading && this.errorText.length === 0 && this.source.totalCount() === 0) {
-        Column({ space: 8 }) {
-          Text('这个目录是空的').fontSize(14).fontColor($r('app.color.muted'))
-          Text('换个目录看看，或返回上级').fontSize(11).fontColor($r('app.color.faint'))
-        }
-        .width('100%')
-        .padding({ top: 48 })
-        .alignItems(HorizontalAlign.Center)
-      }
+      this.breadcrumbs()
+      this.filterBar()
+      this.bodyState()
 
       List({ space: 8 }) {
-        LazyForEach(this.source, (entry: FileEntry): void => {
+        ForEach(this.visible(), (entry: FileEntry): void => {
           ListItem() {
-            this.row(entry)
+            this.fileRow(entry)
           }
-        }, (entry: FileEntry): string => entry.relativePath + '|' + (entry.isDirectory ? 'd' : 'f'))
+        }, (entry: FileEntry): string => entry.relativePath + '|' + entry.isDirectory + '|' +
+          entry.size + '|' + entry.mtimeMs)
       }
       .layoutWeight(1)
       .width('100%')
-      .padding({ left: 14, right: 14, top: 4 })
+      .padding({ left: 14, right: 14, top: 6 })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
 
@@ -296,9 +529,10 @@ export struct FilesPage {
     if (this.legacy) {
       return '旧版主机只提供文件清单（不完整目录树）';
     }
+    const shown = this.visible().length;
     if (this.hasMore) {
-      return '仅显示前 ' + this.source.totalCount() + ' 项（共 ' + this.total + ' 项）';
+      return '显示 ' + shown + ' 项（共 ' + this.total + ' 项）';
     }
-    return this.source.totalCount() + ' 项';
+    return shown + ' 项';
   }
 }
