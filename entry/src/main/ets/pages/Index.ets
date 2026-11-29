@@ -715,13 +715,14 @@ struct Index {
     .vertical(false)
     .barOverlap(true)
     .barBackgroundColor(Color.Transparent)
-    .barBackgroundBlurStyle(GLASS_BLUR)
+    .barBackgroundEffect({ radius: 28, saturation: 1.8, brightness: 1.06, color: '#D9F4F7FC' })
     .barFloatingStyle({
       barBottomMargin: 18,
-      lightColor: '#44FFFFFF',
+      barOpacity: 0.92,
+      lightColor: '#5CFFFFFF',
       systemMaterialEffect: {
         materialType: hdsMaterial.MaterialType.IMMERSIVE,
-        materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+        materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
       }
     })
     .onChange((index: number): void => {

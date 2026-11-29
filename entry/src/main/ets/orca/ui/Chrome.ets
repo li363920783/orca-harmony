@@ -72,6 +72,17 @@ export struct OrcaBackdrop {
       .height('100%')
       .translate({ y: this.parallax * 0.06 })
 
+      // Bottom sink: gives the floating tab bar a body to sit in instead of dead white glass.
+      Column()
+        .width('100%')
+        .height(260)
+        .linearGradient({
+          angle: 180,
+          colors: [[$r('app.color.backdrop_sink_clear'), 0.0],
+            [$r('app.color.backdrop_sink'), 1.0]]
+        })
+        .align(Alignment.Bottom)
+
       ForEach(GRAIN, (dot: number[]): void => {
         Circle({ width: dot[2] * 1.6, height: dot[2] * 1.6 })
           .fill('#FFFFFF')

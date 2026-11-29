@@ -183,6 +183,14 @@
     {
       "name": "start_window_background",
       "value": "#FFFDFCFB"
+    },
+    {
+      "name": "backdrop_sink",
+      "value": "#E8EEF7"
+    },
+    {
+      "name": "backdrop_sink_clear",
+      "value": "#00E8EEF7"
     }
   ]
 }
