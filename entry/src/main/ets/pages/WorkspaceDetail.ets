@@ -24,6 +24,7 @@ export struct WorkspaceDetail {
   @Event onRefresh: () => void = (): void => {};
   @Event onDelete: () => void = (): void => {};
   @Event onOpenFiles: () => void = (): void => {};
+  @Event onOpenSourceControl: () => void = (): void => {};
   @Event onBack: () => void = (): void => {};
 
   @Local deleteArmed: boolean = false;
@@ -233,7 +234,7 @@ export struct WorkspaceDetail {
       } else if (key === 'terminal') {
         this.newSession();
       } else {
-        this.toast('源码管理入口还在接入');
+        this.onOpenSourceControl();
       }
     })
   }
@@ -344,6 +345,45 @@ export struct WorkspaceDetail {
     .systemMaterial(glassSurface())
     .border({ width: 1, color: $r('app.color.card_border') })
     .shadow({ radius: 26, color: $r('app.color.shadow'), offsetY: 11 })
+  }
+
+  /** Full-width entry into the native git page: changes, commit, history, branches. */
+  @Builder
+  sourceControlRow() {
+    Row({ space: 11 }) {
+      Text('⑂')
+        .fontSize(16)
+        .fontColor($r('app.color.session_accent'))
+        .width(34)
+        .height(34)
+        .textAlign(TextAlign.Center)
+        .borderRadius(11)
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .border({ width: 1, color: $r('app.color.card_border') })
+      Column({ space: 2 }) {
+        Text('源码管理')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+        Text('变更、提交、历史与分支')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text('›')
+        .fontSize(20)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(18)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .onClick((): void => { this.onOpenSourceControl(); })
   }
 
   /** Count read inside the builder: ArkUI does not re-run a @Builder for a changed primitive param. */
@@ -570,6 +610,7 @@ export struct WorkspaceDetail {
       Scroll() {
         Column({ space: 12 }) {
           this.overviewCard()
+          this.sourceControlRow()
           if (this.loading) {
             Row({ space: 8 }) {
               LoadingProgress().width(18).height(18).color($r('app.color.muted'))
