@@ -18,7 +18,14 @@ import { OverviewTab } from './home/OverviewTab';
 import { BotsTab } from './home/BotsTab';
 import { SessionsTab } from './home/SessionsTab';
 import { WorkspacesTab } from './home/WorkspacesTab';
-import { BotDetailPage } from './home/BotDetailPage';
+import { BotDetailPage } from './bots/BotDetailPage';
+import { BotIdentityPage } from './bots/BotIdentityPage';
+import { BotPermissionsPage } from './bots/BotPermissionsPage';
+import { BotWhoCanAskPage } from './bots/BotWhoCanAskPage';
+import { BotConnectorsPage } from './bots/BotConnectorsPage';
+import { BotToolsPage } from './bots/BotToolsPage';
+import { BotComputerPage } from './bots/BotComputerPage';
+import { BotAgentPage } from './bots/BotAgentPage';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -66,6 +73,8 @@ struct Index {
 
   @Local selected: WorkspaceRow = new WorkspaceRow();
   @Local selectedBot: BotRow = new BotRow();
+  /** Which bot sub-page `bot-page` shows: identity | permissions | who-can-ask | … */
+  @Local botPage: string = '';
   @Local detailSessions: AgentSession[] = [];
   @Local detailTerminals: TerminalInfo[] = [];
   @Local detailLoading: boolean = false;
@@ -307,6 +316,11 @@ struct Index {
     this.paths.pushPath({ name: 'bot' });
   }
 
+  private openBotPage(page: string): void {
+    this.botPage = page;
+    this.paths.pushPath({ name: 'bot-page' });
+  }
+
   private openSession(ref: SessionRef): void {
     this.selectedChat = ref.agent;
     this.chatHost = ref.hostId;
@@ -452,6 +466,7 @@ struct Index {
             terminals: this.detailTerminals,
             loading: this.detailLoading,
             errorText: this.detailError,
+            service: this.service,
             onOpenTerminal: (terminal: TerminalInfo): void => { this.openTerminal(terminal); },
             onOpenChat: (session: AgentSession): void => { this.openChat(session); },
             onRefresh: (): void => { this.openWorkspace(this.selected); },
@@ -471,11 +486,60 @@ struct Index {
           OrcaBackdrop({ parallax: this.drift })
           BotDetailPage({
             bot: this.selectedBot,
+            service: this.service,
+            hostId: this.selectedBot.hostId,
             rows: this.rows,
             onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
             onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
+            onOpenPage: (page: string): void => { this.openBotPage(page); },
             onBack: (): void => { this.paths.pop(); }
           })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'bot-page') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          if (this.botPage === 'identity') {
+            BotIdentityPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'permissions') {
+            BotPermissionsPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'who-can-ask') {
+            BotWhoCanAskPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'connectors') {
+            BotConnectorsPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'tools') {
+            BotToolsPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'computer') {
+            BotComputerPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else {
+            BotAgentPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          }
         }
         .width('100%')
         .height('100%')

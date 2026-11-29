@@ -252,23 +252,26 @@ export struct ToolRow {
       }))
 
       if (this.open && this.hasSummary()) {
-        Scroll() {
-          Text(this.summary())
-            .fontSize(11.5)
-            .lineHeight(17)
-            .fontFamily('monospace')
-            .fontColor($r('app.color.ink_soft'))
-            .copyOption(CopyOptions.LocalDevice)
+        Column() {
+          Scroll() {
+            Text(this.summary())
+              .fontSize(11.5)
+              .lineHeight(17)
+              .fontFamily('monospace')
+              .fontColor($r('app.color.ink_soft'))
+              .copyOption(CopyOptions.LocalDevice)
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .width('100%')
+          .padding(10)
+          .borderRadius(10)
+          .backgroundColor($r('app.color.code_surface'))
+          .border({ width: 1, color: $r('app.color.code_border') })
         }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
         .width('100%')
-        .padding(10)
-        .margin({ left: 30, right: 10, bottom: 10 })
-        .borderRadius(10)
-        .backgroundColor($r('app.color.code_surface'))
-        .border({ width: 1, color: $r('app.color.code_border') })
+        .padding({ left: 30, right: 10, bottom: 10 })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
       }
     }

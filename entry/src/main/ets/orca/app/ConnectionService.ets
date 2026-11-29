@@ -422,6 +422,14 @@ export class ConnectionService {
     return this.requireClient(executionHost);
   }
 
+  /**
+   * True when this host has its own socket. A relayed server does not: its calls
+   * go over the primary client with `executionHost` as the top-level envelope.
+   */
+  hasDirectSocket(executionHost: string): boolean {
+    return this.hosts.get(executionHost) !== undefined;
+  }
+
   /** One socket per paired link; the first link is the primary this page treats as `''`. */
   async connect(links: string[]): Promise<ConnectResult> {
     const selfTest = runSelfTests();

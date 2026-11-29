@@ -1,5 +1,5 @@
 /** Bot hub: face, name, specialty, run state, agent, computer, and every settings page. */
-import { BotRow } from '../../orca/app/WorkspaceModels';
+import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, collectSessions, relativeTime } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotConfig, readBot, agentLabel, permissionModeLabel } from '../../orca/app/botApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
@@ -41,7 +41,11 @@ export struct BotDetailPage {
   @Param service: ConnectionService = new ConnectionService();
   /** Empty for the paired desktop; `runtime:…` for a relayed server. */
   @Param hostId: string = '';
+  /** Every workspace row, so its own computer's ones can be listed. */
+  @Param rows: WorkspaceRow[] = [];
   @Event onBack: () => void = (): void => {};
+  @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
+  @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   /** One of identity | permissions | who-can-ask | connectors | tools | computer | agent. */
   @Event onOpenPage: (page: string) => void = (page: string): void => {};
 
@@ -135,6 +139,25 @@ export struct BotDetailPage {
     return this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑';
   }
 
+  /** Only its own computer's rows: same-named bots on another server are different bots. */
+  private hostRows(): WorkspaceRow[] {
+    const out: WorkspaceRow[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].hostId === this.bot.hostId) {
+        out.push(this.rows[i]);
+      }
+    }
+    return out;
+  }
+
+  private botRows(): WorkspaceRow[] {
+    return botWorkspaces(this.hostRows(), this.bot);
+  }
+
+  private botSessions(): SessionRef[] {
+    return collectSessions(this.botRows());
+  }
+
   @Builder
   entry(icon: string, title: string, subtitle: string, page: string) {
     Row({ space: 12 }) {
@@ -176,6 +199,72 @@ export struct BotDetailPage {
       .strokeWidth(1)
       .color($r('app.color.divider'))
       .margin({ left: 60 })
+  }
+
+  @Builder
+  sectionTitle(title: string, count: number) {
+    Row() {
+      Text(title)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.muted'))
+        .layoutWeight(1)
+      Text('' + count)
+        .fontSize(11)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 2 })
+  }
+
+  @Builder
+  workspaceLine(row: WorkspaceRow) {
+    Row({ space: 10 }) {
+      StateMark({ state: row.sidebarStatus.length > 0 ? row.sidebarStatus : row.status, diameter: 9 })
+      Column({ space: 2 }) {
+        Text(row.displayName.length > 0 ? row.displayName : row.repo)
+          .fontSize(14)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+        Text(row.botHome ? '机器人主页' : (row.branch.length > 0 ? row.branch : row.path))
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Text(relativeTime(row.lastActivityAt))
+        .fontSize(10)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .onClick((): void => { this.onOpenWorkspace(row); })
+  }
+
+  @Builder
+  sessionLine(ref: SessionRef) {
+    Row({ space: 10 }) {
+      StateMark({ state: ref.agent.state, diameter: 9 })
+      Column({ space: 2 }) {
+        Text(ref.agent.title.length > 0 ? ref.agent.title : ref.agent.agentType)
+          .fontSize(14)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+        Text(ref.workspaceName + ' · ' + relativeTime(ref.agent.updatedAt))
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .onClick((): void => { this.onOpenSession(ref); })
   }
 
   build() {
@@ -249,6 +338,24 @@ export struct BotDetailPage {
             this.entry('⚙️', 'Agent 配置', this.agentText() + ' · ' + this.modelText(), PAGE_AGENT)
           }
           .width('100%')
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .clip(true)
+
+          Column({ space: 0 }) {
+            this.sectionTitle('它的工作区', this.botRows().length)
+            ForEach(this.botRows(), (row: WorkspaceRow): void => {
+              this.workspaceLine(row);
+            }, (row: WorkspaceRow): string => row.id)
+            this.sectionTitle('会话树', this.botSessions().length)
+            ForEach(this.botSessions(), (ref: SessionRef): void => {
+              this.sessionLine(ref);
+            }, (ref: SessionRef): string => ref.agent.paneKey + '|' + ref.agent.state)
+          }
+          .width('100%')
+          .padding({ bottom: 10 })
           .borderRadius(BOT_CARD_RADIUS)
           .backgroundBlurStyle(GLASS_BLUR)
           .systemMaterial(glassSurface())

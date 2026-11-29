@@ -135,15 +135,14 @@ function resolveRpc(service: ConnectionService, hostId: string): BotRpc {
     rpc.client = service.rpcClient();
     return rpc;
   }
-  try {
+  // A relayed server is not a paired host: the primary client forwards for it.
+  if (service.hasDirectSocket(hostId)) {
     rpc.client = service.rpcClient(hostId);
     return rpc;
-  } catch (err) {
-    // A relayed server is not a paired host: the primary client forwards for it.
-    rpc.client = service.rpcClient();
-    rpc.executionHost = hostId;
-    return rpc;
   }
+  rpc.client = service.rpcClient();
+  rpc.executionHost = hostId;
+  return rpc;
 }
 
 async function botCall<T>(service: ConnectionService, hostId: string,
