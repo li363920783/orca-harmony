@@ -1,0 +1,303 @@
+/**
+ * One component per transcript tier: user bubble, agent prose, reasoning,
+ * tool call, system note. Local expand state lives on the tool/reasoning rows,
+ * so their ForEach keys stay stable while the rest of the transcript streams.
+ */
+import { curves } from '@kit.ArkUI';
+import { ChatMessageView } from '../../orca/app/chatApi';
+import { Haptics } from '../../orca/platform/Haptics';
+import { MarkdownView } from './Markdown';
+import {
+  BODY_SIZE,
+  META_SIZE,
+  REASON_LINE,
+  REASON_SIZE,
+  USER_MAX_WIDTH,
+  clockText,
+  copyText,
+  flattenText,
+  previewLine,
+  toolGlyph
+} from './ChatTheme';
+
+const SPRING: ICurve = curves.springMotion(0.5, 0.85);
+
+@ComponentV2
+export struct UserRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+
+  private isPending(): boolean {
+    return this.message.id.indexOf('local-') === 0;
+  }
+
+  build() {
+    Column({ space: 4 }) {
+      Row() {
+        Blank()
+        Text(this.message.text)
+          .fontSize(BODY_SIZE)
+          .lineHeight(22)
+          .fontColor($r('app.color.on_primary_action'))
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .constraintSize({ maxWidth: USER_MAX_WIDTH })
+          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+          .backgroundColor($r('app.color.primary_action'))
+          .copyOption(CopyOptions.LocalDevice)
+      }
+      .width('100%')
+
+      Row({ space: 6 }) {
+        Blank()
+        if (this.isPending()) {
+          LoadingProgress()
+            .width(11)
+            .height(11)
+            .color($r('app.color.faint'))
+        }
+        Text(this.isPending() ? '发送中' : clockText(this.message.timeMs))
+          .fontSize(META_SIZE)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 2 })
+  }
+}
+
+@ComponentV2
+export struct AgentRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+  @Param agentLabel: string = 'Agent';
+
+  build() {
+    Column({ space: 6 }) {
+      Row({ space: 6 }) {
+        Text(this.agentLabel)
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.session_accent_text'))
+          .maxLines(1)
+        Text(clockText(this.message.timeMs))
+          .fontSize(META_SIZE)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+
+      MarkdownView({
+        text: this.message.text,
+        baseSize: BODY_SIZE,
+        lineHeightVp: 23,
+        ink: $r('app.color.ink')
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 12, top: 6, bottom: 6 })
+    .border({ width: { left: 2 }, color: $r('app.color.session_accent') })
+  }
+}
+
+@ComponentV2
+export struct ReasoningRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+  @Local open: boolean = false;
+
+  build() {
+    Column() {
+      Row({ space: 6 }) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('app.color.faint')])
+          .rotate({ angle: this.open ? 90 : 0 })
+          .animation({ curve: SPRING })
+        Text('思考')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.muted'))
+        Text(previewLine(this.message.text, 48))
+          .fontSize(11.5)
+          .fontColor($r('app.color.faint'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(clockText(this.message.timeMs))
+          .fontSize(META_SIZE)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .onClick((): void => {
+        Haptics.soft();
+        this.open = !this.open;
+      })
+
+      if (this.open) {
+        Column() {
+          MarkdownView({
+            text: this.message.text,
+            baseSize: REASON_SIZE,
+            lineHeightVp: REASON_LINE,
+            ink: $r('app.color.muted')
+          })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 10, bottom: 10 })
+        .border({ width: { left: 1 }, color: $r('app.color.faint'), style: BorderStyle.Dashed })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+      }
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.tool_surface'))
+    .borderRadius(12)
+    .margin({ top: 3, bottom: 3 })
+  }
+}
+
+@ComponentV2
+export struct ToolRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+  @Local open: boolean = false;
+
+  private summary(): string {
+    return flattenText(this.message.toolSummary);
+  }
+
+  private hasSummary(): boolean {
+    return this.summary().length > 0;
+  }
+
+  private isAttention(): boolean {
+    return this.message.toolName.indexOf('审批') >= 0 || this.message.toolName.indexOf('回答') >= 0;
+  }
+
+  private glyphColor(): ResourceColor {
+    if (this.message.role === 'tool-error') {
+      return $r('app.color.danger');
+    }
+    if (this.isAttention()) {
+      return $r('app.color.active_dot');
+    }
+    if (this.message.role === 'tool-result') {
+      return $r('app.color.session_accent_text');
+    }
+    return $r('app.color.muted');
+  }
+
+  private cardBorder(): ResourceColor {
+    if (this.message.role === 'tool-error') {
+      return $r('app.color.error_border');
+    }
+    if (this.isAttention()) {
+      return $r('app.color.active_dot');
+    }
+    return $r('app.color.card_border');
+  }
+
+  build() {
+    Column() {
+      Row({ space: 8 }) {
+        Stack() {
+          Text(toolGlyph(this.message))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.glyphColor())
+        }
+        .width(20)
+        .height(20)
+        .borderRadius(6)
+        .backgroundColor($r('app.color.subtle'))
+
+        Column({ space: 1 }) {
+          Text(this.message.toolName.length > 0 ? this.message.toolName : '工具调用')
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink_soft'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.hasSummary()) {
+            Text(this.summary())
+              .fontSize(11)
+              .fontColor($r('app.color.muted'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Text(clockText(this.message.timeMs))
+          .fontSize(META_SIZE)
+          .fontColor($r('app.color.faint'))
+        if (this.hasSummary()) {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([$r('app.color.faint')])
+            .rotate({ angle: this.open ? 90 : 0 })
+            .animation({ curve: SPRING })
+        }
+      }
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+      .onClick((): void => {
+        if (!this.hasSummary()) {
+          return;
+        }
+        Haptics.soft();
+        this.open = !this.open;
+      })
+      .gesture(LongPressGesture().onAction((): void => {
+        Haptics.soft();
+        copyText(this.message.toolName + '\n' + this.message.toolSummary, this.getUIContext());
+      }))
+
+      if (this.open && this.hasSummary()) {
+        Scroll() {
+          Text(this.summary())
+            .fontSize(11.5)
+            .lineHeight(17)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.ink_soft'))
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .width('100%')
+        .padding(10)
+        .margin({ left: 30, right: 10, bottom: 10 })
+        .borderRadius(10)
+        .backgroundColor($r('app.color.code_surface'))
+        .border({ width: 1, color: $r('app.color.code_border') })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+      }
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.tool_surface'))
+    .borderRadius(12)
+    .border({ width: 1, color: this.cardBorder() })
+    .margin({ top: 3, bottom: 3 })
+  }
+}
+
+@ComponentV2
+export struct SystemRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+
+  build() {
+    Row() {
+      Text(this.message.text)
+        .fontSize(11.5)
+        .lineHeight(16)
+        .fontColor($r('app.color.muted'))
+        .textAlign(TextAlign.Center)
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .borderRadius(10)
+        .backgroundColor($r('app.color.subtle'))
+        .copyOption(CopyOptions.LocalDevice)
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .padding({ top: 4, bottom: 4 })
+  }
+}
