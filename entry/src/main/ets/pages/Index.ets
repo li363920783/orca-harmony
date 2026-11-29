@@ -29,6 +29,9 @@ import { BotAgentPage } from './bots/BotAgentPage';
 import { TasksPage } from './tasks/TasksPage';
 import { TaskDetailPage } from './tasks/TaskDetailPage';
 import { LinearIssueInfo } from '../orca/app/tasksApi';
+import { AutomationsPage } from './automations/AutomationsPage';
+import { McpServersPage } from './mcp/McpServersPage';
+import { readAutomations } from '../orca/app/automationApi';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -64,6 +67,8 @@ struct Index {
   @Local endpoint: string = '';
   @Local rows: WorkspaceRow[] = [];
   @Local bots: BotRow[] = [];
+  /** Automation rows on the paired desktop, for the settings entry's visibility. */
+  @Local automationCount: number = 0;
   @Local repos: RepoInfo[] = [];
   @Local connectPressed: boolean = false;
   @Local activeTab: number = 0;
@@ -151,6 +156,7 @@ struct Index {
         hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots',
           result.rows.length, result.bots.bots.length);
         this.loadAvatars();
+        this.loadAutomationCount();
         return;
       } catch (err) {
         lastError = err instanceof Error ? err.message : '连接失败';
@@ -214,6 +220,16 @@ struct Index {
       }
     }
     this.bots = this.bots.slice();
+  }
+
+  /** The settings entry only appears when the paired desktop has automations. */
+  private async loadAutomationCount(): Promise<void> {
+    try {
+      const info = await readAutomations(this.service, '');
+      this.automationCount = info.automations.length;
+    } catch (err) {
+      // No entry rather than a stale one; the page itself shows its own error.
+    }
   }
 
   private handleDrop(): void {
@@ -292,6 +308,7 @@ struct Index {
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
       this.loadAvatars();
+      this.loadAutomationCount();
       Haptics.soft();
     } catch (err) {
       this.errorText = '刷新失败';
@@ -366,6 +383,14 @@ struct Index {
   private openTaskDetail(issue: LinearIssueInfo): void {
     this.taskIssue = issue;
     this.paths.pushPath({ name: 'task-detail' });
+  }
+
+  private openAutomations(): void {
+    this.paths.pushPath({ name: 'automations' });
+  }
+
+  private openMcp(): void {
+    this.paths.pushPath({ name: 'mcp' });
   }
 
   /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
@@ -570,11 +595,44 @@ struct Index {
             workspaceCount: this.rows.length,
             botCount: this.bots.length,
             computers: this.computerLabels(),
+            automationCount: this.automationCount,
             onAddLink: (link: string): void => { this.addHostLink(link); },
             onReconnect: (): void => { this.retryNow(); },
             onDisconnectKeep: (): void => { this.disconnect(false); },
             onChangeLink: (): void => { this.disconnect(true); },
             onOpenTasks: (): void => { this.openTasks(); },
+            onOpenAutomations: (): void => { this.openAutomations(); },
+            onOpenMcp: (): void => { this.openMcp(); },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'automations') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          AutomationsPage({
+            service: this.service,
+            hostId: '',
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'mcp') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          McpServersPage({
+            service: this.service,
+            hostId: '',
             onBack: (): void => { this.paths.pop(); }
           })
         }

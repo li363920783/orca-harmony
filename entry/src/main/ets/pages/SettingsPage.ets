@@ -22,12 +22,16 @@ export struct SettingsPage {
   @Param botCount: number = 0;
   /** Display names of every computer in the current fleet. */
   @Param computers: string[] = [];
+  /** Automation rows on this host; the entry stays hidden while it is 0. */
+  @Param automationCount: number = 0;
   @Event onAddLink: (link: string) => void = (link: string): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onReconnect: () => void = (): void => {};
   @Event onDisconnectKeep: () => void = (): void => {};
   @Event onChangeLink: () => void = (): void => {};
   @Event onOpenTasks: () => void = (): void => {};
+  @Event onOpenAutomations: () => void = (): void => {};
+  @Event onOpenMcp: () => void = (): void => {};
 
   @Local newLink: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
@@ -127,6 +131,32 @@ export struct SettingsPage {
   }
 
   @Builder
+  entryRow(label: string, hint: string, onTap: () => void) {
+    Row({ space: 10 }) {
+      Column({ space: 2 }) {
+        Text(label)
+          .fontSize(this.fs(13))
+          .fontColor($r('app.color.ink_soft'))
+          .width('100%')
+        Text(hint)
+          .fontSize(this.fs(10))
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([$r('app.color.faint')])
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .onClick((): void => { onTap(); })
+  }
+
+  @Builder
   toggleRow(label: string, hint: string, value: boolean, enabled: boolean,
     onChanged: (on: boolean) => void) {
     Row({ space: 10 }) {
@@ -189,6 +219,14 @@ export struct SettingsPage {
               .width('100%')
               .padding({ left: 70 })
             }, (name: string): string => 'host|' + name)
+            Divider()
+              .color($r('app.color.divider'))
+              .margin({ top: 4 })
+            if (this.automationCount > 0) {
+              this.entryRow('自动化', this.automationCount + ' 个任务 · 定时、事件与一次性',
+                this.onOpenAutomations)
+            }
+            this.entryRow('MCP 服务器', '命令、URL、Agent 开关与登录状态', this.onOpenMcp)
           }
           .width('100%')
           .padding(18)
