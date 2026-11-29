@@ -12,6 +12,7 @@ import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
 import { ChatPage } from './ChatPage';
 import { FilesPage } from './FilesPage';
+import { SourceControlPage } from './source-control/SourceControlPage';
 import { FilePreviewPage } from './FilePreviewPage';
 import { SettingsPage } from './SettingsPage';
 import { OverviewTab } from './home/OverviewTab';
@@ -366,6 +367,10 @@ struct Index {
     this.paths.pushPath({ name: 'files' });
   }
 
+  private openSourceControl(): void {
+    this.paths.pushPath({ name: 'source-control' });
+  }
+
   private openFile(relativePath: string, name: string): void {
     this.previewPath = relativePath;
     this.previewName = name;
@@ -509,6 +514,7 @@ struct Index {
             onOpenChat: (session: AgentSession): void => { this.openChat(session); },
             onRefresh: (): void => { this.openWorkspace(this.selected); },
             onOpenFiles: (): void => { this.openFiles(); },
+            onOpenSourceControl: (): void => { this.openSourceControl(); },
             onDelete: (): void => { this.deleteSelected(); },
             onBack: (): void => { this.paths.pop(); }
           })
@@ -686,6 +692,24 @@ struct Index {
             onOpenFile: (relativePath: string, fileName: string): void => {
               this.openFile(relativePath, fileName);
             },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'source-control') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          SourceControlPage({
+            worktreeId: this.selected.id,
+            workspaceName: this.selected.displayName.length > 0 ? this.selected.displayName :
+              this.selected.name,
+            executionHost: this.selected.hostId,
+            service: this.service,
             onBack: (): void => { this.paths.pop(); }
           })
         }

@@ -195,6 +195,14 @@
     {
       "name": "backdrop_sink_deep",
       "value": "#0E1A33"
+    },
+    {
+      "name": "diff_add",
+      "value": "#183A28"
+    },
+    {
+      "name": "diff_del",
+      "value": "#3A1F21"
     }
   ]
 }
