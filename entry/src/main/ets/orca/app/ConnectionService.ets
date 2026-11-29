@@ -268,6 +268,11 @@ export class ConnectionService {
     return this.client !== undefined;
   }
 
+  /** Raw client for feature modules (files, chat streams) that build their own requests. */
+  rpcClient(): OrcaRpcClient {
+    return this.requireClient();
+  }
+
   async connect(link: string): Promise<ConnectResult> {
     const selfTest = runSelfTests();
     for (let i = 0; i < selfTest.lines.length; i++) {

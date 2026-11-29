@@ -9,6 +9,8 @@ import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPR
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
 import { ChatPage } from './ChatPage';
+import { FilesPage } from './FilesPage';
+import { FilePreviewPage } from './FilePreviewPage';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -55,6 +57,8 @@ struct Index {
   @Local detailError: string = '';
   @Local selectedTerminal: TerminalInfo = new TerminalInfo();
   @Local selectedChat: AgentSession = new AgentSession();
+  @Local previewPath: string = '';
+  @Local previewName: string = '';
 
   private paths: NavPathStack = new NavPathStack();
   private service: ConnectionService = new ConnectionService();
@@ -216,6 +220,16 @@ struct Index {
     this.paths.pushPath({ name: 'chat' });
   }
 
+  private openFiles(): void {
+    this.paths.pushPath({ name: 'files' });
+  }
+
+  private openFile(relativePath: string, name: string): void {
+    this.previewPath = relativePath;
+    this.previewName = name;
+    this.paths.pushPath({ name: 'preview' });
+  }
+
   private async deleteSelected(): Promise<void> {
     try {
       await this.service.deleteWorkspace(this.selected.id);
@@ -313,6 +327,7 @@ struct Index {
             onOpenTerminal: (terminal: TerminalInfo): void => { this.openTerminal(terminal); },
             onOpenChat: (session: AgentSession): void => { this.openChat(session); },
             onRefresh: (): void => { this.openWorkspace(this.selected); },
+            onOpenFiles: (): void => { this.openFiles(); },
             onDelete: (): void => { this.deleteSelected(); },
             onBack: (): void => { this.paths.pop(); }
           })
@@ -344,6 +359,42 @@ struct Index {
           OrcaBackdrop()
           ChatPage({
             session: this.selectedChat,
+            service: this.service,
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'files') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          FilesPage({
+            worktreeId: this.selected.id,
+            workspaceName: this.selected.name,
+            service: this.service,
+            onOpenFile: (relativePath: string, fileName: string): void => {
+              this.openFile(relativePath, fileName);
+            },
+            onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'preview') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          FilePreviewPage({
+            worktreeId: this.selected.id,
+            relativePath: this.previewPath,
+            fileName: this.previewName,
             service: this.service,
             onBack: (): void => { this.paths.pop(); }
           })

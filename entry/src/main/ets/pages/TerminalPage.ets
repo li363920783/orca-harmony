@@ -79,14 +79,16 @@ export struct TerminalPage {
     }
   }
 
-  private async send(text: string, enter: boolean): Promise<void> {
+  private async send(text: string, enter: boolean, clearInput: boolean): Promise<void> {
     if (this.sending || !this.service.isConnected()) {
       return;
     }
     this.sending = true;
     try {
       await this.service.sendTerminal(this.handle, text, enter);
-      this.input = '';
+      if (clearInput) {
+        this.input = '';
+      }
     } catch (err) {
       this.statusText = '发送失败：连接中断';
     }
@@ -106,7 +108,7 @@ export struct TerminalPage {
       .systemMaterial(glassSurface())
       .border({ width: 1, color: $r('app.color.card_border') })
       .onClick((): void => {
-        this.send(payload, enter);
+        this.send(payload, enter, false);
       })
   }
 
@@ -185,7 +187,7 @@ export struct TerminalPage {
           .fontSize(13)
           .borderRadius(22)
           .onSubmit((): void => {
-            this.send(this.input, true);
+            this.send(this.input, true, true);
           })
         Button('发送')
           .height(44)
@@ -196,7 +198,7 @@ export struct TerminalPage {
           .fontColor($r('app.color.on_primary_action'))
           .borderRadius(22)
           .onClick((): void => {
-            this.send(this.input, true);
+            this.send(this.input, true, true);
           })
       }
       .width('100%')

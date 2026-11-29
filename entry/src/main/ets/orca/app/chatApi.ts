@@ -1,0 +1,410 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { sha256 } from '../core/sha256';
+import { utf8Encode } from '../core/bytes';
+import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+
+// Callers: ChatPage (to be extended). Wire shapes follow native-chat mobile sources:
+// nativeChat.readSession -> {messages:[{id,role,timestamp,blocks[{type,text,name,input,output}]}],hasMore,beforeOffset}
+// nativeChat.subscribe frames -> {type:'snapshot'|'replacement'|'appended'|'end'|'error',messages,hasMore,pending}
+// agentSession.subscribe snapshot -> {type:'snapshot',fence}
+// agentSession.send -> {envelope:{sessionId,clientOperationId,expectedRuntimeFence,payloadFingerprint},body:{kind,role,blocks}}
+
+const DOMAIN: number = 0x0000;
+const TAG: string = 'OrcaNative';
+const MAX_TOOL_SUMMARY: number = 160;
+const FENCE_TIMEOUT_MS: number = 6000;
+
+export class ChatMessageView {
+  id: string = '';
+  role: string = '';
+  text: string = '';
+  toolName: string = '';
+  toolSummary: string = '';
+  isTool: boolean = false;
+  timeMs: number = 0;
+}
+
+export class ChatFrame {
+  type: string = '';
+  messages: ChatMessageView[] = [];
+  hasMore: boolean = false;
+  pending: boolean = false;
+  error: string = '';
+}
+
+interface WireBlock {
+  type?: string;
+  text?: string;
+  name?: string;
+  input?: Object;
+  output?: string;
+  isError?: boolean;
+}
+
+interface WireMessage {
+  id?: string;
+  role?: string;
+  timestamp?: number | null;
+  blocks?: WireBlock[];
+}
+
+interface WireFrame {
+  type?: string;
+  messages?: WireMessage[];
+  hasMore?: boolean;
+  pending?: boolean;
+  message?: string;
+}
+
+interface WireSnapshot {
+  fence?: number;
+}
+
+class ChatSubscribeParams {
+  agent: string = '';
+  sessionId: string = '';
+  limit: number = 80;
+  subscriptionId: string = '';
+  transcriptPath: string | undefined = undefined;
+}
+
+class ChatCapabilities {
+  transcriptPending: number = 1;
+  transcriptSourceOrder: number = 1;
+}
+
+class ChatSubscribeWithCaps extends ChatSubscribeParams {
+  capabilities: ChatCapabilities = new ChatCapabilities();
+}
+
+class ChatUnsubscribeParams {
+  subscriptionId: string = '';
+}
+
+class SessionSubscribeParams {
+  sessionId: string = '';
+}
+
+class SessionUnsubscribeParams {
+  sessionId: string = '';
+  subscriptionId: string = '';
+}
+
+class SendBodyBlock {
+  type: string = 'text';
+  text: string = '';
+}
+
+class SendBody {
+  kind: string = 'message';
+  role: string = 'user';
+  blocks: SendBodyBlock[] = [];
+}
+
+class SendEnvelope {
+  sessionId: string = '';
+  clientOperationId: string = '';
+  expectedRuntimeFence: number = 0;
+  payloadFingerprint: string = '';
+}
+
+class SendParams {
+  envelope: SendEnvelope = new SendEnvelope();
+  body: SendBody = new SendBody();
+}
+
+class FingerprintInput {
+  method: string = 'agentSession.send';
+  sessionId: string = '';
+  fields: Object = {};
+}
+
+class SendFields {
+  body: SendBody = new SendBody();
+}
+
+interface SendReply {
+  ok?: boolean;
+  refusal?: Object;
+  cursor?: Object;
+}
+
+export class SendOutcome {
+  ok: boolean = false;
+  message: string = '';
+}
+
+/** One row per message; tool blocks become their own compact row instead of drowning the prose. */
+export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
+  const out: ChatMessageView[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const blocks = row.blocks !== undefined ? row.blocks : [];
+    let prose: string = '';
+    for (let j = 0; j < blocks.length; j++) {
+      const block = blocks[j];
+      if (block.type === 'text' && block.text !== undefined && block.text.length > 0) {
+        prose += (prose.length > 0 ? '\n' : '') + block.text;
+      }
+    }
+    if (prose.length > 0) {
+      const view = new ChatMessageView();
+      view.id = row.id !== undefined ? row.id : 'm' + i;
+      view.role = row.role !== undefined ? row.role : 'unknown';
+      view.text = prose;
+      view.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
+      out.push(view);
+    }
+    for (let j = 0; j < blocks.length; j++) {
+      const block = blocks[j];
+      if (block.type === 'tool-call') {
+        const call = new ChatMessageView();
+        call.id = (row.id !== undefined ? row.id : 'm' + i) + '-call-' + j;
+        call.role = 'tool-call';
+        call.isTool = true;
+        call.toolName = block.name !== undefined ? block.name : 'tool';
+        call.toolSummary = summarizeInput(block.input);
+        call.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
+        out.push(call);
+      } else if (block.type === 'tool-result') {
+        const result = new ChatMessageView();
+        result.id = (row.id !== undefined ? row.id : 'm' + i) + '-result-' + j;
+        result.role = block.isError === true ? 'tool-error' : 'tool-result';
+        result.isTool = true;
+        result.toolName = block.isError === true ? '错误结果' : '结果';
+        result.toolSummary = truncate(block.output !== undefined ? block.output : '');
+        result.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
+        out.push(result);
+      }
+    }
+  }
+  return out;
+}
+
+function summarizeInput(input: Object | undefined): string {
+  if (input === undefined) {
+    return '';
+  }
+  try {
+    return truncate(JSON.stringify(input));
+  } catch (err) {
+    return '';
+  }
+}
+
+function truncate(value: string): string {
+  const flat = value.replace(/\s+/g, ' ').trim();
+  return flat.length > MAX_TOOL_SUMMARY ? flat.substring(0, MAX_TOOL_SUMMARY) + '…' : flat;
+}
+
+function parseFrame(envelope: RpcEnvelope): ChatFrame {
+  const frame = new ChatFrame();
+  if (!envelope.ok) {
+    frame.type = 'error';
+    frame.error = envelope.error !== undefined ? envelope.error.message : '会话流已断开';
+    return frame;
+  }
+  const wire = envelope.result as WireFrame;
+  frame.type = wire !== undefined && wire.type !== undefined ? wire.type : '';
+  if (wire !== undefined && wire.messages !== undefined) {
+    frame.messages = toMessageViews(wire.messages);
+  }
+  if (wire !== undefined) {
+    frame.hasMore = wire.hasMore === true;
+    frame.pending = wire.pending === true;
+    if (wire.type === 'error') {
+      frame.error = wire.message !== undefined ? wire.message : '会话流错误';
+    }
+  }
+  return frame;
+}
+
+/** Live transcript tail; the caller unsubscribes on leave. */
+export function subscribeNativeChat(client: OrcaRpcClient, agent: string, sessionId: string,
+  transcriptPath: string, subscriptionId: string,
+  onFrame: (frame: ChatFrame) => void): string {
+  const params = new ChatSubscribeWithCaps();
+  params.agent = agent;
+  params.sessionId = sessionId;
+  params.subscriptionId = subscriptionId;
+  if (transcriptPath.length > 0) {
+    params.transcriptPath = transcriptPath;
+  }
+  return client.subscribe('nativeChat.subscribe', params, (envelope: RpcEnvelope): void => {
+    const frame = parseFrame(envelope);
+    if (frame.type.length === 0 && frame.messages.length === 0) {
+      return;
+    }
+    onFrame(frame);
+  });
+}
+
+export function unsubscribeNativeChat(client: OrcaRpcClient, subscriptionId: string): void {
+  client.unsubscribeStream(subscriptionId);
+  const params = new ChatUnsubscribeParams();
+  params.subscriptionId = subscriptionId;
+  client.call<Object>('nativeChat.unsubscribe', params).then((): void => {}, (): void => {});
+}
+
+/** The send envelope is fenced: read the current lease fence from a status subscription first. */
+function readFence(client: OrcaRpcClient, sessionId: string): Promise<number> {
+  return new Promise<number>((resolve: (fence: number) => void, reject: (error: Error) => void) => {
+    const params = new SessionSubscribeParams();
+    params.sessionId = sessionId;
+    let settled: boolean = false;
+    let streamId: string = '';
+    let timer: number = -1;
+    const dropSubscription = (): void => {
+      if (streamId.length === 0) {
+        return;
+      }
+      const closing = streamId;
+      client.unsubscribeStream(closing);
+      const out = new SessionUnsubscribeParams();
+      out.sessionId = sessionId;
+      out.subscriptionId = closing;
+      client.call<Object>('agentSession.unsubscribe', out).then((): void => {}, (): void => {});
+      streamId = '';
+    };
+    const finish = (fence: number, error: Error | null): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer >= 0) {
+        clearTimeout(timer);
+        timer = -1;
+      }
+      dropSubscription();
+      if (error !== null) {
+        reject(error);
+      } else {
+        resolve(fence);
+      }
+    };
+    timer = setTimeout((): void => {
+      finish(0, new Error('读取会话 fence 超时'));
+    }, FENCE_TIMEOUT_MS);
+    streamId = client.subscribe('agentSession.subscribe', params, (envelope: RpcEnvelope): void => {
+      if (!envelope.ok) {
+        finish(0, new Error(envelope.error !== undefined ? envelope.error.message : '结构化会话不可用'));
+        return;
+      }
+      const frame = envelope.result as WireFrame;
+      if (frame.type === 'snapshot' || frame.type === 'reset') {
+        const snapshot = envelope.result as WireSnapshot;
+        const fence = snapshot.fence;
+        if (fence === undefined) {
+          finish(0, new Error('快照未携带 fence'));
+          return;
+        }
+        finish(fence, null);
+      } else if (frame.type === 'end') {
+        finish(0, new Error('结构化会话流已结束'));
+      } else if (frame.type === 'error') {
+        finish(0, new Error(frame.message !== undefined ? frame.message : '结构化会话不可用'));
+      }
+    });
+  });
+}
+
+/** Recursive key-sorted JSON, matching the host's payload fingerprint input. */
+function canonicalize(value: Object | null): string {
+  if (value === null) {
+    return 'null';
+  }
+  if (typeof value === 'string') {
+    return JSON.stringify(value as string);
+  }
+  if (typeof value === 'number') {
+    return (value as number).toString();
+  }
+  if (typeof value === 'boolean') {
+    return (value as boolean) ? 'true' : 'false';
+  }
+  if (Array.isArray(value)) {
+    const items = value as Object[];
+    let out: string = '[';
+    for (let i = 0; i < items.length; i++) {
+      out += (i > 0 ? ',' : '') + canonicalize(items[i]);
+    }
+    return out + ']';
+  }
+  const record = value as Record<string, Object>;
+  const all = Object.keys(record);
+  const keys: string[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if (record[all[i]] !== undefined) {
+      keys.push(all[i]);
+    }
+  }
+  keys.sort();
+  let out: string = '{';
+  for (let i = 0; i < keys.length; i++) {
+    out += (i > 0 ? ',' : '') + JSON.stringify(keys[i]) + ':' + canonicalize(record[keys[i]]);
+  }
+  return out + '}';
+}
+
+function fingerprint(sessionId: string, body: SendBody): string {
+  const input = new FingerprintInput();
+  input.sessionId = sessionId;
+  const fields = new SendFields();
+  fields.body = body;
+  input.fields = fields;
+  const digest = sha256(utf8Encode(canonicalize(input as Object)));
+  let hex: string = '';
+  for (let i = 0; i < digest.length; i++) {
+    const byte = digest[i];
+    hex += byte < 16 ? '0' + byte.toString(16) : byte.toString(16);
+  }
+  return hex;
+}
+
+/** Continue the session: read the fence, then send the fenced mutation. */
+export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
+  text: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  let fence: number = 0;
+  try {
+    fence = await readFence(client, sessionId);
+  } catch (err) {
+    outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+    hilog.error(DOMAIN, TAG, 'agentSession.send: fence unavailable: %{public}s', outcome.message);
+    return outcome;
+  }
+  const body = new SendBody();
+  const block = new SendBodyBlock();
+  block.text = text.trimEnd();
+  body.blocks.push(block);
+  const params = new SendParams();
+  params.envelope.sessionId = sessionId;
+  params.envelope.clientOperationId = 'native-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+  params.envelope.expectedRuntimeFence = fence;
+  params.envelope.payloadFingerprint = fingerprint(sessionId, body);
+  params.body = body;
+  try {
+    const reply = await client.call<SendReply>('agentSession.send', params);
+    if (reply.result.ok === false) {
+      const refusal = reply.result.refusal;
+      let message: string = '发送被拒绝';
+      if (refusal !== undefined) {
+        const text2 = (refusal as Record<string, Object>)['message'];
+        if (typeof text2 === 'string') {
+          message = text2 as string;
+        }
+      }
+      outcome.message = message;
+      hilog.warn(DOMAIN, TAG, 'agentSession.send refused: %{public}s', message);
+      return outcome;
+    }
+    outcome.ok = true;
+    hilog.info(DOMAIN, TAG, 'agentSession.send ok session=%{public}s fence=%{public}d',
+      sessionId, fence);
+    return outcome;
+  } catch (err) {
+    outcome.message = err instanceof Error ? err.message : '发送失败';
+    hilog.error(DOMAIN, TAG, 'agentSession.send failed: %{public}s', outcome.message);
+    return outcome;
+  }
+}

@@ -1,9 +1,38 @@
+import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface } from '../orca/ui/Chrome';
+import { ChatFrame, ChatMessageView, SendOutcome, sendAgentMessage, subscribeNativeChat, unsubscribeNativeChat } from '../orca/app/chatApi';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING } from '../orca/ui/Chrome';
 
+// Imported by Index.ets (destination 'chat'). History: nativeChat.readSession one-shot fast paint;
+// live tail: nativeChat.subscribe snapshot/appended frames; continue: agentSession.send with a fenced envelope.
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
+
+function clockText(ms: number): string {
+  if (ms <= 0) {
+    return '';
+  }
+  const date = new Date(ms);
+  const pad = (value: number): string => value < 10 ? '0' + value : '' + value;
+  return pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
+function roleLabel(role: string): string {
+  if (role === 'user') {
+    return '你';
+  }
+  if (role === 'assistant') {
+    return 'Agent';
+  }
+  if (role === 'reasoning') {
+    return '思考';
+  }
+  if (role === 'system') {
+    return '系统';
+  }
+  return role;
+}
 
 @ComponentV2
 export struct ChatPage {
@@ -11,14 +40,25 @@ export struct ChatPage {
   @Param service: ConnectionService = new ConnectionService();
   @Event onBack: () => void = (): void => {};
 
-  @Local lines: ChatLine[] = [];
+  @Local messages: ChatMessageView[] = [];
   @Local statusText: string = '正在读取会话…';
   @Local errorText: string = '';
-
+  @Local input: string = '';
+  @Local sending: boolean = false;
+  @Local live: boolean = false;
   private scroller: Scroller = new Scroller();
+  private streamId: string = '';
+  private subscriptionId: string = '';
 
   aboutToAppear(): void {
     this.load();
+  }
+
+  aboutToDisappear(): void {
+    if (this.streamId.length > 0) {
+      unsubscribeNativeChat(this.service.rpcClient(), this.streamId);
+      this.streamId = '';
+    }
   }
 
   private async load(): Promise<void> {
@@ -32,24 +72,108 @@ export struct ChatPage {
       this.errorText = '该会话没有可读取的 transcript';
       return;
     }
-    this.statusText = '正在读取会话…';
-    this.errorText = '';
+    await this.readHistory();
+    this.subscribe();
+  }
+
+  private async readHistory(): Promise<void> {
     try {
       const snapshot: ChatSnapshot = await this.service.readChat(
         this.session.agent, this.session.sessionId, this.session.transcriptPath);
-      this.lines = snapshot.lines;
-      this.statusText = snapshot.lines.length > 0
-        ? (snapshot.hasMore ? '仅显示最近 ' + snapshot.lines.length + ' 条' : '')
+      const lines: ChatLine[] = snapshot.lines;
+      const rows: ChatMessageView[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const view = new ChatMessageView();
+        view.id = 'history-' + i;
+        view.role = lines[i].role;
+        view.text = lines[i].text;
+        rows.push(view);
+      }
+      this.messages = rows;
+      this.statusText = rows.length > 0
+        ? (snapshot.hasMore ? '仅显示最近 ' + rows.length + ' 条' : '')
         : (this.session.state === 'structured'
           ? '该会话由桌面端结构化托管，手机端暂无可读 transcript'
           : '暂无消息');
-      setTimeout((): void => {
-        this.scroller.scrollEdge(Edge.Bottom);
-      }, 60);
+      this.scrollToBottom();
     } catch (err) {
       this.errorText = '读取会话失败：' + (err instanceof Error ? err.message : '未知错误');
       hilog.error(DOMAIN, TAG, 'nativeChat.readSession failed');
     }
+  }
+
+  private subscribe(): void {
+    const client = this.service.rpcClient();
+    this.subscriptionId = 'native-chat-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+    try {
+      this.streamId = subscribeNativeChat(client, this.session.agent, this.session.sessionId,
+        this.session.transcriptPath, this.subscriptionId,
+        (frame: ChatFrame): void => { this.onFrame(frame); });
+      this.live = true;
+      hilog.info(DOMAIN, TAG, 'nativeChat.subscribe opened %{public}s', this.subscriptionId);
+    } catch (err) {
+      this.live = false;
+      hilog.warn(DOMAIN, TAG, 'nativeChat.subscribe unavailable');
+    }
+  }
+
+  private onFrame(frame: ChatFrame): void {
+    if (frame.type === 'error') {
+      this.live = false;
+      this.statusText = '';
+      this.errorText = '实时推送中断：' + (frame.error.length > 0 ? frame.error : '未知错误');
+      return;
+    }
+    if (frame.type === 'end') {
+      this.live = false;
+      this.statusText = '实时推送已结束';
+      return;
+    }
+    if (frame.messages.length === 0) {
+      return;
+    }
+    if (frame.type === 'snapshot' || frame.type === 'replacement') {
+      this.messages = frame.messages;
+      this.statusText = frame.pending ? '会话正在准备中…' : '';
+    } else {
+      const merged: ChatMessageView[] = this.messages.slice();
+      const known: string[] = [];
+      for (let i = 0; i < merged.length; i++) {
+        known.push(merged[i].id);
+      }
+      for (let i = 0; i < frame.messages.length; i++) {
+        if (known.indexOf(frame.messages[i].id) < 0) {
+          merged.push(frame.messages[i]);
+        }
+      }
+      this.messages = merged;
+      this.statusText = '';
+    }
+    this.scrollToBottom();
+  }
+
+  private scrollToBottom(): void {
+    setTimeout((): void => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 60);
+  }
+
+  private async send(): Promise<void> {
+    const text = this.input.trim();
+    if (text.length === 0 || this.sending || !this.service.isConnected()) {
+      return;
+    }
+    this.sending = true;
+    this.errorText = '';
+    const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(),
+      this.session.sessionId, text);
+    this.sending = false;
+    if (outcome.ok) {
+      this.input = '';
+      this.statusText = '已发送，等待 Agent 回复…';
+      return;
+    }
+    this.errorText = '发送失败：' + outcome.message;
   }
 
   private bubbleColor(role: string): ResourceColor {
@@ -58,6 +182,65 @@ export struct ChatPage {
 
   private bubbleText(role: string): ResourceColor {
     return role === 'user' ? $r('app.color.on_primary_action') : $r('app.color.ink');
+  }
+
+  @Builder
+  messageRow(line: ChatMessageView) {
+    if (line.isTool) {
+      Row({ space: 8 }) {
+        Text(line.role === 'tool-call' ? '⚙' : (line.role === 'tool-error' ? '⚠' : '↳'))
+          .fontSize(11)
+          .fontColor(line.role === 'tool-error' ? $r('app.color.danger') : $r('app.color.muted'))
+        Text(line.toolName + (line.toolSummary.length > 0 ? ' · ' + line.toolSummary : ''))
+          .fontSize(10)
+          .fontFamily('monospace')
+          .fontColor($r('app.color.muted'))
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(clockText(line.timeMs))
+          .fontSize(9)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.subtle'))
+    } else {
+      Row() {
+        if (line.role === 'user') {
+          Blank()
+        }
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Text(roleLabel(line.role))
+              .fontSize(10)
+              .fontColor($r('app.color.faint'))
+            Text(clockText(line.timeMs))
+              .fontSize(9)
+              .fontColor($r('app.color.faint'))
+          }
+          Text(line.text)
+            .fontSize(14)
+            .fontColor(this.bubbleText(line.role))
+            .lineHeight(21)
+            .width('100%')
+            .textAlign(TextAlign.Start)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .padding(12)
+        .constraintSize({ maxWidth: '84%' })
+        .borderRadius(18)
+        .backgroundColor(this.bubbleColor(line.role))
+        .backgroundBlurStyle(line.role === 'user' ? BlurStyle.NONE : GLASS_BLUR_THIN)
+        .systemMaterial(line.role === 'user' ? undefined : glassSurface())
+        .border({ width: line.role === 'user' ? 0 : 1, color: $r('app.color.card_border') })
+        if (line.role !== 'user') {
+          Blank()
+        }
+      }
+      .width('100%')
+    }
   }
 
   build() {
@@ -72,33 +255,35 @@ export struct ChatPage {
           .borderRadius(19)
           .backgroundBlurStyle(GLASS_BLUR_THIN)
           .border({ width: 1, color: $r('app.color.card_border') })
-          .onClick((): void => {
-            this.onBack();
-          })
-        Text(this.session.title.length > 0 ? this.session.title : 'Agent 会话')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .onClick((): void => { this.onBack(); })
+        Column({ space: 1 }) {
+          Text(this.session.title.length > 0 ? this.session.title : 'Agent 会话')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.session.agent + (this.live ? ' · 实时' : ' · 快照'))
+            .fontSize(10)
+            .fontColor(this.live ? $r('app.color.running') : $r('app.color.faint'))
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 62, bottom: 4 })
 
       if (this.errorText.length > 0) {
         Text(this.errorText)
-          .fontSize(13)
+          .fontSize(12)
           .fontColor($r('app.color.error_text'))
           .width('100%')
-          .padding(14)
+          .padding(12)
           .borderRadius(16)
           .backgroundColor($r('app.color.error_surface'))
           .margin({ left: 16, right: 16 })
-        Button('重试')
-          .height(40)
-          .margin({ top: 12 })
-          .onClick((): void => { this.load(); })
       }
 
       Scroll(this.scroller) {
@@ -110,38 +295,10 @@ export struct ChatPage {
               .width('100%')
               .textAlign(TextAlign.Center)
           }
-          ForEach(this.lines, (line: ChatLine, index: number): void => {
-            Row() {
-              if (line.role === 'user') {
-                Blank()
-              }
-              Column({ space: 4 }) {
-                Text(line.role === 'user' ? '你' : (line.role === 'assistant' ? 'Agent' : line.role))
-                  .fontSize(10)
-                  .fontColor($r('app.color.faint'))
-                  .width('100%')
-                Text(line.text)
-                  .fontSize(14)
-                  .fontColor(this.bubbleText(line.role))
-                  .lineHeight(21)
-                  .width('100%')
-                  .textAlign(TextAlign.Start)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .padding(12)
-              .constraintSize({ maxWidth: '84%' })
-              .borderRadius(18)
-              .backgroundColor(this.bubbleColor(line.role))
-              .backgroundBlurStyle(line.role === 'user' ? BlurStyle.NONE : GLASS_BLUR_THIN)
-              .systemMaterial(line.role === 'user' ? undefined : glassSurface())
-              .border({ width: line.role === 'user' ? 0 : 1, color: $r('app.color.card_border') })
-              if (line.role !== 'user') {
-                Blank()
-              }
-            }
-            .width('100%')
-          }, (line: ChatLine, index: number): string => line.role + ':' + index + ':' + line.text.length)
-          if (this.lines.length === 0 && this.errorText.length === 0) {
+          ForEach(this.messages, (line: ChatMessageView): void => {
+            this.messageRow(line)
+          }, (line: ChatMessageView): string => line.id)
+          if (this.messages.length === 0 && this.errorText.length === 0) {
             LoadingProgress().width(28).height(28).color($r('app.color.muted')).margin({ top: 40 })
           }
         }
@@ -157,8 +314,30 @@ export struct ChatPage {
       .border({ width: 1, color: $r('app.color.card_border') })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+
+      Row({ space: 8 }) {
+        TextInput({ text: $$this.input, placeholder: '继续这个会话…' })
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(13)
+          .borderRadius(22)
+          .onSubmit((): void => { this.send(); })
+        Button(this.sending ? '…' : '发送')
+          .height(44)
+          .padding({ left: 18, right: 18 })
+          .fontSize(13)
+          .enabled(!this.sending)
+          .backgroundColor($r('app.color.primary_action'))
+          .fontColor($r('app.color.on_primary_action'))
+          .borderRadius(22)
+          .onClick((): void => { this.send(); })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 16 })
+      .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
     }
     .width('100%')
     .height('100%')
+    .animation({ curve: SPRING })
   }
 }

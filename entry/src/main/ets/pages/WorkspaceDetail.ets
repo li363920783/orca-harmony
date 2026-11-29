@@ -13,6 +13,7 @@ export struct WorkspaceDetail {
   @Event onOpenChat: (session: AgentSession) => void = (session: AgentSession): void => {};
   @Event onRefresh: () => void = (): void => {};
   @Event onDelete: () => void = (): void => {};
+  @Event onOpenFiles: () => void = (): void => {};
   @Event onBack: () => void = (): void => {};
 
   @Local deleteArmed: boolean = false;
@@ -189,6 +190,42 @@ export struct WorkspaceDetail {
       Scroll() {
         Column({ space: 12 }) {
         this.headerCard()
+        Row({ space: 12 }) {
+          Text('📁')
+            .fontSize(18)
+          Column({ space: 3 }) {
+            Text('浏览文件')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.ink'))
+              .width('100%')
+            Text('目录、文本预览与图片预览')
+              .fontSize(11)
+              .fontColor($r('app.color.muted'))
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          Text('›')
+            .fontSize(20)
+            .fontColor($r('app.color.faint'))
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundBlurStyle(GLASS_BLUR)
+        .systemMaterial(glassSurface())
+        .border({ width: 1, color: $r('app.color.card_border') })
+        .scale({ x: this.pressed === 'files' ? 0.98 : 1, y: this.pressed === 'files' ? 0.98 : 1 })
+        .animation({ curve: curves.responsiveSpringMotion(0.25, 0.7) })
+        .onClick((): void => { this.onOpenFiles(); })
+        .onTouch((event: TouchEvent): void => {
+          if (event.type === TouchType.Down) {
+            this.pressed = 'files';
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.pressed = '';
+          }
+        })
         if (this.loading) {
           Row({ space: 8 }) {
             LoadingProgress().width(18).height(18).color($r('app.color.muted'))
