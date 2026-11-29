@@ -439,7 +439,7 @@ struct Index {
             Haptics.soft();
             this.manualConnect();
           })
-        Text('桌面端运行 orca pair 获取链接；手机需能访问该主机地址。链接会加密保存在本机，下次启动自动重连。')
+        Text('桌面端运行 orca pair 获取链接；手机需能访问该主机地址。链接保存在本机，下次启动自动重连。')
           .fontSize(11)
           .fontColor($r('app.color.faint'))
           .width('100%')
