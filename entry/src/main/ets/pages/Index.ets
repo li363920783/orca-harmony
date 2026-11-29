@@ -50,6 +50,7 @@ struct Index {
   @Local repos: RepoInfo[] = [];
   @Local connectPressed: boolean = false;
   @Local activeTab: number = 0;
+  @Local drift: number = 0;
   @Local refreshing: boolean = false;
   @Local showCreate: boolean = false;
   @Local newName: string = '';
@@ -383,7 +384,7 @@ struct Index {
     if (name === 'workspace') {
       NavDestination() {
         Stack() {
-          OrcaBackdrop()
+          OrcaBackdrop({ parallax: this.drift })
           WorkspaceDetail({
             workspace: this.selected,
             sessions: this.detailSessions,
@@ -406,7 +407,7 @@ struct Index {
     } else if (name === 'bot') {
       NavDestination() {
         Stack() {
-          OrcaBackdrop()
+          OrcaBackdrop({ parallax: this.drift })
           BotDetailPage({
             bot: this.selectedBot,
             rows: this.rows,
@@ -614,7 +615,8 @@ struct Index {
           onNewWorkspace: (): void => {
             Haptics.soft();
             this.showCreate = true;
-          }
+          },
+          onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
       .tabBar('总览')
@@ -624,7 +626,8 @@ struct Index {
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
           onSettings: (): void => { this.openSettings(); },
-          onOpenBot: (bot: BotRow): void => { this.openBot(bot); }
+          onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
+          onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
       .tabBar('机器人')
@@ -634,7 +637,8 @@ struct Index {
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
           onSettings: (): void => { this.openSettings(); },
-          onOpenSession: (ref: SessionRef): void => { this.openSession(ref); }
+          onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
+          onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
       .tabBar('会话')
@@ -646,7 +650,8 @@ struct Index {
           onSettings: (): void => { this.openSettings(); },
           onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
           onTogglePin: (row: WorkspaceRow): void => { this.setFlags(row, undefined, !row.isPinned); },
-          onToggleRead: (row: WorkspaceRow): void => { this.setFlags(row, !row.unread, undefined); }
+          onToggleRead: (row: WorkspaceRow): void => { this.setFlags(row, !row.unread, undefined); },
+          onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
       .tabBar('工作区')

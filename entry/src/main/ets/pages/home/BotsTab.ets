@@ -31,6 +31,7 @@ export struct BotsTab {
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onOpenBot: (bot: BotRow) => void = (bot: BotRow): void => {};
+  @Event onScrollY: (offset: number) => void = (offset: number): void => {};
 
   @Local pressedId: string = '';
 
@@ -124,6 +125,7 @@ export struct BotsTab {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .onScroll((offset: number): void => { this.onScrollY(offset); })
         .divider({
           strokeWidth: 1,
           color: $r('app.color.divider'),

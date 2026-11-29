@@ -13,6 +13,7 @@ export struct WorkspacesTab {
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
+  @Event onScrollY: (offset: number) => void = (offset: number): void => {};
   @Event onTogglePin: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onToggleRead: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
 
@@ -319,6 +320,7 @@ export struct WorkspacesTab {
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+        .onScroll((offset: number): void => { this.onScrollY(offset); })
       .sticky(StickyStyle.Header)
       .padding({ bottom: 120 })
       .margin({ left: 12, right: 12 })

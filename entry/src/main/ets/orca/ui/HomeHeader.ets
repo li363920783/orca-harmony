@@ -91,5 +91,7 @@ export struct HomeHeader {
     .width('100%')
     .padding({ left: 18, right: 18, top: 6, bottom: 10 })
     .alignItems(VerticalAlign.Center)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
   }
 }

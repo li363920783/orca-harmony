@@ -54,6 +54,7 @@ export struct SessionsTab {
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
+  @Event onScrollY: (offset: number) => void = (offset: number): void => {};
 
   @Local showFilter: boolean = false;
   @Local groupBy: number = GROUP_STATE;
@@ -341,6 +342,7 @@ export struct SessionsTab {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .onScroll((offset: number): void => { this.onScrollY(offset); })
         .divider({
           strokeWidth: 1,
           color: $r('app.color.divider'),

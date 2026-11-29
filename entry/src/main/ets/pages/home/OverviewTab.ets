@@ -49,6 +49,7 @@ export struct OverviewTab {
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onNewWorkspace: () => void = (): void => {};
+  @Event onScrollY: (offset: number) => void = (offset: number): void => {};
 
   @Local fabIn: boolean = false;
   @Local fabPressed: boolean = false;
@@ -235,6 +236,7 @@ export struct OverviewTab {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .onScroll((offset: number): void => { this.onScrollY(-offset); })
       }
       .width('100%')
       .height('100%')
@@ -248,6 +250,8 @@ export struct OverviewTab {
       .height(56)
       .borderRadius(28)
       .backgroundColor($r('app.color.primary_action'))
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
       .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 7 })
       .scale({
         x: (this.fabPressed ? 0.92 : 1) * (this.fabIn ? 1 : 0.6),
