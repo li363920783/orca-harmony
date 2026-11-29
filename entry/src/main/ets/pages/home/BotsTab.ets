@@ -4,7 +4,7 @@ import { BotRow, botSubtitle, relativeTime } from '../../orca/app/WorkspaceModel
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
-import { GLASS_BLUR_THIN, glassThin, SPRING } from '../../orca/ui/Chrome';
+import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 
 /** needs-you first, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
@@ -109,7 +109,8 @@ export struct BotsTab {
     .constraintSize({ minHeight: 64 })
     .padding({ left: 18, right: 18, top: 8, bottom: 8 })
     .opacity(bot.paused ? 0.6 : (this.pressedId === bot.id ? 0.7 : 1))
-    .animation({ curve: SPRING })
+    .scale({ x: this.pressedId === bot.id ? PRESS_SCALE : 1, y: this.pressedId === bot.id ? PRESS_SCALE : 1 })
+    .animation({ curve: SPRING_SOFT })
     .onClick((): void => { this.onOpenBot(bot); })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {

@@ -1,5 +1,5 @@
 /** Shared bot settings header: back chevron, title, and an optional Done/action button. */
-import { GLASS_BLUR_THIN, glassThin } from '../../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassThin } from '../../orca/ui/Chrome';
 import { IconButton } from '../../orca/ui/HomeHeader';
 
 @ComponentV2
@@ -43,7 +43,7 @@ export struct BotPageHeader {
     .width('100%')
     .padding({ left: 12, right: 18, top: this.topInset + 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassThin())
   }
 }

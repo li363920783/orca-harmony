@@ -1,6 +1,6 @@
 /** Tab title row: 22pt title plus 44pt circular native symbol buttons on immersive glass. */
 import { curves } from '@kit.ArkUI';
-import { GLASS_BLUR_THIN, glassThin, SPRING_SOFT } from './Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from './Chrome';
 
 @ComponentV2
 export struct IconButton {
@@ -30,7 +30,7 @@ export struct IconButton {
     .backgroundBlurStyle(GLASS_BLUR_THIN)
     .systemMaterial(glassThin())
     .border({ width: 1, color: $r('app.color.card_border') })
-    .scale({ x: this.pressed ? 0.92 : 1, y: this.pressed ? 0.92 : 1 })
+    .scale({ x: this.pressed ? PRESS_SCALE : 1, y: this.pressed ? PRESS_SCALE : 1 })
     .animation({ curve: SPRING_SOFT })
     .accessibilityText(this.label)
     .onTouch((event: TouchEvent): void => {
@@ -93,7 +93,7 @@ export struct HomeHeader {
     .width('100%')
     .padding({ left: 18, right: 18, top: this.topInset + 6, bottom: 10 })
     .alignItems(VerticalAlign.Center)
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassThin())
   }
 }

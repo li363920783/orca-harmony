@@ -6,7 +6,7 @@ import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, R
 import { SessionRef } from '../orca/app/WorkspaceModels';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
@@ -838,6 +838,25 @@ struct Index {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
+  /** Floating bar item: filled symbol + ink label when active, with a short spring pop. */
+  @Builder
+  tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
+    Column({ space: 3 }) {
+      SymbolGlyph(this.activeTab === index ? activeIcon : icon)
+        .fontSize(22)
+        .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
+      Text(label)
+        .fontSize(10)
+        .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted'))
+    }
+    .width('100%')
+    .height(52)
+    .justifyContent(FlexAlign.Center)
+    .scale({ x: this.activeTab === index ? 1.06 : 1, y: this.activeTab === index ? 1.06 : 1 })
+    .animation({ curve: SPRING_SOFT })
+  }
+
   @Builder
   tabsView() {
     HdsTabs({ barPosition: BarPosition.End }) {
@@ -860,7 +879,7 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar('总览')
+      .tabBar(this.tabItem(0, '总览', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
       TabContent() {
         BotsTab({
           topInset: this.topInset(),
@@ -872,7 +891,7 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar('机器人')
+      .tabBar(this.tabItem(1, '机器人', $r('sys.symbol.person_2'), $r('sys.symbol.person_2_fill')))
       TabContent() {
         SessionsTab({
           topInset: this.topInset(),
@@ -884,7 +903,7 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar('会话')
+      .tabBar(this.tabItem(2, '会话', $r('sys.symbol.text_bubble_left_2'), $r('sys.symbol.text_bubble_left_2')))
       TabContent() {
         WorkspacesTab({
           topInset: this.topInset(),
@@ -898,7 +917,7 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar('工作区')
+      .tabBar(this.tabItem(3, '工作区', $r('sys.symbol.folder'), $r('sys.symbol.folder_fill')))
     }
     .vertical(false)
     .barOverlap(true)

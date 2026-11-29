@@ -1,5 +1,5 @@
 /** Small glass chip shared by the sort/filter bars and settings segments. */
-import { GLASS_BLUR_THIN, glassThin, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
 
 @ComponentV2
 export struct GlassChip {
@@ -25,7 +25,7 @@ export struct GlassChip {
         width: this.active ? 0 : 1,
         color: $r('app.color.card_border')
       })
-      .scale({ x: this.pressed ? 0.94 : 1, y: this.pressed ? 0.94 : 1 })
+      .scale({ x: this.pressed ? PRESS_SCALE : 1, y: this.pressed ? PRESS_SCALE : 1 })
       .animation({ curve: SPRING_SOFT })
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) {
@@ -84,7 +84,7 @@ export struct ActionTile {
     .backgroundBlurStyle(GLASS_BLUR_THIN)
     .systemMaterial(glassThin())
     .border({ width: 1, color: $r('app.color.card_border') })
-    .scale({ x: this.pressed ? 0.96 : 1, y: this.pressed ? 0.96 : 1 })
+    .scale({ x: this.pressed ? PRESS_SCALE : 1, y: this.pressed ? PRESS_SCALE : 1 })
     .animation({ curve: SPRING_SOFT })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {

@@ -2,7 +2,7 @@ import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING } from '../orca/ui/Chrome';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -211,6 +211,9 @@ export struct TerminalPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 4 })
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassThin())
+    .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
   }
 
   @Builder

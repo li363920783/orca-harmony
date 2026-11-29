@@ -449,7 +449,7 @@ export struct ChatPage {
     .width('100%')
     .padding({ left: 14, right: 14, top: this.topInset() + 8, bottom: 10 })
     .alignItems(VerticalAlign.Center)
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassThin())
     .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
   }

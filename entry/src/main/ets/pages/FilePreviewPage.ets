@@ -7,7 +7,7 @@ import { FileEntry, FileImage, FileStat, FileText, readImagePreview, readTextFil
 import { decodeBase64 } from '../orca/core/bytes';
 import { OrcaRpcClient } from '../orca/protocol/rpc';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING } from '../orca/ui/Chrome';
 import {
   inlineTokens, MdBlock, MD_BULLET, MD_CODE, MD_HEADING, MD_ORDERED, MD_PARAGRAPH, MD_QUOTE, MD_RULE,
   languageOf, parseMarkdown, Token, TOKEN_BOLD, TOKEN_COMMENT, TOKEN_INLINE_CODE, TOKEN_ITALIC,
@@ -327,6 +327,9 @@ export struct FilePreviewPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 8 })
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassThin())
+    .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
   }
 
   @Builder

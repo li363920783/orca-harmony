@@ -4,7 +4,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotConfig, readBot, agentLabel, permissionModeLabel } from '../../orca/app/botApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark } from '../../orca/ui/StatusDot';
-import { GLASS_BLUR, glassSurface, glassThin } from '../../orca/ui/Chrome';
+import { GLASS_BLUR, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
 
@@ -53,6 +53,7 @@ export struct BotDetailPage {
   @Local loading: boolean = true;
   @Local errorText: string = '';
   @Local insets: WindowInsets = windowInsets();
+  @Local pressedKey: string = '';
 
   aboutToAppear(): void {
     this.load();
@@ -190,6 +191,15 @@ export struct BotDetailPage {
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .scale({ x: this.pressedKey === page ? PRESS_SCALE : 1, y: this.pressedKey === page ? PRESS_SCALE : 1 })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedKey = page;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedKey = '';
+      }
+    })
     .onClick((): void => { this.onOpenPage(page); })
   }
 
@@ -241,6 +251,15 @@ export struct BotDetailPage {
     .width('100%')
     .constraintSize({ minHeight: 52 })
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .scale({ x: this.pressedKey === 'w' + row.id ? PRESS_SCALE : 1, y: this.pressedKey === 'w' + row.id ? PRESS_SCALE : 1 })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedKey = 'w' + row.id;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedKey = '';
+      }
+    })
     .onClick((): void => { this.onOpenWorkspace(row); })
   }
 
@@ -264,6 +283,15 @@ export struct BotDetailPage {
     .width('100%')
     .constraintSize({ minHeight: 52 })
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .scale({ x: this.pressedKey === 's' + ref.agent.paneKey ? PRESS_SCALE : 1, y: this.pressedKey === 's' + ref.agent.paneKey ? PRESS_SCALE : 1 })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedKey = 's' + ref.agent.paneKey;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedKey = '';
+      }
+    })
     .onClick((): void => { this.onOpenSession(ref); })
   }
 
@@ -309,6 +337,7 @@ export struct BotDetailPage {
           .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
           .systemMaterial(glassThin())
           .border({ width: 1, color: $r('app.color.card_border') })
+          .shadow({ radius: 22, color: $r('app.color.shadow'), offsetY: 9 })
 
           if (this.errorText.length > 0) {
             Text(this.errorText)

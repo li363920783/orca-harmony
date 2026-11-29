@@ -21,6 +21,8 @@ export const GLASS_BLUR: BlurStyle = BlurStyle.COMPONENT_THICK;
 export const GLASS_BLUR_THIN: BlurStyle = BlurStyle.COMPONENT_THIN;
 export const SPRING: ICurve = curves.springMotion(0.5, 0.85);
 export const SPRING_SOFT: ICurve = curves.responsiveSpringMotion(0.3, 0.8);
+/** Every tappable surface dips to this scale on SPRING_SOFT; one value, one feel. */
+export const PRESS_SCALE: number = 0.98;
 
 /** Deterministic grain: tiny translucent dots laid over the colour fields. */
 const GRAIN: number[][] = [

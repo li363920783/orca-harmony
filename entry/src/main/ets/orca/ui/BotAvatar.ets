@@ -68,11 +68,11 @@ export struct BotAvatar {
 
   build() {
     Stack() {
-      // Glass tray under the face: the immersive material has something to blur.
+      // Round tray, not a rounded square: bots read as circular faces, workspaces as square icons.
       Stack()
         .width(this.diameter + 4)
         .height(this.diameter + 4)
-        .borderRadius((this.diameter + 4) / 4)
+        .borderRadius((this.diameter + 4) / 2)
         .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
         .systemMaterial(glassThin())
       Stack() {
@@ -93,15 +93,21 @@ export struct BotAvatar {
         } else {
           Text(this.bot.name.length > 0 ? this.bot.name.substring(0, 1).toUpperCase() : '?')
             .fontSize(this.diameter * 0.6)
-            .fontWeight(FontWeight.Medium)
+            .fontWeight(FontWeight.Bold)
             .fontColor('#1D2B36')
             .textAlign(TextAlign.Center)
         }
       }
       .width(this.diameter)
       .height(this.diameter)
-      .borderRadius(this.diameter / 4)
-      .backgroundColor(this.bot.avatarColor.length > 0 ? this.bot.avatarColor : '#b3dbf4')
+      .borderRadius(this.diameter / 2)
+      // Tinted sphere: the bot's own colour at the lower-left, a soft sheen into the glass tray.
+      .linearGradient({
+        angle: 140,
+        colors: [[this.bot.avatarColor.length > 0 ? this.bot.avatarColor : '#B3DBF4', 0.0],
+          [$r('app.color.code_surface'), 1.0]]
+      })
+      .shadow({ radius: 9, color: $r('app.color.shadow'), offsetY: 3 })
       .clip(true)
       if (this.needsMark()) {
         Stack() {

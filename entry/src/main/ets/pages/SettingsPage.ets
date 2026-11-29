@@ -195,6 +195,9 @@ export struct SettingsPage {
       }
       .width('100%')
       .padding({ left: 12, right: 18, top: this.topPad() + 6, bottom: 6 })
+      .backgroundBlurStyle(GLASS_BLUR)
+      .systemMaterial(glassThin())
+      .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
 
       Scroll() {
         Column({ space: 12 }) {

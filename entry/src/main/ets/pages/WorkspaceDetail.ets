@@ -1,13 +1,14 @@
-import { curves, promptAction } from '@kit.ArkUI';
+import { promptAction } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { AgentSession, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { ConnectionService } from '../orca/app/ConnectionService';
+import { shortBranch } from '../orca/app/WorkspaceModels';
 import { createTerminal, CreatedTerminal } from '../orca/app/terminalApi';
 import { renameWorkspace } from '../orca/app/workspaceApi';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
 import { StateMark } from '../orca/ui/StatusDot';
-import { ActionTile } from './PageChips';
-import { formatTime, relativeTimeOf } from './FileTypes';
+import { relativeTimeOf } from './FileTypes';
 
 @ComponentV2
 export struct WorkspaceDetail {
@@ -27,6 +28,7 @@ export struct WorkspaceDetail {
 
   @Local deleteArmed: boolean = false;
   @Local pressed: string = '';
+  @Local actionPressed: string = '';
   @Local localName: string = '';
   @Local renameOpen: boolean = false;
   @Local renameText: string = '';
@@ -68,8 +70,26 @@ export struct WorkspaceDetail {
     return this.workspace.isActive ? 'active' : 'idle';
   }
 
+  private branchText(): string {
+    return shortBranch(this.workspace.branch);
+  }
+
   private toast(message: string): void {
     promptAction.showToast({ message: message });
+  }
+
+  /** The path is also selectable; this gives the one-tap copy the phone expects. */
+  private async copyPath(): Promise<void> {
+    if (this.workspace.path.length === 0) {
+      return;
+    }
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.workspace.path);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.toast('已复制路径');
+    } catch (err) {
+      this.toast('复制失败');
+    }
   }
 
   private openRename(): void {
@@ -128,160 +148,164 @@ export struct WorkspaceDetail {
     this.creating = false;
   }
 
-  @Builder
-  metaLine(label: string, value: string) {
-    Row({ space: 10 }) {
-      Text(label)
-        .fontSize(12)
-        .fontColor($r('app.color.faint'))
-        .width(52)
-      Text(value.length > 0 ? value : '未提供')
-        .fontSize(13)
-        .fontColor($r('app.color.ink_soft'))
-        .layoutWeight(1)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .width('100%')
-  }
-
-  /** Count read inside the builder: ArkUI does not re-run a @Builder for a changed primitive param. */
-  @Builder
-  sectionTitle(title: string, countAgents: boolean) {
-    Row() {
-      Text(title)
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.muted'))
-        .layoutWeight(1)
-      Text((countAgents ? this.sessions.length : this.terminals.length) + '')
-        .fontSize(12)
-        .fontColor($r('app.color.faint'))
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 6 })
-  }
-
-  @Builder
-  chatRow(session: AgentSession) {
-    Row({ space: 10 }) {
-      StateMark({ state: session.state, diameter: 8 })
-      Column({ space: 3 }) {
-        Text(session.title.length > 0 ? session.title : (session.agent.length > 0 ? session.agent : 'Agent 会话'))
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        Text((session.agent.length > 0 ? session.agent : 'agent') + ' · ' +
-          (session.state.length > 0 ? session.state : '已记录') +
-          (session.updatedAt > 0 ? ' · ' + relativeTimeOf(session.updatedAt) : ''))
-          .fontSize(11)
-          .fontColor($r('app.color.muted'))
-          .width('100%')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+  private openByKey(key: string, terminal: boolean): void {
+    if (terminal) {
+      for (let i = 0; i < this.terminals.length; i++) {
+        if ('t' + this.terminals[i].handle === key) {
+          this.onOpenTerminal(this.terminals[i]);
+          return;
+        }
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      Text('›')
-        .fontSize(20)
-        .fontColor($r('app.color.faint'))
+      return;
     }
-    .width('100%')
-    .padding(14)
-    .borderRadius(18)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
-    .scale({ x: this.pressed === 'c' + session.sessionId ? 0.98 : 1, y: this.pressed === 'c' + session.sessionId ? 0.98 : 1 })
-    .animation({ curve: SPRING_SOFT })
-    .onClick((): void => { this.onOpenChat(session); })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) { this.pressed = 'c' + session.sessionId; }
-      else if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.pressed = ''; }
-    })
+    for (let i = 0; i < this.sessions.length; i++) {
+      if ('c' + this.sessions[i].sessionId === key) {
+        this.onOpenChat(this.sessions[i]);
+        return;
+      }
+    }
   }
 
   @Builder
-  terminalRow(terminal: TerminalInfo) {
-    Row({ space: 10 }) {
-      Text('>_')
+  statusPill() {
+    Row({ space: 6 }) {
+      StateMark({ state: this.stateText(), diameter: 7 })
+      Text(this.stateText())
+        .fontSize(11)
+        .fontColor($r('app.color.ink_soft'))
+    }
+    .padding({ left: 9, right: 11, top: 4, bottom: 4 })
+    .borderRadius(12)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
+  @Builder
+  branchChip() {
+    Row({ space: 5 }) {
+      Text('⑂')
+        .fontSize(11)
+        .fontColor($r('app.color.session_accent_text'))
+      Text(this.branchText())
         .fontSize(11)
         .fontFamily('monospace')
-        .fontColor($r('app.color.ink_soft'))
-        .width(30)
-        .height(30)
-        .textAlign(TextAlign.Center)
-        .borderRadius(9)
-        .backgroundBlurStyle(GLASS_BLUR_THIN)
-        .border({ width: 1, color: $r('app.color.card_border') })
-      Column({ space: 3 }) {
-        Text(terminal.title.length > 0 ? terminal.title : terminal.handle)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        Text(terminal.agent.length > 0 ? 'agent · ' + terminal.agent : '终端 PTY')
-          .fontSize(11)
-          .fontColor($r('app.color.muted'))
-          .width('100%')
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      Text('›')
-        .fontSize(20)
-        .fontColor($r('app.color.faint'))
+        .fontColor($r('app.color.session_accent_text'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .width('100%')
-    .padding(14)
-    .borderRadius(18)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
+    .constraintSize({ maxWidth: 190 })
+    .padding({ left: 8, right: 9, top: 4, bottom: 4 })
+    .borderRadius(9)
+    .backgroundColor($r('app.color.subtle'))
+  }
+
+  /** One of files | terminal | source; no closures passed through @Builder params. */
+  @Builder
+  actionButton(key: string, glyph: string, label: string) {
+    Column({ space: 3 }) {
+      Text(glyph)
+        .fontSize(15)
+        .fontColor(key === 'terminal' ? $r('app.color.transitioning') : $r('app.color.ink_soft'))
+        .height(20)
+      Text(label)
+        .fontSize(10)
+        .fontColor($r('app.color.muted'))
+    }
+    .width(50)
+    .padding({ top: 4, bottom: 4 })
+    .borderRadius(14)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
     .border({ width: 1, color: $r('app.color.card_border') })
-    .scale({ x: this.pressed === 't' + terminal.handle ? 0.98 : 1, y: this.pressed === 't' + terminal.handle ? 0.98 : 1 })
+    .scale({ x: this.actionPressed === key ? PRESS_SCALE : 1, y: this.actionPressed === key ? PRESS_SCALE : 1 })
     .animation({ curve: SPRING_SOFT })
-    .onClick((): void => { this.onOpenTerminal(terminal); })
     .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) { this.pressed = 't' + terminal.handle; }
-      else if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.pressed = ''; }
+      if (event.type === TouchType.Down) {
+        this.actionPressed = key;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.actionPressed = '';
+      }
+    })
+    .onClick((): void => {
+      if (key === 'files') {
+        this.onOpenFiles();
+      } else if (key === 'terminal') {
+        this.newSession();
+      } else {
+        this.toast('源码管理入口还在接入');
+      }
     })
   }
 
   @Builder
-  headerCard() {
-    Column({ space: 10 }) {
-      Row() {
-        Text(this.workspaceName())
-          .fontSize(21)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink'))
-          .layoutWeight(1)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row({ space: 6 }) {
-          Circle({ width: 8, height: 8 })
-            .fill($r('app.color.running'))
-          Text(this.stateText())
+  overviewCard() {
+    Column({ space: 12 }) {
+      Row({ space: 12 }) {
+        Column({ space: 7 }) {
+          Text(this.workspaceName())
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          // Two chips can be wider than the name column; branch gets its own line.
+          this.statusPill()
+          if (this.branchText().length > 0) {
+            this.branchChip()
+          }
+          Text(this.hostText() + (this.workspace.repo.length > 0 ? ' · ' + this.workspace.repo : ''))
             .fontSize(11)
-            .fontColor($r('app.color.ink_soft'))
+            .fontColor($r('app.color.faint'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
         }
-        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-        .borderRadius(12)
-        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        // Right rail: three stacked actions keep the name column wide enough to read.
+        Column({ space: 7 }) {
+          this.actionButton('files', '▤', '文件')
+          this.actionButton('terminal', '>_', '终端')
+          this.actionButton('source', '⇄', '源码')
+        }
       }
       .width('100%')
-      this.metaLine('电脑', this.hostText())
-      this.metaLine('仓库', this.workspace.repo)
-      this.metaLine('路径', this.workspace.path)
-      this.metaLine('分支', this.workspace.branch)
-      if (this.workspace.lastActivityAt > 0) {
-        this.metaLine('活跃', relativeTimeOf(this.workspace.lastActivityAt) +
-          '（' + formatTime(this.workspace.lastActivityAt) + '）')
+      .alignItems(VerticalAlign.Top)
+
+      Row({ space: 10 }) {
+        Column({ space: 3 }) {
+          Text('工作目录')
+            .fontSize(10)
+            .fontColor($r('app.color.faint'))
+          Text(this.workspace.path.length > 0 ? this.workspace.path : '未提供路径')
+            .fontSize(12)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.ink_soft'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .copyOption(CopyOptions.LocalDevice)
+            .width('100%')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Text('复制')
+          .fontSize(11)
+          .fontColor($r('app.color.session_accent_text'))
+          .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+          .borderRadius(8)
+          .backgroundColor($r('app.color.subtle'))
+          .onClick((): void => { this.copyPath(); })
       }
+      .width('100%')
+      .padding(11)
+      .borderRadius(14)
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
+      .border({ width: 1, color: $r('app.color.card_border') })
+
       if (this.actionError.length > 0) {
         Text(this.actionError)
           .fontSize(11)
@@ -291,6 +315,27 @@ export struct WorkspaceDetail {
           .borderRadius(10)
           .backgroundColor($r('app.color.error_surface'))
       }
+
+      Row({ space: 16 }) {
+        Text(this.workspace.lastActivityAt > 0
+          ? '活跃于 ' + relativeTimeOf(this.workspace.lastActivityAt) : '暂无活动记录')
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+          .layoutWeight(1)
+        Text('重命名')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .onClick((): void => { this.openRename(); })
+        Text('删除工作区')
+          .fontSize(11)
+          .fontColor($r('app.color.danger'))
+          .onClick((): void => {
+            this.actionError = '';
+            this.deleteArmed = true;
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .padding(18)
@@ -298,61 +343,102 @@ export struct WorkspaceDetail {
     .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassSurface())
     .border({ width: 1, color: $r('app.color.card_border') })
-    .shadow({ radius: 24, color: $r('app.color.shadow'), offsetY: 10 })
+    .shadow({ radius: 26, color: $r('app.color.shadow'), offsetY: 11 })
   }
 
+  /** Count read inside the builder: ArkUI does not re-run a @Builder for a changed primitive param. */
   @Builder
-  actionGrid() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        Column() {
-          ActionTile({
-            glyph: '▤',
-            label: '浏览文件',
-            caption: '目录、代码与图片预览',
-            onTap: (): void => { this.onOpenFiles(); }
-          })
-        }
+  sectionHeader(title: string, agents: boolean) {
+    Row({ space: 7 }) {
+      Column()
+        .width(3)
+        .height(12)
+        .borderRadius(1.5)
+        .backgroundColor(agents ? $r('app.color.session_accent') : $r('app.color.transitioning'))
+      Text(title)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.ink_soft'))
         .layoutWeight(1)
-        Column() {
-          ActionTile({
-            glyph: '＋',
-            label: this.creating ? '正在创建…' : '开新会话',
-            caption: '在该工作区起一个终端',
-            tint: this.creating ? $r('app.color.faint') : $r('app.color.transitioning'),
-            onTap: (): void => { this.newSession(); }
-          })
-        }
-        .layoutWeight(1)
-      }
-      .width('100%')
-      Row({ space: 8 }) {
-        Column() {
-          ActionTile({
-            glyph: '✎',
-            label: '重命名',
-            caption: '改显示名称',
-            onTap: (): void => { this.openRename(); }
-          })
-        }
-        .layoutWeight(1)
-        Column() {
-          ActionTile({
-            glyph: '✕',
-            label: '删除工作区',
-            caption: '需二次确认',
-            tint: $r('app.color.danger'),
-            onTap: (): void => {
-              this.actionError = '';
-              this.deleteArmed = true;
-            }
-          })
-        }
-        .layoutWeight(1)
-      }
-      .width('100%')
+      Text((agents ? this.sessions.length : this.terminals.length) + '')
+        .fontSize(11)
+        .fontColor($r('app.color.muted'))
+        .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+        .borderRadius(9)
+        .backgroundColor($r('app.color.subtle'))
     }
     .width('100%')
+    .padding({ left: 4, right: 4, top: 8, bottom: 2 })
+  }
+
+  /** One row shape for both feeds: square glyph tray, two-line text, past the arrow a clock. */
+  @Builder
+  surfaceRow(key: string, glyph: string, title: string, subtitle: string, trailing: string,
+    state: string, terminal: boolean) {
+    Row({ space: 12 }) {
+      Stack() {
+        if (terminal) {
+          Text(glyph.length > 0 ? glyph : '>_')
+            .fontSize(11)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.ink_soft'))
+        } else {
+          StateMark({ state: state, diameter: 9 })
+        }
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(11)
+      .backgroundBlurStyle(GLASS_BLUR_THIN)
+      .systemMaterial(glassThin())
+      .border({ width: 1, color: $r('app.color.card_border') })
+
+      Column({ space: 3 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text(subtitle)
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Column({ space: 2 }) {
+        if (trailing.length > 0) {
+          Text(trailing)
+            .fontSize(10)
+            .fontColor($r('app.color.faint'))
+        }
+        Text('›')
+          .fontSize(19)
+          .fontColor($r('app.color.faint'))
+      }
+      .alignItems(HorizontalAlign.End)
+    }
+    .width('100%')
+    .padding(13)
+    .borderRadius(18)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .scale({ x: this.pressed === key ? PRESS_SCALE : 1, y: this.pressed === key ? PRESS_SCALE : 1 })
+    .animation({ curve: SPRING_SOFT })
+    .onClick((): void => { this.openByKey(key, terminal); })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressed = key;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressed = '';
+      }
+    })
   }
 
   @Builder
@@ -476,12 +562,14 @@ export struct WorkspaceDetail {
           .onClick((): void => { this.onRefresh(); })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 6 })
+      .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 8 })
+      .backgroundBlurStyle(GLASS_BLUR)
+      .systemMaterial(glassThin())
+      .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
 
       Scroll() {
         Column({ space: 12 }) {
-          this.headerCard()
-          this.actionGrid()
+          this.overviewCard()
           if (this.loading) {
             Row({ space: 8 }) {
               LoadingProgress().width(18).height(18).color($r('app.color.muted'))
@@ -499,7 +587,7 @@ export struct WorkspaceDetail {
               .borderRadius(14)
               .backgroundColor($r('app.color.error_surface'))
           }
-          this.sectionTitle('Agent 会话', true)
+          this.sectionHeader('Agent 会话', true)
           if (this.sessions.length === 0) {
             Text('暂无 Agent 会话；开新会话可在该工作区起一个终端。')
               .fontSize(12)
@@ -507,24 +595,35 @@ export struct WorkspaceDetail {
               .padding({ left: 6 })
           }
           ForEach(this.sessions, (session: AgentSession): void => {
-            this.chatRow(session);
+            this.surfaceRow('c' + session.sessionId, '',
+              session.title.length > 0 ? session.title : (session.agent.length > 0 ? session.agent : 'Agent 会话'),
+              (session.agent.length > 0 ? session.agent : 'agent') + ' · ' +
+                (session.state.length > 0 ? session.state : '已记录'),
+              session.updatedAt > 0 ? relativeTimeOf(session.updatedAt) : '',
+              session.state, false);
           }, (session: AgentSession): string => session.agent + '|' + session.sessionId + '|' + session.state)
-          this.sectionTitle('终端会话', false)
+          this.sectionHeader('终端', false)
           if (this.terminals.length === 0) {
-            Text('暂无终端会话').fontSize(12).fontColor($r('app.color.faint')).padding({ left: 6 })
+            Text('暂无终端会话')
+              .fontSize(12)
+              .fontColor($r('app.color.faint'))
+              .padding({ left: 6 })
           }
           ForEach(this.terminals, (terminal: TerminalInfo): void => {
-            this.terminalRow(terminal);
+            this.surfaceRow('t' + terminal.handle, '>_',
+              terminal.title.length > 0 ? terminal.title : terminal.handle,
+              terminal.agent.length > 0 ? 'agent · ' + terminal.agent : '终端 PTY',
+              'PTY', '', true);
           }, (terminal: TerminalInfo): string => terminal.handle)
           Text('下拉主列表可刷新工作区状态')
             .fontSize(11)
             .fontColor($r('app.color.faint'))
             .width('100%')
             .textAlign(TextAlign.Center)
-            .margin({ top: 6, bottom: 24 })
+            .margin({ top: 8, bottom: 28 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 8 })
+        .padding({ left: 16, right: 16, top: 12 })
       }
       .layoutWeight(1)
       .width('100%')
@@ -533,7 +632,7 @@ export struct WorkspaceDetail {
     }
     .width('100%')
     .height('100%')
-    .animation({ curve: SPRING })
+    .animation({ curve: SPRING_SOFT })
   }
 
   build() {
@@ -558,6 +657,6 @@ export struct WorkspaceDetail {
     }
     .width('100%')
     .height('100%')
-    .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
+    .animation({ curve: SPRING_SOFT })
   }
 }

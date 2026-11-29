@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
 import { FileEntry, FileListing, FileText, listDirectory, readTextFile, statPath } from '../orca/app/filesApi';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
 import { GlassChip } from './PageChips';
 import {
   breadcrumbSegments, classify, FILTER_ALL, FILTER_CODE, FILTER_DIRECTORY, FILTER_IMAGE, FILTER_TEXT,
@@ -315,6 +315,9 @@ export struct FilesPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: this.topPad() + 6, bottom: 4 })
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassThin())
+    .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
   }
 
   @Builder

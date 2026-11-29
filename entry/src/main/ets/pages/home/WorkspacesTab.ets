@@ -1,10 +1,10 @@
 /** Workspaces tab: project headers (sticky, collapsible) and indented workspace rows with children. */
 import { curves } from '@kit.ArkUI';
-import { ProjectGroup, groupProjects, relativeTime, rowSubtitle, rowTitle, WorkspaceRow } from '../../orca/app/WorkspaceModels';
+import { ProjectGroup, groupProjects, relativeTime, rowSubtitle, rowTitle, shortBranch, WorkspaceRow } from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { Haptics } from '../../orca/platform/Haptics';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 
 /** Distinct computers, first-seen order; an empty label reads as the paired desktop. */
 function hostLabelsOf(rows: WorkspaceRow[]): string[] {
@@ -26,6 +26,25 @@ function rowsOn(rows: WorkspaceRow[], label: string): WorkspaceRow[] {
     }
   }
   return out;
+}
+
+/** Last path segment for a folder workspace's right-hand label. */
+function pathTail(path: string): string {
+  if (path.length === 0) {
+    return '';
+  }
+  const trimmed: string = path.charAt(path.length - 1) === '/' ? path.substring(0, path.length - 1) : path;
+  const slash: number = trimmed.lastIndexOf('/');
+  return slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+}
+
+/** Right-hand label: branch for a worktree, folder tail for a folder workspace. */
+function rightLabel(row: WorkspaceRow): string {
+  if (row.workspaceKind === 'folder-workspace') {
+    return pathTail(row.path);
+  }
+  const branch: string = shortBranch(row.branch);
+  return branch.length > 0 ? branch : pathTail(row.path);
 }
 
 @ComponentV2
@@ -91,32 +110,43 @@ export struct WorkspacesTab {
     return out;
   }
 
+  /** Rendered rows for one computer; bot home workspaces are folded away by groupProjects. */
+  private hostCount(label: string): number {
+    const groups: ProjectGroup[] = groupProjects(rowsOn(this.rows, label));
+    let count = 0;
+    for (let i = 0; i < groups.length; i++) {
+      count += groups[i].rows.length + groups[i].children.length;
+    }
+    return count;
+  }
+
   @Builder
   projectHeader(group: ProjectGroup) {
     Row({ space: 8 }) {
       SymbolGlyph(this.isCollapsed(group.repo)
         ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
-        .fontSize(13)
-        .fontColor([$r('app.color.muted')])
-      SymbolGlyph($r('sys.symbol.folder'))
-        .fontSize(15)
-        .fontColor([$r('app.color.ink_soft')])
+        .fontSize(12)
+        .fontColor([$r('app.color.faint')])
+      SymbolGlyph($r('sys.symbol.folder_fill'))
+        .fontSize(14)
+        .fontColor([$r('app.color.active_dot')])
       Text(group.repo)
-        .fontSize(13)
+        .fontSize(12)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.ink'))
+        .fontColor($r('app.color.ink_soft'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text('' + (group.rows.length + group.children.length))
-        .fontSize(11)
+        .fontSize(10)
         .fontColor($r('app.color.faint'))
     }
     .width('100%')
-    .height(44)
-    .padding({ left: 10, right: 18 })
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
-    .systemMaterial(glassThin())
+    .height(36)
+    .padding({ left: 10, right: 14 })
+    .margin({ left: 4, right: 4, top: 2 })
+    .borderRadius(12)
+    .backgroundColor($r('app.color.subtle'))
     .onClick((): void => { this.toggleCollapsed(group.repo); })
   }
 
@@ -161,16 +191,30 @@ export struct WorkspacesTab {
           .backgroundColor($r('app.color.divider'))
           .borderRadius(1)
       }
-      Column({ space: 3 }) {
-        StateMark({ state: row.sidebarStatus.length > 0 ? row.sidebarStatus : row.status, diameter: 9 })
-        if (row.unread) {
-          SymbolGlyph($r('sys.symbol.bell_fill'))
-            .fontSize(9)
-            .fontColor([$r('app.color.notice_warning')])
+      // Square tray, never a circle: workspaces stay square icons next to round bot faces.
+      Stack() {
+        Stack() {
+          if (row.workspaceKind === 'folder-workspace') {
+            SymbolGlyph($r('sys.symbol.folder_fill'))
+              .fontSize(15)
+              .fontColor([$r('app.color.active_dot')])
+          } else {
+            SymbolGlyph($r('sys.symbol.arrow_triangle_merge'))
+              .fontSize(14)
+              .fontColor([$r('app.color.session_accent')])
+          }
         }
+        .width(32)
+        .height(32)
+        .borderRadius(10)
+        .backgroundColor($r('app.color.subtle'))
+        .border({ width: 1, color: $r('app.color.divider') })
+
+        StateMark({ state: row.sidebarStatus.length > 0 ? row.sidebarStatus : row.status, diameter: 6 })
+          .offset({ x: 10, y: 10 })
       }
-      .width(16)
-      .alignItems(HorizontalAlign.Center)
+      .width(32)
+      .height(32)
 
       Column({ space: 4 }) {
         Row({ space: 6 }) {
@@ -194,6 +238,11 @@ export struct WorkspacesTab {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          if (row.unread) {
+            SymbolGlyph($r('sys.symbol.bell_fill'))
+              .fontSize(10)
+              .fontColor([$r('app.color.notice_warning')])
+          }
           if (row.isPinned) {
             SymbolGlyph($r('sys.symbol.pin_fill'))
               .fontSize(11)
@@ -249,16 +298,26 @@ export struct WorkspacesTab {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Text(relativeTime(row.lastActivityAt))
-        .fontSize(10)
-        .fontColor($r('app.color.faint'))
-        .alignSelf(ItemAlign.End)
+      Column({ space: 2 }) {
+        Text(rightLabel(row))
+          .fontSize(10)
+          .fontFamily('monospace')
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 104 })
+        Text(relativeTime(row.lastActivityAt))
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+      }
+      .alignItems(HorizontalAlign.End)
+      .alignSelf(ItemAlign.Center)
     }
     .width('100%')
     .constraintSize({ minHeight: 62 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+    .padding({ left: 14, right: 18, top: 8, bottom: 8 })
     .opacity(this.pressedId === row.id ? 0.72 : 1)
-    .scale({ x: this.pressedId === row.id ? 0.97 : 1, y: this.pressedId === row.id ? 0.97 : 1 })
+    .scale({ x: this.pressedId === row.id ? PRESS_SCALE : 1, y: this.pressedId === row.id ? PRESS_SCALE : 1 })
     .animation({ curve: SPRING_SOFT })
     .onClick((): void => { this.onOpenWorkspace(row); })
     .onTouch((event: TouchEvent): void => {
@@ -284,65 +343,72 @@ export struct WorkspacesTab {
     }
   }
 
+  /** Sticky per-computer header: ListItemGroup pins this under the HomeHeader. */
   @Builder
-  hostHeader(label: string, count: number) {
-    Row() {
+  hostHeader(label: string) {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.pc'))
+        .fontSize(14)
+        .fontColor([$r('app.color.ink_soft')])
       Text(label)
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.muted'))
+        .fontColor($r('app.color.ink_soft'))
         .layoutWeight(1)
         .maxLines(1)
-      Text('' + count)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text('' + this.hostCount(label))
         .fontSize(11)
-        .fontColor($r('app.color.faint'))
+        .fontColor($r('app.color.muted'))
+        .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+        .borderRadius(9)
+        .backgroundColor($r('app.color.subtle'))
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 12, bottom: 2 })
+    .height(42)
+    .padding({ left: 14, right: 14 })
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassThin())
+    .border({ width: { bottom: 1 }, color: $r('app.color.divider') })
   }
 
   @Builder
-  groupItem(group: ProjectGroup) {
-    ListItemGroup({ header: this.projectHeader(group), space: 0 }) {
-      if (!this.isCollapsed(group.repo)) {
-        ForEach(group.rows, (row: WorkspaceRow): void => {
-          ListItem() {
-            this.workspaceRow(row, false, this.childrenOf(group, row).length);
-          }
-          .swipeAction({
-            start: {
-              builder: this.swipeButton($r('sys.symbol.pin'),
-                row.isPinned ? '取消置顶' : '置顶', '#F59E0B'),
-              onAction: (): void => {
-                Haptics.soft();
-                this.onTogglePin(row);
-              }
-            },
-            end: {
-              builder: this.swipeButton($r('sys.symbol.bell'),
-                row.unread ? '标为已读' : '标为未读', '#3B82F6'),
-              onAction: (): void => { this.onToggleRead(row); }
-            }
-          })
-        }, (row: WorkspaceRow): string => 'ws|' + row.id + '|' + row.unread + '|' + row.isPinned)
-        ForEach(group.rows, (row: WorkspaceRow): void => {
-          this.childItems(group, row);
-        }, (row: WorkspaceRow): string => 'kid|' + row.id + '|' + this.isExpanded(row.id))
-        ForEach(group.children, (orphan: WorkspaceRow): void => {
-          if (orphan.parentWorktreeId.length === 0) {
-            ListItem() {
-              this.workspaceRow(orphan, true, 0);
-            }
-          }
-        }, (orphan: WorkspaceRow): string => 'orphan|' + orphan.id)
-      }
+  groupItems(group: ProjectGroup) {
+    ListItem() {
+      this.projectHeader(group);
     }
-    .divider({
-      strokeWidth: 1,
-      color: $r('app.color.divider'),
-      startMargin: 18,
-      endMargin: 18
-    })
+    if (!this.isCollapsed(group.repo)) {
+      ForEach(group.rows, (row: WorkspaceRow): void => {
+        ListItem() {
+          this.workspaceRow(row, false, this.childrenOf(group, row).length);
+        }
+        .swipeAction({
+          start: {
+            builder: this.swipeButton($r('sys.symbol.pin'),
+              row.isPinned ? '取消置顶' : '置顶', '#F59E0B'),
+            onAction: (): void => {
+              Haptics.soft();
+              this.onTogglePin(row);
+            }
+          },
+          end: {
+            builder: this.swipeButton($r('sys.symbol.bell'),
+              row.unread ? '标为已读' : '标为未读', '#3B82F6'),
+            onAction: (): void => { this.onToggleRead(row); }
+          }
+        })
+      }, (row: WorkspaceRow): string => 'ws|' + row.id + '|' + row.unread + '|' + row.isPinned)
+      ForEach(group.rows, (row: WorkspaceRow): void => {
+        this.childItems(group, row);
+      }, (row: WorkspaceRow): string => 'kid|' + row.id + '|' + this.isExpanded(row.id))
+      ForEach(group.children, (orphan: WorkspaceRow): void => {
+        if (orphan.parentWorktreeId.length === 0) {
+          ListItem() {
+            this.workspaceRow(orphan, true, 0);
+          }
+        }
+      }, (orphan: WorkspaceRow): string => 'orphan|' + orphan.id)
+    }
   }
 
   build() {
@@ -358,22 +424,21 @@ export struct WorkspacesTab {
         onSettings: this.onSettings
       })
       List({ space: 0 }) {
-        if (hostLabelsOf(this.rows).length > 1) {
-          ForEach(hostLabelsOf(this.rows), (label: string): void => {
-            ListItem() {
-              this.hostHeader(label, rowsOn(this.rows, label).length);
-            }
+        ForEach(hostLabelsOf(this.rows), (label: string): void => {
+          // One ListItemGroup per computer so its header pins while that computer's rows scroll.
+          ListItemGroup({ header: this.hostHeader(label), space: 0 }) {
             ForEach(groupProjects(rowsOn(this.rows, label)), (group: ProjectGroup): void => {
-              this.groupItem(group);
-            }, (group: ProjectGroup): string => 'h|' + label + '|' + group.repo + '|'
-              + group.rows.length + '|' + this.isCollapsed(group.repo))
-          }, (label: string): string => 'host|' + label)
-        } else {
-          ForEach(groupProjects(this.rows), (group: ProjectGroup): void => {
-            this.groupItem(group);
-          }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
-            + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
-        }
+              this.groupItems(group);
+            }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
+              + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
+          }
+          .divider({
+            strokeWidth: 1,
+            color: $r('app.color.divider'),
+            startMargin: 14,
+            endMargin: 14
+          })
+        }, (label: string): string => 'host|' + label + '|' + this.rows.length)
       }
       .width('100%')
       .layoutWeight(1)
