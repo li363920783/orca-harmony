@@ -242,11 +242,12 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
   return out;
 }
 
-/** Agents of one workspace the bot owns, and its child chats. */
+/** Agents of one workspace the bot owns, and its child chats. ps rows name the bot, never its id. */
 export function botWorkspaces(rows: WorkspaceRow[], bot: BotRow): WorkspaceRow[] {
   const out: WorkspaceRow[] = [];
   for (let i = 0; i < rows.length; i++) {
-    if (rows[i].bot === bot.id || rows[i].id === bot.homeId) {
+    if ((bot.name.length > 0 && rows[i].bot === bot.name)
+      || (bot.homeId.length > 0 && rows[i].id === bot.homeId)) {
       out.push(rows[i]);
     }
   }

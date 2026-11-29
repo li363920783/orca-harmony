@@ -152,12 +152,20 @@ struct Index {
     const out: BotRow[] = [];
     for (let i = 0; i < snapshot.bots.length; i++) {
       const bot = snapshot.bots[i];
+      let best: WorkspaceRow = new WorkspaceRow();
+      let bestAt: number = -1;
       for (let j = 0; j < this.rows.length; j++) {
-        if (this.rows[j].id === bot.homeId) {
-          bot.lastActivityAt = this.rows[j].lastActivityAt;
-          bot.preview = this.rows[j].preview;
-          break;
+        const row = this.rows[j];
+        const owned = (bot.name.length > 0 && row.bot === bot.name)
+          || (bot.homeId.length > 0 && row.id === bot.homeId);
+        if (owned && row.lastActivityAt >= bestAt) {
+          bestAt = row.lastActivityAt;
+          best = row;
         }
+      }
+      if (bestAt >= 0) {
+        bot.lastActivityAt = best.lastActivityAt;
+        bot.preview = best.preview;
       }
       out.push(bot);
     }

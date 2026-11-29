@@ -818,7 +818,8 @@ export class ConnectionService {
         bot.paused = src.paused === true;
         bot.folder = textOf(src.folder);
         bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
-        bot.homeId = bot.folderWorkspaceId;
+        // worktree.ps prefixes folder workspaces: the raw id never matches a ps row.
+        bot.homeId = bot.folderWorkspaceId.length > 0 ? 'folder:' + bot.folderWorkspaceId : '';
         if (needs !== undefined && needs[bot.id] !== undefined) {
           bot.needsYou = needs[bot.id];
         }
