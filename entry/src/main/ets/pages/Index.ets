@@ -27,6 +27,7 @@ struct Index {
   private loadFailed: boolean = false;
 
   aboutToAppear(): void {
+    webview.WebviewController.setWebDebuggingAccess(true);
     this.restoreLastUrl();
   }
 
@@ -221,6 +222,17 @@ struct Index {
         .databaseAccess(true)
         .onlineImageAccess(true)
         .fileAccess(false)
+        .onPageBegin((event) => {
+          hilog.info(DOMAIN, TAG, 'pageBegin: %{public}s', event !== undefined ? event.url : '?');
+        })
+        .onConsole((event) => {
+          if (event !== undefined) {
+            const msg = event.message;
+            hilog.info(DOMAIN, TAG, 'console: %{public}s (%{public}s:%{public}d)',
+              msg.getMessage(), msg.getSourceId(), msg.getLineNumber());
+          }
+          return false;
+        })
         .onPageEnd(() => {
           this.loading = false;
           if (!this.loadFailed) {
