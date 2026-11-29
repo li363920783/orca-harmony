@@ -1,6 +1,6 @@
 /** Overview feed: bots → active sessions → this computer → new workspace, with the only FAB. */
 import { curves } from '@kit.ArkUI';
-import { AgentSession, BotRow, relativeTime, SessionRef, WorkspaceRow } from '../../orca/app/WorkspaceModels';
+import { AgentSession, BotRow, botSubtitle, relativeTime, SessionRef, WorkspaceRow } from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -92,7 +92,7 @@ export struct OverviewTab {
           .fontWeight(bot.needsYou > 0 ? FontWeight.Bold : FontWeight.Medium)
           .fontColor($r('app.color.ink'))
           .maxLines(1)
-        Text(bot.specialty.length > 0 ? bot.specialty : (bot.paused ? '已暂停' : bot.agent))
+        Text(botSubtitle(bot))
           .fontSize(12)
           .fontColor($r('app.color.muted'))
           .maxLines(1)

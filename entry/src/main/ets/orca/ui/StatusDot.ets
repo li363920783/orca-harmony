@@ -1,5 +1,4 @@
 /** Native status marks shared by feed, bot, session and workspace rows. */
-import { curves } from '@kit.ArkUI';
 
 export const C_WORKING: string = '#10B981';
 export const C_BLOCKED: string = '#F59E0B';
@@ -66,18 +65,17 @@ export struct CountBadge {
   @Param count: number = 0;
 
   build() {
-    Text(this.count > 99 ? '99+' : '' + this.count)
-      .fontSize(11)
-      .fontWeight(FontWeight.Bold)
-      .fontColor(Color.White)
-      .textAlign(TextAlign.Center)
-      .constraintSize({ minWidth: 20 })
-      .height(20)
-      .padding({ left: 5, right: 5 })
-      .backgroundColor('#EF4444')
-      .borderRadius(10)
-      .scale({ x: this.count > 0 ? 1 : 0.6, y: this.count > 0 ? 1 : 0.6 })
-      .opacity(this.count > 0 ? 1 : 0)
-      .animation({ curve: curves.springMotion(0.45, 0.8) })
+    if (this.count > 0) {
+      Text(this.count > 99 ? '99+' : '' + this.count)
+        .fontSize(11)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Color.White)
+        .textAlign(TextAlign.Center)
+        .constraintSize({ minWidth: 20 })
+        .height(20)
+        .padding({ left: 5, right: 5 })
+        .backgroundColor('#EF4444')
+        .borderRadius(10)
+    }
   }
 }

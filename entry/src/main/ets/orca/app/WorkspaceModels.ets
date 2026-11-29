@@ -265,6 +265,24 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
   return out;
 }
 
+/** Row subtitle: never fall back to the agent name, it reads as a summary it is not. */
+export function botSubtitle(bot: BotRow): string {
+  if (bot.specialty.length > 0) {
+    return bot.specialty;
+  }
+  if (bot.preview.length > 0) {
+    return bot.preview;
+  }
+  if (bot.paused) {
+    return '已暂停';
+  }
+  if (bot.folder.length > 0) {
+    const slash = bot.folder.lastIndexOf('/');
+    return slash >= 0 ? bot.folder.substring(slash + 1) : bot.folder;
+  }
+  return bot.agent;
+}
+
 /** Agents of one workspace the bot owns, and its child chats. ps rows name the bot, never its id. */
 export function botWorkspaces(rows: WorkspaceRow[], bot: BotRow): WorkspaceRow[] {
   const out: WorkspaceRow[] = [];

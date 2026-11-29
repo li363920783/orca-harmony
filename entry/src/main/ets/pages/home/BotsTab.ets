@@ -1,6 +1,6 @@
 /** Bot tab: one 64pt row per bot — face, name, specialty line, needs-you count, relative age. */
 import { curves } from '@kit.ArkUI';
-import { BotRow, relativeTime } from '../../orca/app/WorkspaceModels';
+import { BotRow, botSubtitle, relativeTime } from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -35,16 +35,6 @@ export struct BotsTab {
 
   @Local pressedId: string = '';
 
-  private line(bot: BotRow): string {
-    if (bot.specialty.length > 0) {
-      return bot.specialty;
-    }
-    if (bot.preview.length > 0) {
-      return bot.preview;
-    }
-    return bot.paused ? '已暂停' : bot.agent;
-  }
-
   @Builder
   botRow(bot: BotRow) {
     Row({ space: 12 }) {
@@ -56,7 +46,7 @@ export struct BotsTab {
           .fontColor($r('app.color.ink'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.line(bot))
+        Text(botSubtitle(bot))
           .fontSize(13)
           .fontColor($r('app.color.muted'))
           .maxLines(1)
