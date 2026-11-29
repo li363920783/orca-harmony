@@ -143,14 +143,13 @@ export struct ReasoningRow {
         }
         .width('100%')
         .padding({ left: 12, right: 10, bottom: 10 })
-        .border({ width: { left: 1 }, color: $r('app.color.faint'), style: BorderStyle.Dashed })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
       }
     }
     .width('100%')
     .backgroundColor($r('app.color.tool_surface'))
-    .borderRadius(12)
-    .margin({ top: 3, bottom: 3 })
+    .borderRadius(10)
+    .margin({ top: 2, bottom: 2 })
   }
 }
 
@@ -203,22 +202,24 @@ export struct ToolRow {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.glyphColor())
         }
-        .width(20)
-        .height(20)
-        .borderRadius(6)
-        .backgroundColor($r('app.color.subtle'))
+        .width(18)
+        .height(18)
+        .borderRadius(5)
+        .backgroundColor(this.isAttention() || this.message.role === 'tool-error'
+          ? $r('app.color.raised') : Color.Transparent)
 
         Column({ space: 1 }) {
           Text(this.message.toolName.length > 0 ? this.message.toolName : '工具调用')
-            .fontSize(12.5)
+            .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.ink_soft'))
+            .fontColor(this.message.role === 'tool-error'
+              ? $r('app.color.danger') : $r('app.color.muted'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.hasSummary()) {
             Text(this.summary())
               .fontSize(11)
-              .fontColor($r('app.color.muted'))
+              .fontColor($r('app.color.faint'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -229,16 +230,15 @@ export struct ToolRow {
         Text(clockText(this.message.timeMs))
           .fontSize(META_SIZE)
           .fontColor($r('app.color.faint'))
-        if (this.hasSummary()) {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(12)
-            .fontColor([$r('app.color.faint')])
-            .rotate({ angle: this.open ? 90 : 0 })
-            .animation({ curve: SPRING })
-        }
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([$r('app.color.faint')])
+          .rotate({ angle: this.open ? 90 : 0 })
+          .opacity(this.hasSummary() ? 1 : 0)
+          .animation({ curve: SPRING })
       }
       .width('100%')
-      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+      .padding({ left: 8, right: 4, top: 5, bottom: 5 })
       .onClick((): void => {
         if (!this.hasSummary()) {
           return;
@@ -271,15 +271,14 @@ export struct ToolRow {
           .border({ width: 1, color: $r('app.color.code_border') })
         }
         .width('100%')
-        .padding({ left: 30, right: 10, bottom: 10 })
+        .padding({ left: 26, right: 4, bottom: 8 })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
       }
     }
     .width('100%')
-    .backgroundColor($r('app.color.tool_surface'))
-    .borderRadius(12)
-    .border({ width: 1, color: this.cardBorder() })
-    .margin({ top: 3, bottom: 3 })
+    .padding({ left: 6 })
+    .border({ width: { left: 1.5 }, color: this.cardBorder(), style: BorderStyle.Solid })
+    .margin({ top: 1, bottom: 1 })
   }
 }
 
