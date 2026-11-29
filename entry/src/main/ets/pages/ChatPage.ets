@@ -3,13 +3,17 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
 import { ChatFrame, ChatMessageView, SendOutcome, sendAgentMessage, subscribeNativeChat, unsubscribeNativeChat } from '../orca/app/chatApi';
 import { closeStructuredSession, StructuredEvent, StructuredItem, subscribeStructuredSession } from '../orca/app/structuredChat';
+import {
+  answerWorkerApproval, closeWorkerApprovals, DECISION_ALLOW, DECISION_DENY,
+  subscribeWorkerApprovals, WorkerApprovalInfo, workerApprovalParty
+} from '../orca/app/approvalApi';
 import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin } from '../orca/ui/Chrome';
 import { IconButton } from '../orca/ui/HomeHeader';
 import { stateColor } from '../orca/ui/StatusDot';
 import { AgentRow, ReasoningRow, SystemRow, ToolRow, UserRow } from './chat/ChatRows';
-import { ROW_GAP, rowKey, sameMessageText, stateLabel } from './chat/ChatTheme';
+import { previewLine, ROW_GAP, rowKey, sameMessageText, stateLabel } from './chat/ChatTheme';
 
 // Imported by Index.ets (destination 'chat'). History: nativeChat.readSession one-shot fast paint;
 // live tail: nativeChat.subscribe snapshot/appended frames; continue: agentSession.send with a fenced envelope.
@@ -39,15 +43,25 @@ export struct ChatPage {
   @Local live: boolean = false;
   @Local loading: boolean = true;
   @Local refreshing: boolean = false;
+  /** The coordinator's open worker prompts, oldest first; the card answers the first. */
+  @Local workerApprovals: WorkerApprovalInfo[] = [];
+  @Local approvalBusy: boolean = false;
+  @Local approvalError: string = '';
+  @Local approvalExpanded: boolean = false;
+  /** This chat's own agent waiting on a permission prompt; answerable only on the computer. */
+  @Local structuredApprovalTitle: string = '';
+  @Local structuredApprovalDetail: string = '';
+  @Local structuredApprovalMuted: string = '';
   @Local private insets: WindowInsets = windowInsets();
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
   private subscriptionId: string = '';
+  private approvalStreamId: string = '';
   /** Structured sessions: write fence from the read snapshot, refreshed by live frames. */
   private fence: number = 0;
   private itemOrder: string[] = [];
-  private itemViews: Map<string, ChatMessageView[]> = new Map();
+  private items: Map<string, StructuredItem> = new Map();
 
   aboutToAppear(): void {
     this.load();
@@ -55,6 +69,7 @@ export struct ChatPage {
 
   aboutToDisappear(): void {
     this.closeStream();
+    this.closeApprovals();
   }
 
   private isStructured(): boolean {
@@ -153,6 +168,7 @@ export struct ChatPage {
     }
     await this.readHistory();
     this.subscribe();
+    this.subscribeApprovals();
     this.loading = false;
   }
 
@@ -162,12 +178,14 @@ export struct ChatPage {
     }
     this.refreshing = true;
     this.closeStream();
+    this.closeApprovals();
     this.errorText = '';
     this.sendError = '';
     this.statusText = '正在刷新…';
     this.loading = true;
     await this.readHistory();
     this.subscribe();
+    this.subscribeApprovals();
     this.loading = false;
     this.refreshing = false;
   }
@@ -181,7 +199,7 @@ export struct ChatPage {
       if (structured) {
         this.fence = snapshot.fence;
         this.itemOrder = [];
-        this.itemViews = new Map();
+        this.items = new Map();
         for (let i = 0; i < snapshot.items.length; i++) {
           this.upsertItem(snapshot.items[i]);
         }
@@ -237,6 +255,100 @@ export struct ChatPage {
     }
   }
 
+  /** This chat's address for the host's worker-approval stream; empty for rows without one. */
+  private approvalsParty(): string {
+    const id = this.session.orcaSessionId.length > 0
+      ? this.session.orcaSessionId : this.session.sessionId;
+    return workerApprovalParty(id);
+  }
+
+  /**
+   * Worker prompts live on the host that runs them. A refusal or an older host ends the
+   * stream; the structured card below still names a prompt this client cannot answer.
+   */
+  private subscribeApprovals(): void {
+    const party = this.approvalsParty();
+    if (party.length === 0 || !this.service.isConnected()) {
+      return;
+    }
+    try {
+      const client = this.service.rpcClient(this.executionHost);
+      this.approvalStreamId = subscribeWorkerApprovals(client, party,
+        (open: WorkerApprovalInfo[]): void => {
+          this.workerApprovals = open;
+        },
+        (message: string): void => {
+          this.approvalStreamId = '';
+          this.workerApprovals = [];
+          hilog.info(DOMAIN, TAG, 'worker approvals stream closed: %{public}s', message);
+        }, this.executionHost);
+      hilog.info(DOMAIN, TAG, 'workerApprovals.subscribe opened for %{public}s', party);
+    } catch (err) {
+      this.approvalStreamId = '';
+      hilog.warn(DOMAIN, TAG, 'worker approvals subscribe unavailable');
+    }
+  }
+
+  private closeApprovals(): void {
+    this.workerApprovals = [];
+    this.approvalError = '';
+    if (this.approvalStreamId.length === 0) {
+      return;
+    }
+    const id = this.approvalStreamId;
+    this.approvalStreamId = '';
+    if (!this.service.isConnected()) {
+      return;
+    }
+    closeWorkerApprovals(this.service.rpcClient(this.executionHost), id, this.executionHost);
+  }
+
+  private allows(approval: WorkerApprovalInfo, decision: string): boolean {
+    return approval.allowedActions.indexOf(decision) >= 0;
+  }
+
+  private approvalMeta(approval: WorkerApprovalInfo): string {
+    const parts: string[] = [];
+    if (approval.workerLabel.length > 0) {
+      parts.push(approval.workerLabel);
+    } else if (approval.workerHandle.length > 0) {
+      parts.push(approval.workerHandle);
+    }
+    if (approval.tool.length > 0) {
+      parts.push(approval.tool);
+    }
+    return parts.join(' · ');
+  }
+
+  private async answerApproval(approval: WorkerApprovalInfo, decision: string): Promise<void> {
+    if (this.approvalBusy) {
+      return;
+    }
+    this.approvalBusy = true;
+    this.approvalError = '';
+    try {
+      await answerWorkerApproval(this.service, this.executionHost, approval, decision);
+      const kept: WorkerApprovalInfo[] = [];
+      for (let i = 0; i < this.workerApprovals.length; i++) {
+        if (this.workerApprovals[i].approvalId !== approval.approvalId) {
+          kept.push(this.workerApprovals[i]);
+        }
+      }
+      this.workerApprovals = kept;
+      this.approvalExpanded = false;
+      this.getUIContext().getPromptAction().showToast({
+        message: decision === DECISION_ALLOW ? '已允许' : '已拒绝'
+      });
+      Haptics.success();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : '未知错误';
+      this.approvalError = '应答失败：' + reason;
+      this.getUIContext().getPromptAction().showToast({ message: '应答失败：' + reason });
+      hilog.error(DOMAIN, TAG, 'orchestration.approvalAnswer failed: %{public}s', reason);
+    }
+    this.approvalBusy = false;
+  }
+
   /** Structured stream: snapshot/reset replace the page; batches upsert rows by itemId. */
   private onStructuredEvent(event: StructuredEvent): void {
     if (event.type === 'error') {
@@ -256,7 +368,7 @@ export struct ChatPage {
     const replacing = event.type === 'snapshot' || event.type === 'reset';
     if (replacing) {
       this.itemOrder = [];
-      this.itemViews = new Map();
+      this.items = new Map();
       this.statusText = '';
     }
     for (let i = 0; i < event.items.length; i++) {
@@ -268,21 +380,30 @@ export struct ChatPage {
   }
 
   private upsertItem(item: StructuredItem): void {
-    if (!this.itemViews.has(item.id)) {
+    if (!this.items.has(item.id)) {
       this.itemOrder.push(item.id);
     }
-    this.itemViews.set(item.id, item.views);
+    this.items.set(item.id, item);
   }
 
   private rebuildMessages(): void {
     const merged: ChatMessageView[] = [];
+    let approvalTitle: string = '';
+    let approvalDetail: string = '';
     for (let i = 0; i < this.itemOrder.length; i++) {
-      const rows = this.itemViews.get(this.itemOrder[i]);
-      if (rows !== undefined) {
-        merged.push(...rows);
+      const item = this.items.get(this.itemOrder[i]);
+      if (item !== undefined) {
+        merged.push(...item.views);
+        // The newest pending approval wins; a resolved revision clears it.
+        if (item.approvalTitle.length > 0) {
+          approvalTitle = item.approvalTitle;
+          approvalDetail = item.approvalDetail;
+        }
       }
     }
     this.messages = merged;
+    this.structuredApprovalTitle = approvalTitle;
+    this.structuredApprovalDetail = approvalDetail;
   }
 
   private onFrame(frame: ChatFrame): void {
@@ -600,6 +721,168 @@ export struct ChatPage {
     .edgeEffect(EdgeEffect.Spring)
   }
 
+  /** The card above the composer: an answerable worker prompt first, else a read-only one. */
+  @Builder
+  approvalCard() {
+    if (this.workerApprovals.length > 0) {
+      this.workerApprovalCard(this.workerApprovals[0])
+    } else if (this.structuredApprovalTitle.length > 0
+      && this.structuredApprovalTitle !== this.structuredApprovalMuted) {
+      this.readonlyApprovalCard()
+    }
+  }
+
+  @Builder
+  workerApprovalCard(approval: WorkerApprovalInfo) {
+    Column({ space: 8 }) {
+      Row({ space: 7 }) {
+        Text('⚠')
+          .fontSize(13)
+          .fontColor($r('app.color.notice_warning'))
+        Text('审批请求')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.notice_warning'))
+        Text(this.approvalMeta(approval))
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.workerApprovals.length > 1) {
+          Text('另有 ' + (this.workerApprovals.length - 1) + ' 条')
+            .fontSize(10)
+            .fontColor($r('app.color.faint'))
+        }
+      }
+      .width('100%')
+
+      Text(approval.title.length > 0 ? approval.title : 'Agent 请求继续')
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.ink'))
+        .width('100%')
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      if (approval.detail.length > 0) {
+        Row({ space: 6 }) {
+          Text(this.approvalExpanded ? approval.detail : previewLine(approval.detail, 120))
+            .fontSize(11.5)
+            .lineHeight(17)
+            .fontColor($r('app.color.muted'))
+            .layoutWeight(1)
+            .maxLines(this.approvalExpanded ? 12 : 1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (approval.detail.length > 120) {
+            Text(this.approvalExpanded ? '收起' : '展开')
+              .fontSize(11)
+              .fontColor($r('app.color.session_accent_text'))
+              .onClick((): void => { this.approvalExpanded = !this.approvalExpanded; })
+          }
+        }
+        .width('100%')
+      }
+
+      if (this.approvalError.length > 0) {
+        Text(this.approvalError)
+          .fontSize(11)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+      }
+
+      Row({ space: 10 }) {
+        Button(this.approvalBusy ? '处理中…' : '拒绝')
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(13)
+          .fontColor($r('app.color.error_text'))
+          .backgroundColor($r('app.color.subtle'))
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .borderRadius(19)
+          .enabled(!this.approvalBusy && this.allows(approval, DECISION_DENY))
+          .opacity(this.allows(approval, DECISION_DENY) ? 1 : 0.4)
+          .onClick((): void => { this.answerApproval(approval, DECISION_DENY); })
+        Button(this.approvalBusy ? '处理中…' : '允许')
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.on_primary_action'))
+          .backgroundColor($r('app.color.primary_action'))
+          .borderRadius(19)
+          .enabled(!this.approvalBusy && this.allows(approval, DECISION_ALLOW))
+          .opacity(this.allows(approval, DECISION_ALLOW) ? 1 : 0.4)
+          .onClick((): void => { this.answerApproval(approval, DECISION_ALLOW); })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .margin({ left: 14, right: 14, top: 6, bottom: 2 })
+    .borderRadius(16)
+    .backgroundColor($r('app.color.raised'))
+    .border({ width: 1, color: $r('app.color.notice_warning') })
+  }
+
+  /** This chat's own agent prompt: the phone holds no answer method for it, so say where to answer. */
+  @Builder
+  readonlyApprovalCard() {
+    Column({ space: 7 }) {
+      Row({ space: 7 }) {
+        Text('⚠')
+          .fontSize(13)
+          .fontColor($r('app.color.notice_warning'))
+        Text('Agent 在等待审批')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.notice_warning'))
+        Blank()
+        Text('只读')
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+
+      Text(this.structuredApprovalTitle)
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.ink'))
+        .width('100%')
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      if (this.structuredApprovalDetail.length > 0) {
+        Text(previewLine(this.structuredApprovalDetail, 200))
+          .fontSize(11.5)
+          .lineHeight(17)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
+      Row({ space: 8 }) {
+        Text('本端暂不能代为应答，请到电脑上的 Orca 处理。')
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .layoutWeight(1)
+        Text('知道了')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .onClick((): void => { this.structuredApprovalMuted = this.structuredApprovalTitle; })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .margin({ left: 14, right: 14, top: 6, bottom: 2 })
+    .borderRadius(16)
+    .backgroundColor($r('app.color.raised'))
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
   @Builder
   composer() {
     Column() {
@@ -725,6 +1008,7 @@ export struct ChatPage {
       .width('100%')
       .layoutWeight(1)
 
+      this.approvalCard()
       this.composer()
     }
     .width('100%')
