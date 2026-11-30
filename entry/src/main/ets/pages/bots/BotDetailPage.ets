@@ -15,6 +15,7 @@ const PAGE_CONNECTORS: string = 'connectors';
 const PAGE_TOOLS: string = 'tools';
 const PAGE_COMPUTER: string = 'computer';
 const PAGE_AGENT: string = 'agent';
+const PAGE_ITEMS: string = 'items';
 
 function runStateLabel(status: string, paused: boolean): string {
   if (paused) {
@@ -154,6 +155,9 @@ export struct BotDetailPage {
 
   /** Subtitle is computed inside the builder: ArkUI never re-runs it for a changed String param. */
   private subtitleOf(page: string, title: string): string {
+    if (page === PAGE_ITEMS) {
+      return this.bot.needsYou > 0 ? this.bot.needsYou + ' 件待你处理' : '没有待你处理的事';
+    }
     if (page === PAGE_IDENTITY) {
       return this.bot.name + ' · ' + this.agentText();
     }
@@ -366,6 +370,9 @@ export struct BotDetailPage {
           }
 
           Column({ space: 0 }) {
+            this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
+              PAGE_ITEMS)
+            this.divider()
             this.entry('🎭', '身份与头像', PAGE_IDENTITY)
             this.divider()
             this.entry('🛡️', '权限', PAGE_PERMISSIONS)

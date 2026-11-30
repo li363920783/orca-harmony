@@ -28,6 +28,7 @@ import { BotConnectorsPage } from './bots/BotConnectorsPage';
 import { BotToolsPage } from './bots/BotToolsPage';
 import { BotComputerPage } from './bots/BotComputerPage';
 import { BotAgentPage } from './bots/BotAgentPage';
+import { BotItemsPage } from './bots/BotItemsPage';
 import { TasksPage } from './tasks/TasksPage';
 import { TaskDetailPage } from './tasks/TaskDetailPage';
 import { LinearIssueInfo } from '../orca/app/tasksApi';
@@ -591,7 +592,12 @@ struct Index {
       NavDestination() {
         Stack() {
           OrcaBackdrop({ parallax: this.drift })
-          if (this.botPage === 'identity') {
+          if (this.botPage === 'items') {
+            BotItemsPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'identity') {
             BotIdentityPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }

@@ -56,6 +56,8 @@ export class BotConfig {
   google: boolean = false;
   googleAccounts: string[] = [];
   hostMcpServers: boolean = false;
+  /** "3" | "5" | "7" | "14" | "never"; empty reads as the host default (5). */
+  itemsStale: string = '';
   updatedAt: number = 0;
 }
 
@@ -220,6 +222,7 @@ interface BotSource {
   google?: boolean;
   googleAccounts?: string[];
   hostMcpServers?: boolean;
+  itemsStale?: number | string;
   updatedAt?: number;
 }
 
@@ -389,6 +392,9 @@ export function parseBot(source: BotSource | undefined): BotConfig {
   bot.google = boolOf(source.google);
   bot.googleAccounts = stringArray(source.googleAccounts);
   bot.hostMcpServers = boolOf(source.hostMcpServers);
+  const stale = source.itemsStale;
+  bot.itemsStale = stale === undefined || stale === null ? ''
+    : (typeof stale === 'string' ? stale : '' + stale);
   bot.updatedAt = numOf(source.updatedAt);
   return bot;
 }
