@@ -51,17 +51,21 @@ export struct BotsTab {
   @Param refreshing: boolean = false;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
+  @Event onNewBot: () => void = (): void => {};
   @Event onOpenBot: (bot: BotRow) => void = (bot: BotRow): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
   /** Status-bar height in vp, handed down from the window insets. */
   @Param topInset: number = 0;
 
   @Local pressedId: string = '';
+  @Local fabPressed: boolean = false;
   /** Flips once after first layout so the card lifts into place instead of snapping. */
   @Local appear: boolean = false;
+  @Local fabIn: boolean = false;
 
   aboutToAppear(): void {
     setTimeout((): void => { this.appear = true; }, 80);
+    setTimeout((): void => { this.fabIn = true; }, 220);
   }
 
   /** Segment head, drawn only when the list spans more than one computer. */
@@ -126,73 +130,116 @@ export struct BotsTab {
     })
   }
 
+  /** The tab's one action: a floating 新建 that opens the New bot form. */
+  @Builder
+  newButton() {
+    Stack() {
+      SymbolGlyph($r('sys.symbol.plus'))
+        .fontSize(24)
+        .fontColor([$r('app.color.on_primary_action')])
+    }
+    .width(56)
+    .height(56)
+    .borderRadius(28)
+    .backgroundColor($r('app.color.primary_action'))
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
+    .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 7 })
+    .scale({
+      x: (this.fabPressed ? 0.92 : 1) * (this.fabIn ? 1 : 0.6),
+      y: (this.fabPressed ? 0.92 : 1) * (this.fabIn ? 1 : 0.6)
+    })
+    .opacity(this.fabIn ? 1 : 0)
+    .animation({ duration: this.fabIn ? 220 : 140, curve: SPRING_SOFT })
+    .margin({ right: 20, bottom: 108 })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.fabPressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.fabPressed = false;
+      }
+    })
+    .onClick((): void => { this.onNewBot(); })
+  }
+
+  @Builder
+  emptyState() {
+    Column({ space: 8 }) {
+      Text('还没有机器人')
+        .fontSize(15)
+        .fontColor($r('app.color.muted'))
+      Text('点右下角的 + 新建一个，它会先在自己的聊天里跟你打招呼')
+        .fontSize(12)
+        .fontColor($r('app.color.faint'))
+        .textAlign(TextAlign.Center)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 42, right: 42 })
+  }
+
   build() {
-    Column() {
-      HomeHeader({
-        topInset: this.topInset,
-        title: '机器人',
-        subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
-        refreshing: this.refreshing,
-        showRefresh: true,
-        showSettings: true,
-        onRefresh: this.onRefresh,
-        onSettings: this.onSettings
-      })
-      if (this.bots.length === 0) {
-        Column({ space: 8 }) {
-          Text('还没有机器人')
-            .fontSize(15)
-            .fontColor($r('app.color.muted'))
-          Text('在桌面端创建一个机器人后，这里会显示它的头像、状态和待你处理数')
-            .fontSize(12)
-            .fontColor($r('app.color.faint'))
-            .textAlign(TextAlign.Center)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .padding({ left: 42, right: 42 })
-      } else {
-        List() {
-          if (hostLabels(this.bots).length > 1) {
-            ForEach(hostLabels(this.bots), (label: string): void => {
-              ListItem() {
-                this.hostHeader(label, botsOf(this.bots, label).length);
-              }
-              ForEach(sortBots(botsOf(this.bots, label)), (bot: BotRow): void => {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Column() {
+        HomeHeader({
+          topInset: this.topInset,
+          title: '机器人',
+          subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
+          refreshing: this.refreshing,
+          showRefresh: true,
+          showSettings: true,
+          onRefresh: this.onRefresh,
+          onSettings: this.onSettings
+        })
+        if (this.bots.length === 0) {
+          this.emptyState()
+        } else {
+          List() {
+            if (hostLabels(this.bots).length > 1) {
+              ForEach(hostLabels(this.bots), (label: string): void => {
+                ListItem() {
+                  this.hostHeader(label, botsOf(this.bots, label).length);
+                }
+                ForEach(sortBots(botsOf(this.bots, label)), (bot: BotRow): void => {
+                  ListItem() {
+                    this.botRow(bot);
+                  }
+                }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou)
+              }, (label: string): string => 'host|' + label)
+            } else {
+              ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
                 ListItem() {
                   this.botRow(bot);
                 }
-              }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou)
-            }, (label: string): string => 'host|' + label)
-          } else {
-            ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
-              ListItem() {
-                this.botRow(bot);
-              }
-            }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+              }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+            }
           }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScroll((offset: number): void => { this.onScrollY(offset); })
+          .divider({
+            strokeWidth: 1,
+            color: $r('app.color.divider'),
+            startMargin: 62,
+            endMargin: 18
+          })
+          .padding({ bottom: 150 })
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .margin({ left: 12, right: 12, bottom: 8 })
+          .borderRadius(22)
+          .opacity(this.appear ? 1 : 0)
+          .translate({ y: this.appear ? 0 : 14 })
+          .animation({ duration: 320, curve: SPRING_SOFT })
         }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .onScroll((offset: number): void => { this.onScrollY(offset); })
-        .divider({
-          strokeWidth: 1,
-          color: $r('app.color.divider'),
-          startMargin: 62,
-          endMargin: 18
-        })
-        .padding({ bottom: 150 })
-        .backgroundBlurStyle(GLASS_BLUR_THIN)
-        .systemMaterial(glassThin())
-        .margin({ left: 12, right: 12, bottom: 8 })
-        .borderRadius(22)
-        .opacity(this.appear ? 1 : 0)
-        .translate({ y: this.appear ? 0 : 14 })
-        .animation({ duration: 320, curve: SPRING_SOFT })
       }
+      .width('100%')
+      .height('100%')
+
+      this.newButton()
     }
     .width('100%')
     .height('100%')

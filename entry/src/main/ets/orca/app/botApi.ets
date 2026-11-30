@@ -549,6 +549,23 @@ export async function readBot(service: ConnectionService, hostId: string,
   return null;
 }
 
+class BotCreateRequest {
+  name: string = '';
+  agent: string = '';
+  avatar: string = '';
+}
+
+/** The owner's New bot: the computer picks the folder, then the bot speaks first in its Home chat. */
+export async function createBot(service: ConnectionService, hostId: string,
+  name: string, agent: string, avatar: string): Promise<BotConfig> {
+  const request = new BotCreateRequest();
+  request.name = name;
+  request.agent = agent;
+  request.avatar = avatar;
+  const reply = await botCall<BotReplySource>(service, hostId, 'bots.create', request);
+  return parseBot(reply.bot);
+}
+
 export async function updateBot(service: ConnectionService, hostId: string,
   botId: string, updates: BotUpdates): Promise<BotConfig> {
   const request = new BotUpdateRequest();

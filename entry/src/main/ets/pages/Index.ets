@@ -21,6 +21,7 @@ import { BotsTab } from './home/BotsTab';
 import { SessionsTab } from './home/SessionsTab';
 import { WorkspacesTab } from './home/WorkspacesTab';
 import { BotDetailPage } from './bots/BotDetailPage';
+import { BotNewPage } from './bots/BotNewPage';
 import { BotIdentityPage } from './bots/BotIdentityPage';
 import { BotPermissionsPage } from './bots/BotPermissionsPage';
 import { BotWhoCanAskPage } from './bots/BotWhoCanAskPage';
@@ -364,6 +365,18 @@ struct Index {
     this.paths.pushPath({ name: 'bot-page' });
   }
 
+  /** New bot lives off the Bots tab, not under one bot; the created row opens its hub. */
+  private openNewBot(): void {
+    this.paths.pushPath({ name: 'bot-new' });
+  }
+
+  /** The form becomes the new bot's hub: back from there returns to the tabs, not the form. */
+  private async onBotCreated(bot: BotRow): Promise<void> {
+    this.selectedBot = bot;
+    await this.doRefresh();
+    this.paths.replacePath({ name: 'bot' });
+  }
+
   private openSession(ref: SessionRef): void {
     this.selectedChat = ref.agent;
     this.chatHost = ref.hostId;
@@ -588,6 +601,22 @@ struct Index {
             onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
             onOpenPage: (page: string): void => { this.openBotPage(page); },
             onBack: (): void => { this.paths.pop(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'bot-new') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          BotNewPage({
+            service: this.service,
+            hostId: '',
+            onBack: (): void => { this.paths.pop(); },
+            onCreated: (bot: BotRow): void => { this.onBotCreated(bot); }
           })
         }
         .width('100%')
@@ -1028,6 +1057,10 @@ struct Index {
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
           onSettings: (): void => { this.openSettings(); },
+          onNewBot: (): void => {
+            Haptics.soft();
+            this.openNewBot();
+          },
           onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
