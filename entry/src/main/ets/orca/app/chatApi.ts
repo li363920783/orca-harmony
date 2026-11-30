@@ -22,6 +22,12 @@ export class ChatMessageView {
   toolSummary: string = '';
   isTool: boolean = false;
   timeMs: number = 0;
+  /** Display-only: reasoning duration derived from the next timed row, 0 when unknown. */
+  thinkMs: number = 0;
+  /** Display-only: members of a collapsed consecutive tool run; empty on ordinary rows. */
+  groupMembers: ChatMessageView[] = [];
+  /** Display-only: the collapsed run's one-line summary. */
+  groupLabel: string = '';
 }
 
 export class ChatFrame {

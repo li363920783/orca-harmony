@@ -15,8 +15,16 @@ import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin } from '../orca/ui/Chrome';
 import { IconButton } from '../orca/ui/HomeHeader';
 import { stateColor } from '../orca/ui/StatusDot';
-import { AgentRow, ReasoningRow, SystemRow, ToolRow, UserRow } from './chat/ChatRows';
-import { previewLine, ROW_GAP, rowKey, sameMessageText, stateLabel } from './chat/ChatTheme';
+import { AgentRow, ReasoningRow, SystemRow, ToolGroupRow, ToolRow, UserRow } from './chat/ChatRows';
+import {
+  prepareChatRows,
+  previewLine,
+  ROW_GAP,
+  rowKey,
+  sameMessageText,
+  stateLabel,
+  TOOL_GROUP_ROLE
+} from './chat/ChatTheme';
 
 // Imported by Index.ets (destination 'chat'). History: nativeChat.readSession one-shot fast paint;
 // live tail: nativeChat.subscribe snapshot/appended frames; continue: agentSession.send with a fenced envelope.
@@ -539,6 +547,11 @@ export struct ChatPage {
     return out;
   }
 
+  /** Collapses consecutive tool calls and stamps reasoning durations for the transcript. */
+  private groupedMessages(): ChatMessageView[] {
+    return prepareChatRows(this.displayMessages());
+  }
+
   private scrollToBottom(): void {
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
@@ -757,11 +770,13 @@ export struct ChatPage {
           .width('100%')
           .justifyContent(FlexAlign.Center)
         }
-        ForEach(this.displayMessages(), (row: ChatMessageView): void => {
-          if (row.isTool) {
+        ForEach(this.groupedMessages(), (row: ChatMessageView): void => {
+          if (row.role === TOOL_GROUP_ROLE) {
+            ToolGroupRow({ message: row })
+          } else if (row.isTool) {
             ToolRow({ message: row })
           } else if (row.role === 'reasoning') {
-            ReasoningRow({ message: row })
+            ReasoningRow({ message: row, thinkMs: row.thinkMs })
           } else if (row.role === 'user') {
             UserRow({ message: row })
           } else if (row.role === 'system') {

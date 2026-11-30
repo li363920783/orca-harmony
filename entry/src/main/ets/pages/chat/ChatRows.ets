@@ -124,7 +124,15 @@ export struct AgentRow {
 @ComponentV2
 export struct ReasoningRow {
   @Param message: ChatMessageView = new ChatMessageView();
+  @Param thinkMs: number = 0;
   @Local open: boolean = false;
+
+  private title(): string {
+    if (this.thinkMs >= 1000) {
+      return '思考 · ' + Math.round(this.thinkMs / 1000) + 's';
+    }
+    return '思考';
+  }
 
   build() {
     Column() {
@@ -134,7 +142,7 @@ export struct ReasoningRow {
           .fontColor([$r('app.color.faint')])
           .rotate({ angle: this.open ? 90 : 0 })
           .animation({ curve: SPRING })
-        Text('思考')
+        Text(this.title())
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.muted'))
@@ -302,6 +310,91 @@ export struct ToolRow {
     .padding({ left: 6 })
     .border({ width: { left: 1.5 }, color: this.cardBorder(), style: BorderStyle.Solid })
     .margin({ top: 1, bottom: 1 })
+  }
+}
+
+@ComponentV2
+export struct ToolGroupRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+  @Local open: boolean = false;
+
+  private label(): string {
+    return this.message.groupLabel.length > 0 ? this.message.groupLabel : '已运行工具';
+  }
+
+  /** Every call has a result and none errored: show the settled check mark like the Android row. */
+  private allSettled(): boolean {
+    let calls = 0;
+    let results = 0;
+    let errors = 0;
+    const members = this.message.groupMembers;
+    for (let i = 0; i < members.length; i++) {
+      if (members[i].role === 'tool-call') {
+        calls++;
+      } else if (members[i].role === 'tool-result') {
+        results++;
+      } else if (members[i].role === 'tool-error') {
+        errors++;
+      }
+    }
+    return errors === 0 && results >= calls;
+  }
+
+  build() {
+    Column() {
+      Row({ space: 8 }) {
+        Stack() {
+          Text('⚙')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.muted'))
+        }
+        .width(18)
+        .height(18)
+        .borderRadius(5)
+        .backgroundColor($r('app.color.raised'))
+
+        Text(this.label())
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.muted'))
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        if (this.allSettled()) {
+          Text('✓')
+            .fontSize(11)
+            .fontColor($r('app.color.session_accent_text'))
+        }
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([$r('app.color.faint')])
+          .rotate({ angle: this.open ? 90 : 0 })
+          .animation({ curve: SPRING })
+      }
+      .width('100%')
+      .padding({ left: 8, right: 6, top: 6, bottom: 6 })
+      .onClick((): void => {
+        Haptics.soft();
+        this.open = !this.open;
+      })
+
+      if (this.open) {
+        Column({ space: 2 }) {
+          ForEach(this.message.groupMembers, (member: ChatMessageView): void => {
+            ToolRow({ message: member })
+          }, (member: ChatMessageView): string => member.id + '|' + member.role)
+        }
+        .width('100%')
+        .padding({ left: 4, top: 2, bottom: 2 })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+      }
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.tool_surface'))
+    .borderRadius(10)
+    .margin({ top: 2, bottom: 2 })
   }
 }
 

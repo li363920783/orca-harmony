@@ -23,6 +23,137 @@ export const META_SIZE: number = 10;
 export const USER_MAX_WIDTH: string = '82%';
 export const ROW_GAP: number = 9;
 
+/** Synthetic role for a collapsed run of consecutive tool rows. */
+export const TOOL_GROUP_ROLE: string = 'tool-group';
+
+const CATEGORY_COMMAND: number = 0;
+const CATEGORY_FILE: number = 1;
+const CATEGORY_TOOL: number = 2;
+
+/** Bash/terminal → commands, Read/Write/Edit → files, everything else → tools. */
+function toolCategory(name: string): number {
+  const lower = name.toLowerCase();
+  if (lower.indexOf('bash') >= 0 || lower.indexOf('terminal') >= 0 || lower.indexOf('shell') >= 0
+    || lower.indexOf('exec') >= 0 || lower.indexOf('command') >= 0 || lower.indexOf('run') >= 0) {
+    return CATEGORY_COMMAND;
+  }
+  if (lower.indexOf('read') >= 0 || lower.indexOf('write') >= 0 || lower.indexOf('edit') >= 0
+    || lower.indexOf('file') >= 0) {
+    return CATEGORY_FILE;
+  }
+  return CATEGORY_TOOL;
+}
+
+/** One Chinese headline for a run: categories in first-use order, e.g. 已运行 5 条命令、已处理 2 个文件. */
+function toolGroupLabel(members: ChatMessageView[]): string {
+  const counts: number[] = [0, 0, 0];
+  const order: number[] = [];
+  let calls = 0;
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i];
+    if (member.role !== 'tool-call') {
+      continue;
+    }
+    const category = toolCategory(member.toolName);
+    if (counts[category] === 0) {
+      order.push(category);
+    }
+    counts[category]++;
+    calls++;
+  }
+  if (calls === 0) {
+    return '已运行 ' + members.length + ' 条工具记录';
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const category = order[i];
+    const count = counts[category];
+    if (category === CATEGORY_COMMAND) {
+      parts.push('已运行 ' + count + ' 条命令');
+    } else if (category === CATEGORY_FILE) {
+      parts.push('已处理 ' + count + ' 个文件');
+    } else {
+      parts.push('已调用 ' + count + ' 个工具');
+    }
+  }
+  return parts.join('、');
+}
+
+function copyReasoning(row: ChatMessageView, thinkMs: number): ChatMessageView {
+  const copy = new ChatMessageView();
+  copy.id = row.id;
+  copy.role = row.role;
+  copy.text = row.text;
+  copy.timeMs = row.timeMs;
+  copy.thinkMs = thinkMs;
+  return copy;
+}
+
+/** Duration from this reasoning row to the next row with a later timestamp; 0 when unknown. */
+function reasoningDuration(rows: ChatMessageView[], index: number): number {
+  const start = rows[index].timeMs;
+  if (start <= 0) {
+    return 0;
+  }
+  for (let i = index + 1; i < rows.length; i++) {
+    const next = rows[i].timeMs;
+    if (next > start) {
+      return next - start;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Display transform: collapses runs of 2+ tool calls into one summary row and
+ * stamps reasoning rows with a derived duration. Rows without either stay as-is.
+ */
+export function prepareChatRows(rows: ChatMessageView[]): ChatMessageView[] {
+  const out: ChatMessageView[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (row.isTool) {
+      let end = i;
+      while (end < rows.length && rows[end].isTool) {
+        end++;
+      }
+      const members: ChatMessageView[] = [];
+      let calls = 0;
+      for (let k = i; k < end; k++) {
+        members.push(rows[k]);
+        if (rows[k].role === 'tool-call') {
+          calls++;
+        }
+      }
+      if (calls >= 2) {
+        const group = new ChatMessageView();
+        group.id = members[0].id + '-group';
+        group.role = TOOL_GROUP_ROLE;
+        group.isTool = true;
+        group.groupMembers = members;
+        group.groupLabel = toolGroupLabel(members);
+        group.timeMs = members[0].timeMs;
+        out.push(group);
+      } else {
+        for (let k = i; k < end; k++) {
+          out.push(rows[k]);
+        }
+      }
+      i = end;
+      continue;
+    }
+    if (row.role === 'reasoning') {
+      out.push(copyReasoning(row, reasoningDuration(rows, i)));
+      i++;
+      continue;
+    }
+    out.push(row);
+    i++;
+  }
+  return out;
+}
+
 export function clockText(ms: number): string {
   if (ms <= 0) {
     return '';
@@ -85,10 +216,13 @@ export function sameMessageText(a: string, b: string): boolean {
  * its row; tool rows are final, so a stable key keeps their expand state.
  */
 export function rowKey(m: ChatMessageView): string {
+  if (m.role === TOOL_GROUP_ROLE) {
+    return m.id + '|g|' + m.groupMembers.length + '|' + m.groupLabel;
+  }
   if (m.isTool) {
     return m.id + '|t|' + m.role;
   }
-  return m.id + '|' + m.role + '|' + m.text.length;
+  return m.id + '|' + m.role + '|' + m.text.length + '|' + m.thinkMs;
 }
 
 /** One glyph per tool outcome; keeps the compact card readable without a symbol font. */
