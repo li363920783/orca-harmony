@@ -11,6 +11,16 @@ import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 import { McpServerDetailPage } from './McpServerDetailPage';
 
+const MCP_SERVERS_CAPABILITY: string = 'mcp-servers.v1';
+
+/** Old hosts reject the call with a typed code instead of omitting the capability. */
+function isMcpUnavailable(message: string): boolean {
+  return message.indexOf('mcp_servers_off') >= 0
+    || message.indexOf('mcp_servers_not_yet') >= 0
+    || message.indexOf('mcp-servers.v1') >= 0
+    || message.indexOf('clientCapabilityMissing') >= 0;
+}
+
 @ComponentV2
 export struct McpServersPage {
   @Param service: ConnectionService = new ConnectionService();
@@ -19,6 +29,8 @@ export struct McpServersPage {
 
   @Local loading: boolean = true;
   @Local errorText: string = '';
+  /** The host does not advertise mcp-servers.v1, or its servers switch is off. */
+  @Local unsupported: boolean = false;
   @Local servers: McpServerInfo[] = [];
   @Local agents: string[] = [];
   @Local savingId: string = '';
@@ -41,6 +53,12 @@ export struct McpServersPage {
     }
     this.loading = true;
     this.errorText = '';
+    this.unsupported = false;
+    if (this.service.hostCapabilities(this.hostId).indexOf(MCP_SERVERS_CAPABILITY) < 0) {
+      this.unsupported = true;
+      this.loading = false;
+      return;
+    }
     try {
       const choices: AgentChoices = await readAgentChoices(this.service, this.hostId);
       this.agents = choices.agents;
@@ -52,7 +70,13 @@ export struct McpServersPage {
       this.servers = info.servers;
       await this.loadProblems();
     } catch (err) {
-      this.errorText = '读取 MCP 服务器失败：' + (err instanceof Error ? err.message : '未知错误');
+      // Capability present but the host still refuses (old host, switch off) reads as unavailable,
+      // never as a raw English code.
+      if (isMcpUnavailable(err instanceof Error ? err.message : '')) {
+        this.unsupported = true;
+      } else {
+        this.errorText = '读取 MCP 服务器失败：' + (err instanceof Error ? err.message : '未知错误');
+      }
     }
     this.loading = false;
   }
@@ -222,7 +246,25 @@ export struct McpServersPage {
               .borderRadius(14)
               .backgroundColor($r('app.color.error_surface'))
           }
-          if (this.loading && this.servers.length === 0) {
+          if (this.unsupported) {
+            Column({ space: 6 }) {
+              Text('此电脑未开启 MCP 服务器')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.ink'))
+              Text('在电脑上的 Orca 设置里开启 MCP 服务器后，这里会显示服务器列表和启停状态。')
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .width('100%')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding(18)
+            .borderRadius(BOT_CARD_RADIUS)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+          } else if (this.loading && this.servers.length === 0) {
             Row({ space: 10 }) {
               LoadingProgress().width(22).height(22).color($r('app.color.muted'))
               Text('正在读取 MCP 服务器…').fontSize(13).fontColor($r('app.color.muted'))
