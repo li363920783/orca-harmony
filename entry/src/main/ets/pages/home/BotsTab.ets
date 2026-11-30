@@ -63,7 +63,7 @@ export struct BotsTab {
   @Local pressedId: string = '';
   @Local fabPressed: boolean = false;
   @Local showOrder: boolean = false;
-  /** Flipped by the header's long press; the sheet is bound only while a host is known. */
+  /** The computer whose order the sheet edits: the 排序 button in a group head, or the header filter icon. */
   @Local orderHostId: string = '';
   /** Flips once after first layout so the card lifts into place instead of snapping. */
   @Local appear: boolean = false;
