@@ -28,6 +28,10 @@ export class ChatMessageView {
   groupMembers: ChatMessageView[] = [];
   /** Display-only: the collapsed run's one-line summary. */
   groupLabel: string = '';
+  /** Host image paths from sent image-ref blocks; mapped to phone previews by ChatPage. */
+  imagePaths: string[] = [];
+  /** Display-only: local URIs for those images, resolved by ChatPage from sent previews. */
+  images: string[] = [];
 }
 
 export class ChatFrame {
@@ -45,6 +49,9 @@ export interface WireBlock {
   input?: Object;
   output?: string;
   isError?: boolean;
+  /** image-ref blocks carry a host path (or an inline url on peers that render it). */
+  path?: string;
+  url?: string;
 }
 
 export interface WireMessage {
@@ -96,9 +103,32 @@ class SessionUnsubscribeParams {
   subscriptionId: string = '';
 }
 
+/** The host validates blocks strictly, so text and image-ref carry only their own fields. */
 class SendBodyBlock {
   type: string = 'text';
+
+  constructor(type: string) {
+    this.type = type;
+  }
+}
+
+class SendTextBlock extends SendBodyBlock {
   text: string = '';
+
+  constructor(text: string) {
+    super('text');
+    this.text = text;
+  }
+}
+
+class SendImageRefBlock extends SendBodyBlock {
+  /** The host path returned by clipboard image upload. */
+  path: string = '';
+
+  constructor(path: string) {
+    super('image-ref');
+    this.path = path;
+  }
 }
 
 class SendBody {
@@ -154,17 +184,24 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
     const row = rows[i];
     const blocks = row.blocks !== undefined ? row.blocks : [];
     let prose: string = '';
+    const imagePaths: string[] = [];
     for (let j = 0; j < blocks.length; j++) {
       const block = blocks[j];
       if (block.type === 'text' && block.text !== undefined && block.text !== null && block.text.length > 0) {
         prose += (prose.length > 0 ? '\n' : '') + block.text;
+      } else if (block.type === 'image-ref') {
+        const path = block.path !== undefined && block.path !== null ? block.path : '';
+        if (path.length > 0) {
+          imagePaths.push(path);
+        }
       }
     }
-    if (prose.length > 0) {
+    if (prose.length > 0 || imagePaths.length > 0) {
       const view = new ChatMessageView();
       view.id = row.id !== undefined ? row.id : 'm' + i;
       view.role = row.role !== undefined ? row.role : 'unknown';
       view.text = prose;
+      view.imagePaths = imagePaths;
       view.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
       out.push(view);
     }
@@ -403,7 +440,7 @@ export function newOperationId(): string {
 /** Continue the session: reuse the read path's snapshot fence, else read one before the mutation. */
 export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   text: string, cachedFence: number = 0, executionHost?: string,
-  selectionModel: string = ''): Promise<SendOutcome> {
+  selectionModel: string = '', imagePaths: string[] = []): Promise<SendOutcome> {
   const outcome = new SendOutcome();
   let fence: number = cachedFence;
   if (fence <= 0) {
@@ -416,9 +453,19 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
     }
   }
   const body = new SendBody();
-  const block = new SendBodyBlock();
-  block.text = text.trimEnd();
-  body.blocks.push(block);
+  const trimmed = text.trimEnd();
+  // Android's structuredAgentSessionSendBody: text first, then image-ref blocks; image-only sends omit text.
+  if (trimmed.trim().length > 0) {
+    body.blocks.push(new SendTextBlock(trimmed));
+  }
+  for (let i = 0; i < imagePaths.length; i++) {
+    if (imagePaths[i].length > 0) {
+      body.blocks.push(new SendImageRefBlock(imagePaths[i]));
+    }
+  }
+  if (body.blocks.length === 0) {
+    body.blocks.push(new SendTextBlock(''));
+  }
   const params = new SendParams();
   params.envelope.sessionId = sessionId;
   params.envelope.clientOperationId = newOperationId();
@@ -468,6 +515,8 @@ export class ModelOptions {
   /** The running session's model; empty when the host has no live model report. */
   currentId: string = '';
   models: ModelChoice[] = [];
+  /** Host verified this session takes image attachments; absent on older hosts. */
+  acceptsImages: boolean = false;
 }
 
 export class SlashCommand {
@@ -496,6 +545,7 @@ interface ModelSource {
 interface OptionsReply {
   current?: { model?: string; reportedModel?: string };
   models?: ModelSource[];
+  acceptsImages?: boolean;
 }
 
 class SetOptionParams {
@@ -574,6 +624,7 @@ export async function readModelOptions(client: OrcaRpcClient, sessionId: string,
     }
   }
   options.models = toChoices(reply.result.models);
+  options.acceptsImages = reply.result.acceptsImages === true;
   return options;
 }
 

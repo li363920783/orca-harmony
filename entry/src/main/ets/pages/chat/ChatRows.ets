@@ -34,15 +34,29 @@ export struct UserRow {
     Column({ space: 4 }) {
       Row() {
         Blank()
-        Text(this.message.text)
-          .fontSize(BODY_SIZE)
-          .lineHeight(22)
-          .fontColor($r('app.color.on_primary_action'))
-          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .constraintSize({ maxWidth: USER_MAX_WIDTH })
-          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
-          .backgroundColor($r('app.color.primary_action'))
-          .copyOption(CopyOptions.LocalDevice)
+        Column({ space: 6 }) {
+          ForEach(this.message.images, (uri: string): void => {
+            Image(uri)
+              .width(190)
+              .constraintSize({ maxHeight: 240 })
+              .objectFit(ImageFit.Contain)
+              .borderRadius(12)
+              .backgroundColor($r('app.color.subtle'))
+              .interpolation(ImageInterpolation.High)
+          }, (uri: string): string => uri)
+          if (this.message.text.length > 0) {
+            Text(this.message.text)
+              .fontSize(BODY_SIZE)
+              .lineHeight(22)
+              .fontColor($r('app.color.on_primary_action'))
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        }
+        .alignItems(HorizontalAlign.End)
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .constraintSize({ maxWidth: USER_MAX_WIDTH })
+        .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+        .backgroundColor($r('app.color.primary_action'))
       }
       .width('100%')
 

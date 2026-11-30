@@ -7,6 +7,7 @@ import {
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
 import { filterFilePaths, listWorkspaceFilePaths } from '../orca/app/filesApi';
+import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
 import {
   ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
   StructuredItem, subscribeStructuredSession
@@ -19,6 +20,7 @@ import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
 import { ComposerSheet } from './chat/ComposerSheet';
+import { ImageChips } from './chat/ImageChips';
 import { SessionTabsBar } from './chat/SessionTabsBar';
 import { IconButton } from '../orca/ui/HomeHeader';
 import { stateColor } from '../orca/ui/StatusDot';
@@ -103,6 +105,11 @@ export struct ChatPage {
   @Local modelId: string = '';
   @Local modelLabel: string = '';
   @Local pressedAction: string = '';
+  /** Uploaded images waiting inside the composer; cleared on a successful send. */
+  @Local images: PendingChatImage[] = [];
+  @Local imageBusy: boolean = false;
+  /** agentSession.options verified image blocks; false makes sends fall back to path text. */
+  @Local acceptsImages: boolean = false;
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
@@ -114,6 +121,9 @@ export struct ChatPage {
   private items: Map<string, StructuredItem> = new Map();
   private tabStreamId: string = '';
   private fileSearchSeq: number = 0;
+  private imageSeq: number = 0;
+  /** Host image path → phone preview URI, so an echoed transcript image still renders locally. */
+  private imagePreviews: Map<string, string> = new Map();
 
   aboutToAppear(): void {
     this.load();
@@ -176,7 +186,8 @@ export struct ChatPage {
   }
 
   private canSend(): boolean {
-    return this.input.trim().length > 0 && !this.sending && this.canType();
+    return (this.input.trim().length > 0 || this.images.length > 0) &&
+      !this.sending && !this.imageBusy && this.canType();
   }
 
   private placeholder(): string {
@@ -635,6 +646,7 @@ export struct ChatPage {
     try {
       const options = await readModelOptions(this.service.rpcClient(this.executionHost),
         this.session.sessionId, this.executionHost);
+      this.acceptsImages = options.acceptsImages;
       if (options.currentId.length === 0) {
         return;
       }
@@ -871,6 +883,7 @@ export struct ChatPage {
       }
     }
     this.messages = merged;
+    this.attachPreviews(this.messages);
     this.structuredApprovalTitle = approvalTitle;
     this.structuredApprovalDetail = approvalDetail;
     this.structuredApprovalItemId = approvalItemId;
@@ -937,6 +950,7 @@ export struct ChatPage {
     }
     if (frame.type === 'snapshot' || frame.type === 'replacement') {
       this.messages = frame.messages;
+      this.attachPreviews(this.messages);
       this.statusText = frame.pending ? '会话正在准备中…' : '';
       this.absorbEchoes(this.messages);
     } else {
@@ -951,6 +965,7 @@ export struct ChatPage {
         }
       }
       this.messages = merged;
+      this.attachPreviews(this.messages);
       this.statusText = '';
       this.absorbEchoes(merged);
     }
@@ -968,10 +983,15 @@ export struct ChatPage {
       let matched = false;
       for (let j = 0; j < incoming.length; j++) {
         const row = incoming[j];
-        if (row.role === 'user' && !row.isTool && sameMessageText(row.text, pending.text)) {
-          matched = true;
-          break;
+        if (row.role !== 'user' || row.isTool || !sameMessageText(row.text, pending.text)) {
+          continue;
         }
+        // An image-only send has empty text, so the echoed image-ref block is its receipt.
+        if (pending.imagePaths.length > 0 && row.imagePaths.length === 0) {
+          continue;
+        }
+        matched = true;
+        break;
       }
       if (!matched) {
         kept.push(pending);
@@ -1006,23 +1026,37 @@ export struct ChatPage {
 
   private async send(): Promise<void> {
     const text = this.input.trim();
-    if (text.length === 0 || this.sending || !this.canType()) {
+    const attached = this.images;
+    if ((text.length === 0 && attached.length === 0) || this.sending || this.imageBusy || !this.canType()) {
       return;
     }
+    const paths: string[] = [];
+    const previews: string[] = [];
+    for (let i = 0; i < attached.length; i++) {
+      paths.push(attached[i].path);
+      previews.push(attached[i].previewUri);
+    }
+    // Older/incapable hosts take no image blocks; the path still reaches the agent as text.
+    const usesBlocks = this.acceptsImages || paths.length === 0;
+    const wireText = usesBlocks ? text : this.withImagePaths(text, paths);
     const local = new ChatMessageView();
     local.id = 'local-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
     local.role = 'user';
-    local.text = text;
+    local.text = wireText;
+    local.imagePaths = usesBlocks ? paths : [];
+    local.images = previews;
     local.timeMs = Date.now();
     this.pending = this.pending.concat([local]);
     this.input = '';
+    this.images = [];
     this.sending = true;
     this.sendError = '';
     this.scrollToBottom();
     Haptics.soft();
 
     const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(this.executionHost),
-      this.session.sessionId, text, this.fence, this.executionHost, this.sendSelection());
+      this.session.sessionId, wireText, this.fence, this.executionHost, this.sendSelection(),
+      usesBlocks ? paths : []);
     this.sending = false;
     if (outcome.ok) {
       const next: ChatMessageView[] = [];
@@ -1035,6 +1069,11 @@ export struct ChatPage {
       }
       this.pending = next;
       this.scrollToBottom();
+      if (!usesBlocks) {
+        this.getUIContext().getPromptAction().showToast({
+          message: '当前会话不支持图片消息，已把 ' + paths.length + ' 个图片路径发进正文'
+        });
+      }
       return;
     }
     const kept: ChatMessageView[] = [];
@@ -1045,7 +1084,74 @@ export struct ChatPage {
     }
     this.pending = kept;
     this.input = text;
+    this.images = attached;
     this.sendError = '发送失败：' + outcome.message;
+  }
+
+  /** Fallback body for hosts without image blocks: one raw path per line after the prompt. */
+  private withImagePaths(text: string, paths: string[]): string {
+    const lines: string[] = text.length > 0 ? [text] : [];
+    for (let i = 0; i < paths.length; i++) {
+      lines.push(paths[i]);
+    }
+    return lines.join('\n');
+  }
+
+  private async pickImages(): Promise<void> {
+    if (this.imageBusy || this.sending || !this.canType() || this.images.length >= 9) {
+      return;
+    }
+    this.imageBusy = true;
+    this.sendError = '';
+    try {
+      const room = 9 - this.images.length;
+      const uris = await pickPhotoUris(room > 0 ? room : 1);
+      const client = this.service.rpcClient(this.executionHost);
+      for (let i = 0; i < uris.length; i++) {
+        const uri = uris[i];
+        const path = await uploadClipboardImage(client, readUriBase64(uri), this.executionHost);
+        const image = new PendingChatImage();
+        this.imageSeq++;
+        image.id = 'img-' + this.imageSeq;
+        image.path = path;
+        image.previewUri = uri;
+        this.imagePreviews.set(path, uri);
+        this.images = this.images.concat([image]);
+      }
+      Haptics.soft();
+    } catch (err) {
+      this.sendError = '图片上传失败：' + (err instanceof Error ? err.message : '未知错误');
+      hilog.error(DOMAIN, TAG, 'composer image upload failed');
+    }
+    this.imageBusy = false;
+  }
+
+  private removeImage(id: string): void {
+    const kept: PendingChatImage[] = [];
+    for (let i = 0; i < this.images.length; i++) {
+      if (this.images[i].id !== id) {
+        kept.push(this.images[i]);
+      }
+    }
+    this.images = kept;
+  }
+
+  /** Maps host image paths on echoed rows to the phone's local previews. */
+  private attachPreviews(rows: ChatMessageView[]): void {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.imagePaths.length === 0) {
+        continue;
+      }
+      const uris: string[] = [];
+      for (let j = 0; j < row.imagePaths.length; j++) {
+        const uri = this.imagePreviews.get(row.imagePaths[j]);
+        if (uri !== undefined) {
+          uris.push(uri);
+        }
+      }
+      row.images = uris;
+    }
   }
 
   @Builder
@@ -1489,6 +1595,18 @@ export struct ChatPage {
         })
       }
 
+      if (this.images.length > 0 || this.imageBusy) {
+        Column() {
+          ImageChips({
+            images: this.images,
+            busy: this.imageBusy,
+            onRemove: (id: string): void => { this.removeImage(id); }
+          })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: 8 })
+      }
+
       Row({ space: 10 }) {
         Column() {
           TextArea({ text: $$this.input, placeholder: this.placeholder() })
@@ -1550,6 +1668,28 @@ export struct ChatPage {
                 }
               })
               .onClick((): void => { this.openCommandsMenu(); })
+            Text('图')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.imageBusy
+                ? $r('app.color.faint') : $r('app.color.muted'))
+              .textAlign(TextAlign.Center)
+              .width(28)
+              .height(24)
+              .borderRadius(12)
+              .backgroundColor($r('app.color.subtle'))
+              .scale({ x: this.pressedAction === 'images' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'images' ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .enabled(this.canType() && !this.imageBusy)
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.pressedAction = 'images';
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedAction = '';
+                }
+              })
+              .onClick((): void => { this.pickImages(); })
             Blank()
             Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
               .fontSize(11)
