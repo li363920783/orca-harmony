@@ -70,7 +70,8 @@ export class BotGroupInfo {
   /** bot | all | mentions, plus the bot it names. */
   replyKind: string = 'all';
   replyBotId: string = '';
-  sidebarOrder: number = 0;
+  /** -1 when the host never placed this room; the host reads a missing order as -Infinity. */
+  sidebarOrder: number = -1;
   latestAuthor: string = '';
   latestText: string = '';
   latestAt: number = 0;
@@ -299,7 +300,8 @@ export function parseBotGroup(source: GroupSource): BotGroupInfo {
     group.replyKind = textOf(mode.kind).length > 0 ? textOf(mode.kind) : 'all';
     group.replyBotId = textOf(mode.botId);
   }
-  group.sidebarOrder = numOf(source.sidebarOrder);
+  group.sidebarOrder = typeof source.sidebarOrder === 'number' && isFinite(source.sidebarOrder)
+    ? source.sidebarOrder : -1;
   const latest = source.latest;
   if (latest !== undefined && latest !== null) {
     group.latestAuthor = textOf(latest.authorName);

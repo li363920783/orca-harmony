@@ -55,6 +55,8 @@ export struct BotReorderSheet {
   @Local loading: boolean = true;
   @Local saving: boolean = false;
   @Local errorText: string = '';
+  /** False when the room list could not be read; renaming places then would collide with rooms we cannot see. */
+  @Local roomsLoaded: boolean = false;
 
   aboutToAppear(): void {
     this.load();
@@ -91,8 +93,11 @@ export struct BotReorderSheet {
         entry.createdAt = group.createdAt;
         list.push(entry);
       }
+      this.roomsLoaded = true;
     } catch (err) {
-      // A host too old to answer groups still reorders its bots.
+      // A host too old to answer groups still shows its bots, but no move is offered: renumbering
+      // without the rooms would hand the host places that collide with rooms it still remembers.
+      this.roomsLoaded = false;
       hilog.warn(DOMAIN, TAG, 'bots.groups.list failed: %{public}s',
         err instanceof Error ? err.message : 'unknown');
     }
@@ -135,10 +140,10 @@ export struct BotReorderSheet {
     return fromZero;
   }
 
-  /** Moves one row and writes the whole order, as one drop does on the phone. */
+  /** Moves one row and writes only the places that changed, as one drop does on the phone. */
   private async move(index: number, delta: number): Promise<void> {
     const to = index + delta;
-    if (this.saving || to < 0 || to >= this.entries.length) {
+    if (this.saving || !this.roomsLoaded || to < 0 || to >= this.entries.length) {
       return;
     }
     const next: OrderEntry[] = this.entries.slice();
@@ -153,10 +158,15 @@ export struct BotReorderSheet {
     for (let i = 0; i < next.length; i++) {
       const entry = next[i];
       const place = places[i];
+      if (entry.sidebarOrder === place) {
+        continue;
+      }
       entry.sidebarOrder = place;
       if (entry.isGroup) {
         jobs.push(reorderBotGroup(this.service, this.hostId, entry.id, place));
       } else {
+        // The sheet reads bot order back from the parent on reopen, so the parent must learn it too.
+        entry.bot.sidebarOrder = place;
         const updates = new BotUpdates();
         updates.sidebarOrder = place;
         jobs.push(updateBot(this.service, this.hostId, entry.id, updates).then((): void => {}));
@@ -165,10 +175,9 @@ export struct BotReorderSheet {
     try {
       await Promise.all(jobs);
     } catch (err) {
-      // The host's order stands; read it back so the rows show what it kept.
+      // Some writes may have landed; the host is the only truth. Say so rather than show a guess.
       this.errorText = '保存顺序失败：' + (err instanceof Error ? err.message : '未知错误');
       hilog.warn(DOMAIN, TAG, 'reorder write failed: %{public}s', this.errorText);
-      await this.load();
       this.saving = false;
       return;
     }
@@ -236,8 +245,13 @@ export struct BotReorderSheet {
         Text('完成')
           .fontSize(15)
           .fontColor($r('app.color.primary_action'))
+          .opacity(this.saving ? 0.4 : 1)
           .padding({ left: 10, top: 6, bottom: 6 })
-          .onClick((): void => { this.onClose(); })
+          .onClick((): void => {
+            if (!this.saving) {
+              this.onClose();
+            }
+          })
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: 4, bottom: 10 })
@@ -280,7 +294,7 @@ export struct BotReorderSheet {
                   .strokeWidth(1)
                   .color($r('app.color.divider'))
                   .margin({ left: 58 })
-              }, (entry: OrderEntry, index: number): string => entry.key + '|' + index)
+              }, (entry: OrderEntry): string => entry.key)
             }
             .width('100%')
             .borderRadius(BOT_CARD_RADIUS)

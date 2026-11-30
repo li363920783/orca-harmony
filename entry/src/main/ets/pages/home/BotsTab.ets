@@ -85,7 +85,7 @@ export struct BotsTab {
 
   /** Segment head, drawn only when the list spans more than one computer. */
   @Builder
-  hostHeader(label: string, count: number, rows: BotRow[]) {
+  hostHeader(label: string, rows: BotRow[]) {
     Row({ space: 8 }) {
       Text(label)
         .fontSize(12)
@@ -101,7 +101,7 @@ export struct BotsTab {
           .padding({ left: 8, right: 2, top: 4, bottom: 4 })
           .onClick((): void => { this.openOrder(rows); })
       }
-      Text('' + count)
+      Text('' + rows.length)
         .fontSize(11)
         .fontColor($r('app.color.faint'))
     }
@@ -213,6 +213,7 @@ export struct BotsTab {
           showRefresh: true,
           showSettings: true,
           showFilter: hostLabels(this.bots).length <= 1 && this.bots.length > 1,
+          filterLabel: '排序',
           onRefresh: this.onRefresh,
           onSettings: this.onSettings,
           onFilter: (): void => { this.openOrder(this.bots); }
@@ -224,7 +225,7 @@ export struct BotsTab {
             if (hostLabels(this.bots).length > 1) {
               ForEach(hostLabels(this.bots), (label: string): void => {
                 ListItem() {
-                  this.hostHeader(label, botsOf(this.bots, label).length, botsOf(this.bots, label));
+                  this.hostHeader(label, botsOf(this.bots, label));
                 }
                 ForEach(sortBots(botsOf(this.bots, label)), (bot: BotRow): void => {
                   ListItem() {

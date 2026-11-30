@@ -53,6 +53,8 @@ export struct HomeHeader {
   @Param showRefresh: boolean = true;
   @Param showSettings: boolean = false;
   @Param showFilter: boolean = false;
+  /** What that third button reads; not every page that reuses it filters. */
+  @Param filterLabel: string = '筛选';
   /** Status-bar height in vp; the header pads itself so the title never sits under it. */
   @Param topInset: number = 0;
   @Event onRefresh: () => void = (): void => {};
@@ -76,7 +78,7 @@ export struct HomeHeader {
       .layoutWeight(1)
 
       if (this.showFilter) {
-        IconButton({ icon: $r('sys.symbol.line_3_horizontal'), label: '筛选', onTap: this.onFilter })
+        IconButton({ icon: $r('sys.symbol.line_3_horizontal'), label: this.filterLabel, onTap: this.onFilter })
       }
       if (this.showRefresh) {
         IconButton({
