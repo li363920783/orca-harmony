@@ -478,6 +478,13 @@ export class ConnectionService {
       await declareClientCapabilities(client);
       const status = await client.call<StatusResult>('status.get');
       const hostRuntime = status.meta !== undefined ? status.meta.runtimeId : '';
+      // A second link to a computer already paired directly is the same desktop. The host would be
+      // routed as a relay server and reject itself, failing the whole connect; drop the duplicate.
+      if (i > 0 && (hostRuntime === runtimeId || keys.indexOf('runtime:' + hostRuntime) >= 0)) {
+        client.close();
+        hilog.info(DOMAIN, TAG, 'skip duplicate link to %{public}s', hostRuntime);
+        continue;
+      }
       key = i === 0 ? '' : 'runtime:' + hostRuntime;
       const hostCaps = status.result.capabilities !== undefined ? status.result.capabilities : [];
       const label = labelOf(status.result);
