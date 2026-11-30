@@ -222,7 +222,7 @@ export function rowKey(m: ChatMessageView): string {
   if (m.isTool) {
     return m.id + '|t|' + m.role;
   }
-  return m.id + '|' + m.role + '|' + m.text.length + '|' + m.thinkMs;
+  return m.id + '|' + m.role + '|' + m.text.length + '|' + m.thinkMs + '|i|' + m.images.length;
 }
 
 /** One glyph per tool outcome; keeps the compact card readable without a symbol font. */
