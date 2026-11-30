@@ -233,6 +233,8 @@ export class SessionRef {
   hostId: string = '';
   repo: string = '';
   agent: AgentSession = new AgentSession();
+  /** Text the chat opens with in its box (an Up-next suggestion's ask); empty is no draft. */
+  draft: string = '';
 }
 
 /** Projects are headers, workspaces rows: same `repo` groups together, `parentWorktreeId` nests. */

@@ -1,6 +1,6 @@
 /** Bot hub: face, name, specialty, run state, agent, computer, and every settings page. */
 import { promptAction } from '@kit.ArkUI';
-import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, collectSessions, relativeTime, AgentSession } from '../../orca/app/WorkspaceModels';
+import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, relativeTime, AgentSession } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotConfig, deleteBot, openBotChat, readBot, agentLabel, permissionModeLabel, savePaused
@@ -11,6 +11,7 @@ import { StateMark } from '../../orca/ui/StatusDot';
 import { GLASS_BLUR, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
+import { BotChatsSection } from './BotChatsSection';
 
 const PAGE_IDENTITY: string = 'identity';
 const PAGE_PERMISSIONS: string = 'permissions';
@@ -27,6 +28,10 @@ const PAGE_SOUL: string = 'soul';
 const PAGE_NOTIFICATIONS: string = 'notifications';
 const PAGE_SKILLS: string = 'skills';
 const PAGE_STALE: string = 'stale';
+const PAGE_ACTIVITY: string = 'activity';
+const PAGE_WEBHOOKS: string = 'webhooks';
+const PAGE_GROUPS: string = 'groups';
+const PAGE_SHARE: string = 'share';
 
 function runStateLabel(status: string, paused: boolean): string {
   if (paused) {
@@ -110,6 +115,11 @@ export struct BotDetailPage {
    * is the bot's folder, so the tab strip and the composer land in its own Home.
    */
   private async openChat(): Promise<void> {
+    await this.openChatWith('');
+  }
+
+  /** Opens its Home Chat; `draft` lands in the box (an Up-next suggestion's ask). */
+  private async openChatWith(draft: string): Promise<void> {
     if (this.openingChat || !this.service.isConnected()) {
       return;
     }
@@ -134,6 +144,7 @@ export struct BotDetailPage {
         ref.workspaceName = this.bot.name;
         ref.hostId = this.bot.hostId;
         ref.agent = agent;
+        ref.draft = draft;
         this.onOpenSession(ref);
       }
     } catch (err) {
@@ -141,6 +152,7 @@ export struct BotDetailPage {
     }
     this.openingChat = false;
   }
+
 
   private permissionText(): string {
     if (this.config === undefined || this.config.permissionMode.length === 0) {
@@ -218,8 +230,9 @@ export struct BotDetailPage {
     return botWorkspaces(this.hostRows(), this.bot);
   }
 
-  private botSessions(): SessionRef[] {
-    return collectSessions(this.botRows());
+  /** The bot's own folder, which every one of its chats opens in. */
+  private folderId(): string {
+    return this.config !== undefined ? this.config.folderWorkspaceId : this.bot.folderWorkspaceId;
   }
 
   /** Subtitle is computed inside the builder: ArkUI never re-runs it for a changed String param. */
@@ -274,6 +287,18 @@ export struct BotDetailPage {
     }
     if (page === PAGE_TOOLS) {
       return '查看、添加、查看工具值和登录';
+    }
+    if (page === PAGE_ACTIVITY) {
+      return '正在做、做完的、自动化和接下来';
+    }
+    if (page === PAGE_WEBHOOKS) {
+      return '外面调它自动化的地址';
+    }
+    if (page === PAGE_GROUPS) {
+      return '和别的机器人同处一室';
+    }
+    if (page === PAGE_SHARE) {
+      return '发一条链接给别人用';
     }
     if (page === PAGE_COMPUTER) {
       return this.hostText();
@@ -482,38 +507,6 @@ export struct BotDetailPage {
     .onClick((): void => { this.onOpenWorkspace(row); })
   }
 
-  @Builder
-  sessionLine(ref: SessionRef) {
-    Row({ space: 10 }) {
-      StateMark({ state: ref.agent.state, diameter: 9 })
-      Column({ space: 2 }) {
-        Text(ref.agent.title.length > 0 ? ref.agent.title : ref.agent.agentType)
-          .fontSize(14)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-        Text(ref.workspaceName + ' · ' + relativeTime(ref.agent.updatedAt))
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .maxLines(1)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 52 })
-    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-    .scale({ x: this.pressedKey === 's' + ref.agent.paneKey ? PRESS_SCALE : 1, y: this.pressedKey === 's' + ref.agent.paneKey ? PRESS_SCALE : 1 })
-    .animation({ curve: SPRING_SOFT })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) {
-        this.pressedKey = 's' + ref.agent.paneKey;
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedKey = '';
-      }
-    })
-    .onClick((): void => { this.onOpenSession(ref); })
-  }
-
   build() {
     Column({ space: 0 }) {
       BotPageHeader({ title: '机器人', topInset: this.topInset(), onBack: this.onBack })
@@ -631,6 +624,8 @@ export struct BotDetailPage {
             this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
               PAGE_ITEMS)
             this.divider()
+            this.entry('📈', '活动', PAGE_ACTIVITY)
+            this.divider()
             this.entry('🎭', '身份与头像', PAGE_IDENTITY)
             this.divider()
             this.entry('🛡️', '权限', PAGE_PERMISSIONS)
@@ -638,6 +633,12 @@ export struct BotDetailPage {
             this.entry('👥', '谁可以问', PAGE_WHO_CAN_ASK)
             this.divider()
             this.entry('🔌', '连接器', PAGE_CONNECTORS)
+            this.divider()
+            this.entry('🪝', 'Webhooks', PAGE_WEBHOOKS)
+            this.divider()
+            this.entry('💬', '群聊', PAGE_GROUPS)
+            this.divider()
+            this.entry('🔗', '分享', PAGE_SHARE)
             this.divider()
             this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
             this.divider()
@@ -668,23 +669,30 @@ export struct BotDetailPage {
 
           this.activeAndDanger()
 
-          Column({ space: 0 }) {
-            this.sectionTitle('它的工作区', this.botRows().length)
-            ForEach(this.botRows(), (row: WorkspaceRow): void => {
-              this.workspaceLine(row);
-            }, (row: WorkspaceRow): string => row.id)
-            this.sectionTitle('会话树', this.botSessions().length)
-            ForEach(this.botSessions(), (ref: SessionRef): void => {
-              this.sessionLine(ref);
-            }, (ref: SessionRef): string => ref.agent.paneKey + '|' + ref.agent.state)
+          BotChatsSection({
+            bot: this.bot,
+            service: this.service,
+            hostId: this.hostId,
+            folderWorkspaceId: this.folderId(),
+            agent: this.config !== undefined ? this.config.agent : this.bot.agent,
+            onOpenSession: (ref: SessionRef): void => { this.onOpenSession(ref); }
+          })
+
+          if (this.botRows().length > 0) {
+            Column({ space: 0 }) {
+              this.sectionTitle('它的工作区', this.botRows().length)
+              ForEach(this.botRows(), (row: WorkspaceRow): void => {
+                this.workspaceLine(row);
+              }, (row: WorkspaceRow): string => row.id)
+            }
+            .width('100%')
+            .padding({ bottom: 10 })
+            .borderRadius(BOT_CARD_RADIUS)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .clip(true)
           }
-          .width('100%')
-          .padding({ bottom: 10 })
-          .borderRadius(BOT_CARD_RADIUS)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .clip(true)
         }
         .width('100%')
         .padding({ left: 12, right: 12, bottom: 40 })

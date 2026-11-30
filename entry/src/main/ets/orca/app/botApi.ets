@@ -81,6 +81,8 @@ export class BotToolInfo {
   remote: boolean = false;
   signInState: string = '';
   signInProblem: string = '';
+  /** `true` for a tool Orca signs in to itself; `false` for one its agent's CLI holds. */
+  hasSignIn: boolean = false;
   inherited: boolean = false;
 }
 
@@ -97,6 +99,8 @@ export class BotToolDetails {
   address: string = '';
   command: string = '';
   args: string = '';
+  /** `args` as the host listed them, so an edit can send them back unchanged. */
+  argList: string[] = [];
   secretNames: string[] = [];
 }
 
@@ -162,13 +166,13 @@ function resolveRpc(service: ConnectionService, hostId: string): BotRpc {
 }
 
 async function botCall<T>(service: ConnectionService, hostId: string,
-  method: string, params?: Object): Promise<T> {
+  method: string, params?: Object, timeoutMs?: number): Promise<T> {
   const rpc = resolveRpc(service, hostId);
   const client = rpc.client;
   if (client === undefined) {
     throw new Error('未连接到电脑');
   }
-  const reply = await client.call<T>(method, params, rpc.executionHost);
+  const reply = await client.call<T>(method, params, rpc.executionHost, timeoutMs);
   return reply.result;
 }
 
@@ -716,6 +720,7 @@ function parseTool(source: ToolSource): BotToolInfo {
   tool.detail = textOf(source.detail);
   tool.remote = boolOf(source.remote);
   if (source.signIn !== undefined && source.signIn !== null) {
+    tool.hasSignIn = true;
     tool.signInState = textOf(source.signIn.state);
     tool.signInProblem = textOf(source.signIn.problem);
   }
@@ -761,6 +766,7 @@ export async function readToolDetails(service: ConnectionService, hostId: string
     const args = server.args !== undefined && server.args !== null ? server.args : [];
     for (let i = 0; i < args.length; i++) {
       details.args += (details.args.length > 0 ? ' ' : '') + args[i];
+      details.argList.push(textOf(args[i]));
     }
     const headers = server.headers !== undefined && server.headers !== null ? server.headers : [];
     const env = server.env !== undefined && server.env !== null ? server.env : [];
@@ -789,13 +795,20 @@ export async function addBotTool(service: ConnectionService, hostId: string,
 class ToolSignInRequest {
   botId: string = '';
   name: string = '';
+  /** `paste`: this device sends back the query its browser ended on. */
   mode: string = 'routed';
 }
 
 export class ToolSignInStart {
   authorizationUrl: string = '';
   flowId: string = '';
+  /** waiting | finishing | done | failed */
   state: string = '';
+  /** Where the browser returns; the pasted address must be on it. */
+  redirectUri: string = '';
+  expiresAt: number = 0;
+  /** The failure, when `state` is `failed`. */
+  code: string = '';
   errorText: string = '';
 }
 
@@ -803,25 +816,409 @@ interface AttemptSource {
   flowId?: string;
   state?: string;
   authorizationUrl?: string;
-  error?: string;
+  redirectUri?: string;
+  expiresAt?: number;
+  code?: string;
 }
 
 /** Starts an Orca-owned sign-in; the caller opens `authorizationUrl`. */
 export async function startToolSignIn(service: ConnectionService, hostId: string,
-  botId: string, name: string): Promise<ToolSignInStart> {
+  botId: string, name: string, mode: string): Promise<ToolSignInStart> {
   const request = new ToolSignInRequest();
   request.botId = botId;
   request.name = name;
+  request.mode = mode;
   const start = new ToolSignInStart();
   try {
     const attempt = await botCall<AttemptSource>(service, hostId, 'bots.tools.signIn.start', request);
     start.flowId = textOf(attempt.flowId);
     start.state = textOf(attempt.state);
     start.authorizationUrl = textOf(attempt.authorizationUrl);
+    start.redirectUri = textOf(attempt.redirectUri);
+    start.expiresAt = numOf(attempt.expiresAt);
+    start.code = textOf(attempt.code);
   } catch (err) {
     start.errorText = err instanceof Error ? err.message : '登录失败';
   }
   return start;
+}
+
+// ---- tool problems / context / removal ----
+
+/** Why one of the bot's own tools wouldn't work: `sign-in` | `failed` | `unconfirmed`. */
+export class BotToolProblem {
+  name: string = '';
+  kind: string = '';
+  detail: string = '';
+}
+
+interface ProblemSource {
+  kind?: string;
+  detail?: string;
+}
+
+interface ProblemsReplySource {
+  problems?: Record<string, ProblemSource>;
+}
+
+class ToolProblemsRequest {
+  botId: string = '';
+  scope: string = 'all';
+}
+
+/** Checks the bot's own tools by starting each one; `remote` checks only the URL servers. */
+export async function readToolProblems(service: ConnectionService, hostId: string,
+  botId: string, remote: boolean): Promise<BotToolProblem[]> {
+  const request = new ToolProblemsRequest();
+  request.botId = botId;
+  request.scope = remote ? 'remote' : 'all';
+  const reply = await botCall<ProblemsReplySource>(service, hostId, 'bots.tools.problems', request);
+  const out: BotToolProblem[] = [];
+  const problems = reply.problems;
+  if (problems !== undefined && problems !== null) {
+    const names = Object.keys(problems);
+    for (let i = 0; i < names.length; i++) {
+      const problem = new BotToolProblem();
+      problem.name = names[i];
+      const source = problems[names[i]];
+      if (source !== undefined && source !== null) {
+        problem.kind = textOf(source.kind);
+        problem.detail = textOf(source.detail);
+      }
+      out.push(problem);
+    }
+  }
+  return out;
+}
+
+/** Stops a check still running. */
+export async function cancelToolProblems(service: ConnectionService, hostId: string,
+  botId: string): Promise<void> {
+  const request = new ToolProblemsRequest();
+  request.botId = botId;
+  request.scope = 'all';
+  await botCall<Object>(service, hostId, 'bots.tools.cancelProblems', request);
+}
+
+export class ToolContext {
+  folder: string = '';
+  platform: string = '';
+  agent: string = '';
+}
+
+interface ToolContextSource {
+  folder?: string;
+  platform?: string;
+  agent?: string;
+}
+
+/** The folder holding the bot's tools file, and the system its commands run on. */
+export async function readToolContext(service: ConnectionService, hostId: string,
+  botId: string): Promise<ToolContext> {
+  const request = new BotIdRequest();
+  request.botId = botId;
+  const reply = await botCall<ToolContextSource>(service, hostId, 'bots.tools.context', request);
+  const context = new ToolContext();
+  context.folder = textOf(reply.folder);
+  context.platform = textOf(reply.platform);
+  context.agent = textOf(reply.agent);
+  return context;
+}
+
+/** Removes one of the bot's own tools; the caller confirms first. */
+export async function removeBotTool(service: ConnectionService, hostId: string,
+  botId: string, name: string): Promise<void> {
+  const request = new ToolNameRequest();
+  request.botId = botId;
+  request.name = name;
+  await botCall<Object>(service, hostId, 'bots.tools.remove', request);
+}
+
+/**
+ * One saved secret, kept by name: `keep` keeps the stored value, otherwise `value` replaces it.
+ * The host refuses `keep: false` and a row carrying both, so neither field is sent unless set.
+ */
+export class ToolSecretRow {
+  key: string = '';
+  value?: string;
+  keep?: boolean;
+}
+
+/** The query a browser returned with, for `bots.tools.signIn.finish`; the host checks it. */
+export function pastedQueryOf(address: string): string {
+  const trimmed = address.trim();
+  const mark = trimmed.indexOf('?');
+  if (mark < 0) {
+    return trimmed;
+  }
+  const hash = trimmed.indexOf('#', mark);
+  return hash < 0 ? trimmed.substring(mark + 1) : trimmed.substring(mark + 1, hash);
+}
+
+/**
+ * `scheme//host:port` as the host compares two addresses, so an edit knows whether a saved
+ * secret's destination is unchanged. Empty for anything that isn't an http(s) URL.
+ */
+export function toolUrlOrigin(value: string): string {
+  const authority = new RegExp('^https?:\\/\\/[\\/\\\\]*([^/?#\\\\]*)', 'i').exec(value.trim());
+  if (authority === null) {
+    return '';
+  }
+  let hostPort = authority[1];
+  const at = hostPort.lastIndexOf('@');
+  if (at >= 0) {
+    hostPort = hostPort.substring(at + 1);
+  }
+  hostPort = hostPort.toLowerCase();
+  const scheme = value.trim().toLowerCase().substring(0, value.trim().indexOf(':') + 1);
+  const trimmed = scheme === 'https:'
+    ? hostPort.replace(new RegExp(':443$'), '')
+    : hostPort.replace(new RegExp(':80$'), '');
+  return scheme + '//' + trimmed;
+}
+
+/** A secret row while it is being edited: an empty `value` keeps whatever the host stored. */
+export class ToolSecretDraft {
+  key: string = '';
+  value: string = '';
+  /** `true` when the host already holds a value under `key`, so an empty value means keep it. */
+  configured: boolean = false;
+}
+
+/** Turns drafts into the host's rows: `keep` for an untouched saved value, `value` for a new one. */
+export function toolSecretRows(drafts: ToolSecretDraft[]): ToolSecretRow[] {
+  const rows: ToolSecretRow[] = [];
+  for (let i = 0; i < drafts.length; i++) {
+    const row = new ToolSecretRow();
+    row.key = drafts[i].key;
+    if (drafts[i].value.length > 0) {
+      row.value = drafts[i].value;
+    } else if (drafts[i].configured) {
+      row.keep = true;
+    } else {
+      row.value = '';
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+class ToolHttpConfig {
+  name: string = '';
+  url: string = '';
+  transport: string = 'http';
+  headers: ToolSecretRow[] = [];
+}
+
+class ToolStdioConfig {
+  name: string = '';
+  command: string = '';
+  args: string[] = [];
+  env: ToolSecretRow[] = [];
+}
+
+class ToolUpdateRequest {
+  botId: string = '';
+  name: string = '';
+  version: string = '';
+  config: ToolHttpConfig | ToolStdioConfig = new ToolHttpConfig();
+}
+
+/** One tool as an edit makes it. `name` is how the host finds it; `newName` is what it becomes. */
+export class BotToolEdit {
+  name: string = '';
+  newName: string = '';
+  version: string = '';
+  url: string = '';
+  command: string = '';
+  args: string[] = [];
+  secrets: ToolSecretRow[] = [];
+}
+
+/**
+ * `bots.tools.update`: replaces one of the bot's own tools. `version` is the value
+ * `bots.tools.details` returned, so a tool changed elsewhere is refused rather than overwritten.
+ * A `keep` row on a changed address or command is refused too, so the edit reloads first.
+ */
+export async function updateBotTool(service: ConnectionService, hostId: string,
+  botId: string, edit: BotToolEdit): Promise<void> {
+  const request = new ToolUpdateRequest();
+  request.botId = botId;
+  request.name = edit.name;
+  request.version = edit.version;
+  const name = edit.newName.length > 0 ? edit.newName : edit.name;
+  if (edit.url.length > 0) {
+    const config = new ToolHttpConfig();
+    config.name = name;
+    config.url = edit.url;
+    config.headers = edit.secrets;
+    request.config = config;
+  } else {
+    const config = new ToolStdioConfig();
+    config.name = name;
+    config.command = edit.command;
+    config.args = edit.args;
+    config.env = edit.secrets;
+    request.config = config;
+  }
+  await botCall<Object>(service, hostId, 'bots.tools.update', request);
+}
+
+export class ToolConnectStart {
+  /** The page to open when Orca signs in; empty when the agent's CLI does. */
+  authorizationUrl: string = '';
+  attemptId: string = '';
+  authorizationOrigin: string = '';
+}
+
+interface ConnectReplySource {
+  authorizationUrl?: string | null;
+  attemptId?: string;
+  authorizationOrigin?: string;
+}
+
+/** Connects a tool the bot's agent CLI signs in to, or starts one Orca runs for this device. */
+export async function connectBotTool(service: ConnectionService, hostId: string,
+  botId: string, name: string): Promise<ToolConnectStart> {
+  const request = new ToolNameRequest();
+  request.botId = botId;
+  request.name = name;
+  const reply = await botCall<ConnectReplySource>(service, hostId, 'bots.tools.connect', request);
+  const out = new ToolConnectStart();
+  out.authorizationUrl = textOf(reply.authorizationUrl);
+  out.attemptId = textOf(reply.attemptId);
+  out.authorizationOrigin = textOf(reply.authorizationOrigin);
+  return out;
+}
+
+class ToolFinishSignInRequest {
+  botId: string = '';
+  name: string = '';
+  address: string = '';
+}
+
+/** Hands the host the address the phone's browser ended on, for a return it couldn't reach. */
+export async function finishToolSignIn(service: ConnectionService, hostId: string,
+  botId: string, name: string, address: string): Promise<void> {
+  const request = new ToolFinishSignInRequest();
+  request.botId = botId;
+  request.name = name;
+  request.address = address;
+  await botCall<Object>(service, hostId, 'bots.tools.finishSignIn', request);
+}
+
+class SignInFlowRequest {
+  flowId: string = '';
+}
+
+class SignInWaitRequest {
+  flowId: string = '';
+  afterRevision: number = 0;
+}
+
+export class ToolSignInView {
+  flowId: string = '';
+  revision: number = 0;
+  /** waiting | finishing | done | failed */
+  state: string = '';
+  authorizationUrl: string = '';
+  redirectUri: string = '';
+  expiresAt: number = 0;
+  code: string = '';
+}
+
+interface SignInViewSource {
+  flowId?: string;
+  revision?: number;
+  state?: string;
+  authorizationUrl?: string;
+  redirectUri?: string;
+  expiresAt?: number;
+  code?: string;
+}
+
+function parseSignInView(source: SignInViewSource): ToolSignInView {
+  const view = new ToolSignInView();
+  view.flowId = textOf(source.flowId);
+  view.revision = numOf(source.revision);
+  view.state = textOf(source.state);
+  view.authorizationUrl = textOf(source.authorizationUrl);
+  view.redirectUri = textOf(source.redirectUri);
+  view.expiresAt = numOf(source.expiresAt);
+  view.code = textOf(source.code);
+  return view;
+}
+
+/** Waits for an Orca-owned sign-in to change past `afterRevision`; the host holds it 20 s. */
+export async function waitToolSignIn(service: ConnectionService, hostId: string,
+  flowId: string, afterRevision: number): Promise<ToolSignInView> {
+  const request = new SignInWaitRequest();
+  request.flowId = flowId;
+  request.afterRevision = afterRevision;
+  const reply = await botCall<SignInViewSource>(service, hostId, 'bots.tools.signIn.wait', request,
+    60000);
+  return parseSignInView(reply);
+}
+
+class SignInFinishRequest {
+  flowId: string = '';
+  query: string = '';
+}/** Sends back the query the phone's browser returned with. */
+export async function finishToolSignInFlow(service: ConnectionService, hostId: string,
+  flowId: string, query: string): Promise<ToolSignInView> {
+  const request = new SignInFinishRequest();
+  request.flowId = flowId;
+  request.query = query;
+  const reply = await botCall<SignInViewSource>(service, hostId,
+    'bots.tools.signIn.finish', request);
+  return parseSignInView(reply);
+}
+
+/** Ends a sign-in this device no longer shows. */
+export async function cancelToolSignIn(service: ConnectionService, hostId: string,
+  flowId: string): Promise<void> {
+  const request = new SignInFlowRequest();
+  request.flowId = flowId;
+  await botCall<Object>(service, hostId, 'bots.tools.signIn.cancel', request);
+}
+
+interface SignInStatusSource {
+  status?: string | null;
+  progress?: ProgressSource | null;
+}
+
+interface ProgressSource {
+  state?: string | null;
+  code?: string | null;
+}
+
+/** A tool's sign-in as the host remembers it: `pending` | `done` | `failed` | `none`. */
+export class ToolSignInStatus {
+  status: string = '';
+  /** `idle` | `waiting` | `done` | `failed`, when the host says more than the status. */
+  state: string = '';
+  /** The failure, when `state` is `failed`. */
+  code: string = '';
+}
+
+/**
+ * `bots.tools.signInStatus`: read from memory and the tools file, so a client can ask
+ * often without starting a server. It is how a Connect started here learns that it finished.
+ */
+export async function readToolSignInStatus(service: ConnectionService, hostId: string,
+  botId: string, name: string): Promise<ToolSignInStatus> {
+  const request = new ToolNameRequest();
+  request.botId = botId;
+  request.name = name;
+  const reply = await botCall<SignInStatusSource>(service, hostId, 'bots.tools.signInStatus',
+    request);
+  const status = new ToolSignInStatus();
+  status.status = textOf(reply.status);
+  if (reply.progress !== undefined && reply.progress !== null) {
+    status.state = textOf(reply.progress.state);
+    status.code = textOf(reply.progress.code);
+  }
+  return status;
 }
 
 class HostMcpRequest {
@@ -1106,4 +1503,103 @@ function parseMemberSearch(source: MemberSearchSource, kind: string,
     out.members.push(member);
   }
   return out;
+}
+
+// ---- who can ask: waiting access requests ----
+
+/** Someone asking the owner for access to a bot, as their connector vouched for them. */
+export class BotAccessRequest {
+  requestId: string = '';
+  botId: string = '';
+  /** slack | linear */
+  source: string = '';
+  workspaceId: string = '';
+  workspaceName: string = '';
+  requesterId: string = '';
+  requesterName: string = '';
+  requesterHandle: string = '';
+  requesterDetail: string = '';
+  avatarUrl: string = '';
+  createdAt: number = 0;
+  expiresAt: number = 0;
+}
+
+interface AccessRequesterSource {
+  id?: string;
+  name?: string;
+  handle?: string;
+  detail?: string;
+  avatarUrl?: string | null;
+}
+
+interface AccessRequestSource {
+  requestId?: string;
+  botId?: string;
+  source?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  requester?: AccessRequesterSource;
+  createdAt?: number;
+  expiresAt?: number;
+}
+
+interface AccessListSource {
+  ok?: boolean;
+  error?: string;
+  value?: AccessRequestSource[];
+}
+
+/** `bots.access.list`: this host's waiting requests, answered as BotSlackResult. */
+export async function readAccessRequests(service: ConnectionService, hostId: string,
+  botId: string): Promise<BotAccessRequest[]> {
+  const reply = await botCall<AccessListSource>(service, hostId, 'bots.access.list', undefined);
+  if (!boolOf(reply.ok)) {
+    throw new Error(textOf(reply.error).length > 0 ? textOf(reply.error) : '读取访问申请失败');
+  }
+  const listed = reply.value !== undefined && reply.value !== null ? reply.value : [];
+  const out: BotAccessRequest[] = [];
+  for (let i = 0; i < listed.length; i++) {
+    const request = parseAccessRequest(listed[i]);
+    // The host answers every bot's; this page is one bot's.
+    if (request.botId === botId) {
+      out.push(request);
+    }
+  }
+  return out;
+}
+
+function parseAccessRequest(source: AccessRequestSource): BotAccessRequest {
+  const request = new BotAccessRequest();
+  request.requestId = textOf(source.requestId);
+  request.botId = textOf(source.botId);
+  request.source = textOf(source.source);
+  request.workspaceId = textOf(source.workspaceId);
+  request.workspaceName = textOf(source.workspaceName);
+  request.createdAt = numOf(source.createdAt);
+  request.expiresAt = numOf(source.expiresAt);
+  const requester = source.requester;
+  if (requester !== undefined && requester !== null) {
+    request.requesterId = textOf(requester.id);
+    request.requesterName = textOf(requester.name);
+    request.requesterHandle = textOf(requester.handle);
+    request.requesterDetail = textOf(requester.detail);
+    request.avatarUrl = textOf(requester.avatarUrl);
+  }
+  return request;
+}
+
+class AccessDecideRequest {
+  requestId: string = '';
+  /** granted | declined */
+  decision: string = 'declined';
+}
+
+/** `bots.access.decide`: answers as BotSlackResult; returns the host's error code on refusal. */
+export async function decideAccessRequest(service: ConnectionService, hostId: string,
+  requestId: string, grant: boolean): Promise<string> {
+  const request = new AccessDecideRequest();
+  request.requestId = requestId;
+  request.decision = grant ? 'granted' : 'declined';
+  const reply = await botCall<AccessListSource>(service, hostId, 'bots.access.decide', request);
+  return boolOf(reply.ok) ? '' : textOf(reply.error);
 }

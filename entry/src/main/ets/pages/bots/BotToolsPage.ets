@@ -3,12 +3,13 @@ import { common } from '@kit.AbilityKit';
 import { BotRow } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
-  BotToolDetails, BotToolInfo, BotToolsSnapshot, ToolSignInStart, addBotTool, readBotTools,
-  readToolDetails, setHostMcpServers, startToolSignIn
+  BotToolInfo, BotToolsSnapshot, ToolSignInStart, addBotTool, readBotTools,
+  setHostMcpServers, startToolSignIn
 } from '../../orca/app/botApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { BotToolPage } from './BotToolPage';
 
 @ComponentV2
 export struct BotToolsPage {
@@ -22,7 +23,8 @@ export struct BotToolsPage {
   @Local errorText: string = '';
   @Local notice: string = '';
   @Local snapshot: BotToolsSnapshot | undefined = undefined;
-  @Local details: BotToolDetails | undefined = undefined;
+  /** The tool whose own page is open; undefined shows the list. */
+  @Local openedTool: BotToolInfo | undefined = undefined;
   @Local newSource: string = '';
   @Local insets: WindowInsets = windowInsets();
 
@@ -78,15 +80,6 @@ export struct BotToolsPage {
     this.saving = false;
   }
 
-  private async showDetails(tool: BotToolInfo): Promise<void> {
-    this.errorText = '';
-    try {
-      this.details = await readToolDetails(this.service, this.hostId, this.bot.id, tool.name);
-    } catch (err) {
-      this.errorText = '读取工具值失败：' + (err instanceof Error ? err.message : '未知错误');
-    }
-  }
-
   private async add(): Promise<void> {
     const source = this.newSource.trim();
     if (source.length === 0 || this.saving) {
@@ -115,7 +108,7 @@ export struct BotToolsPage {
     this.notice = '';
     try {
       const start: ToolSignInStart = await startToolSignIn(this.service,
-        this.hostId, this.bot.id, tool.name);
+        this.hostId, this.bot.id, tool.name, 'paste');
       if (start.errorText.length > 0) {
         this.errorText = '登录失败：' + start.errorText;
       } else {
@@ -183,7 +176,12 @@ export struct BotToolsPage {
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-    .onClick((): void => { this.showDetails(tool); })
+    .onClick((): void => {
+      // Inherited tools live in the agent's own config; the host can't read them from here.
+      if (!tool.inherited) {
+        this.openedTool = tool;
+      }
+    })
   }
 
   @Builder
@@ -194,60 +192,17 @@ export struct BotToolsPage {
       .margin({ left: 60 })
   }
 
-  @Builder
-  detailsCard() {
-    if (this.details !== undefined) {
-      Column({ space: 6 }) {
-        Row() {
-          Text(this.details.name)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.ink'))
-            .layoutWeight(1)
-          Button('收起')
-            .height(28)
-            .fontSize(12)
-            .fontColor($r('app.color.muted'))
-            .backgroundColor($r('app.color.subtle'))
-            .borderRadius(14)
-            .onClick((): void => { this.details = undefined; })
-        }
-        .width('100%')
-        Text('类型：' + this.details.mode)
-          .fontSize(12)
-          .fontColor($r('app.color.ink_soft'))
-          .width('100%')
-        if (this.details.address.length > 0) {
-          Text('地址：' + this.details.address)
-            .fontSize(12)
-            .fontColor($r('app.color.ink_soft'))
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
-        }
-        if (this.details.command.length > 0) {
-          Text('命令：' + this.details.command + ' ' + this.details.args)
-            .fontSize(12)
-            .fontColor($r('app.color.ink_soft'))
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
-        }
-        Text(this.details.secretNames.length > 0
-          ? '已配置的密钥：' + this.details.secretNames.join(', ')
-          : '没有已配置的密钥')
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .width('100%')
-      }
-      .width('100%')
-      .padding(16)
-      .borderRadius(BOT_CARD_RADIUS)
-      .backgroundBlurStyle(GLASS_BLUR)
-      .systemMaterial(glassSurface())
-      .border({ width: 1, color: $r('app.color.card_border') })
-    }
-  }
-
   build() {
+    if (this.openedTool !== undefined) {
+      BotToolPage({
+        service: this.service,
+        hostId: this.hostId,
+        botId: this.bot.id,
+        tool: this.openedTool,
+        onBack: (): void => { this.openedTool = undefined; },
+        onChanged: (): void => { this.load(); }
+      })
+    } else {
     Column({ space: 0 }) {
       BotPageHeader({
         title: 'MCP 工具',
@@ -309,8 +264,6 @@ export struct BotToolsPage {
             .systemMaterial(glassSurface())
             .border({ width: 1, color: $r('app.color.card_border') })
 
-            this.detailsCard()
-
             Column({ space: 0 }) {
               if (this.snapshot.own.length === 0) {
                 Text('还没有自己的工具。点下面的「添加」，粘贴 MCP 服务器的 URL 或启动命令。')
@@ -345,6 +298,11 @@ export struct BotToolsPage {
               .systemMaterial(glassSurface())
               .border({ width: 1, color: $r('app.color.card_border') })
               .clip(true)
+              Text('这些只读。要改请在' + (this.bot.agent.length > 0 ? this.bot.agent : '电脑') + '里改。')
+                .fontSize(11)
+                .fontColor($r('app.color.faint'))
+                .width('100%')
+                .padding({ left: 4, top: 6 })
             }
 
             Column({ space: 8 }) {
@@ -387,5 +345,6 @@ export struct BotToolsPage {
     }
     .width('100%')
     .height('100%')
+    }
   }
 }

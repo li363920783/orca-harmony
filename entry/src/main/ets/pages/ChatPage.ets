@@ -56,6 +56,8 @@ export struct ChatPage {
   @Param executionHost: string = '';
   /** The workspace whose tab strip sits under the header; empty hides the strip. */
   @Param worktreeId: string = '';
+  /** Text the page opens with in its box (an Up-next suggestion's ask); empty is no draft. */
+  @Param draft: string = '';
   @Event onBack: () => void = (): void => {};
   /** A terminal tab was picked: the host already activated it, so the phone opens its screen. */
   @Event onOpenTerminal: (terminal: string, title: string, agent: string) => void =
@@ -137,6 +139,9 @@ export struct ChatPage {
   private historyActive: number = 0;
 
   aboutToAppear(): void {
+    if (this.draft.length > 0) {
+      this.input = this.draft;
+    }
     this.load();
     this.loadTabs();
     this.loadModel();

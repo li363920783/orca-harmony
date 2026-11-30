@@ -2,8 +2,8 @@
 import { BotRow } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
-  BotConfig, BotMemberInfo, MemberSearchResult, addMembers, readBot, removeMember,
-  searchLinearMembers, searchSlackMembers
+  BotAccessRequest, BotConfig, BotMemberInfo, MemberSearchResult, addMembers, decideAccessRequest,
+  readAccessRequests, readBot, removeMember, searchLinearMembers, searchSlackMembers
 } from '../../orca/app/botApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -30,6 +30,48 @@ function memberKeyString(member: BotMemberInfo): string {
   return member.source + ':' + member.workspaceId + ':' + member.id;
 }
 
+function accessRefusal(code: string): string {
+  if (code === 'expired') {
+    return '这个申请已经过期了';
+  }
+  if (code === 'not_this_host') {
+    return '这个申请不属于这台电脑';
+  }
+  if (code === 'full') {
+    return '名单满了，先移除一个人再加';
+  }
+  if (code === 'granted_not_added') {
+    return '同意成功，但没能加进名单，请手动添加';
+  }
+  return code.length > 0 ? code : '处理失败';
+}
+
+function requesterName(request: BotAccessRequest): string {
+  if (request.requesterName.length > 0) {
+    return request.requesterName;
+  }
+  if (request.requesterHandle.length > 0) {
+    return request.requesterHandle;
+  }
+  return request.requesterId;
+}
+
+function requesterLine(request: BotAccessRequest): string {
+  const parts: string[] = [];
+  if (request.workspaceName.length > 0) {
+    parts.push(sourceLabel(request.source) + ' · ' + request.workspaceName);
+  } else {
+    parts.push(sourceLabel(request.source));
+  }
+  if (request.requesterHandle.length > 0 && request.requesterName.length > 0) {
+    parts.push('@' + request.requesterHandle);
+  }
+  if (request.requesterDetail.length > 0) {
+    parts.push(request.requesterDetail);
+  }
+  return parts.join(' · ');
+}
+
 @ComponentV2
 export struct BotWhoCanAskPage {
   @Param bot: BotRow = new BotRow();
@@ -46,6 +88,8 @@ export struct BotWhoCanAskPage {
   @Local query: string = '';
   @Local results: BotMemberInfo[] = [];
   @Local searching: boolean = false;
+  @Local requests: BotAccessRequest[] = [];
+  @Local requestBusyId: string = '';
   @Local insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
@@ -73,7 +117,30 @@ export struct BotWhoCanAskPage {
     } catch (err) {
       this.errorText = '读取失败：' + (err instanceof Error ? err.message : '未知错误');
     }
+    try {
+      this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
+    } catch (err) {
+      this.requests = [];
+    }
     this.loading = false;
+  }
+
+  private async decide(request: BotAccessRequest, grant: boolean): Promise<void> {
+    if (this.requestBusyId.length > 0) {
+      return;
+    }
+    this.requestBusyId = request.requestId;
+    this.errorText = '';
+    try {
+      const refused = await decideAccessRequest(this.service, this.hostId, request.requestId, grant);
+      if (refused.length > 0) {
+        this.errorText = accessRefusal(refused);
+      }
+      this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
+    } catch (err) {
+      this.errorText = '处理失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+    this.requestBusyId = '';
   }
 
   private addKind(): string {
@@ -268,6 +335,64 @@ export struct BotWhoCanAskPage {
   }
 
   @Builder
+  requestRow(request: BotAccessRequest) {
+    Column({ space: 8 }) {
+      Row({ space: 12 }) {
+        Stack() {
+          Text(requesterName(request).substring(0, 1).toUpperCase())
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(11)
+        .backgroundColor($r('app.color.subtle'))
+
+        Column({ space: 2 }) {
+          Text(requesterName(request))
+            .fontSize(15)
+            .fontColor($r('app.color.ink'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(requesterLine(request))
+            .fontSize(11)
+            .fontColor($r('app.color.muted'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        Button('拒绝')
+          .height(32)
+          .layoutWeight(1)
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .backgroundColor($r('app.color.subtle'))
+          .borderRadius(16)
+          .enabled(this.requestBusyId.length === 0)
+          .onClick((): void => { this.decide(request, false); })
+        Button(this.requestBusyId === request.requestId ? '处理中' : '同意')
+          .height(32)
+          .layoutWeight(1)
+          .fontSize(12)
+          .fontColor($r('app.color.on_primary_action'))
+          .backgroundColor($r('app.color.primary_action'))
+          .borderRadius(16)
+          .enabled(this.requestBusyId.length === 0)
+          .onClick((): void => { this.decide(request, true); })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+  }
+
+  @Builder
   divider() {
     Divider()
       .strokeWidth(1)
@@ -289,6 +414,26 @@ export struct BotWhoCanAskPage {
               .padding(12)
               .borderRadius(14)
               .backgroundColor($r('app.color.error_surface'))
+          }
+
+          if (this.requests.length > 0) {
+            Column({ space: 0 }) {
+              Text('等你处理的申请')
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 12, bottom: 6 })
+              ForEach(this.requests, (request: BotAccessRequest): void => {
+                this.requestRow(request)
+                this.divider()
+              }, (request: BotAccessRequest): string => 'q|' + request.requestId)
+            }
+            .width('100%')
+            .borderRadius(BOT_CARD_RADIUS)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .clip(true)
           }
 
           if (this.loading) {

@@ -1,9 +1,10 @@
 import { common } from '@kit.AbilityKit';
-import { curves } from '@kit.ArkUI';
+import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab } from '../orca/app/WorkspaceModels';
+import { openBotChat } from '../orca/app/botApi';
 import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
@@ -21,6 +22,10 @@ import { BotsTab } from './home/BotsTab';
 import { SessionsTab } from './home/SessionsTab';
 import { WorkspacesTab } from './home/WorkspacesTab';
 import { BotDetailPage } from './bots/BotDetailPage';
+import { BotGroupsPage } from './bots/BotGroupsPage';
+import { BotGroupInfo } from '../orca/app/botGroupsApi';
+import { BotGroupRoomPage } from './bots/BotGroupRoomPage';
+import { BotSharingPage } from './bots/BotSharingPage';
 import { BotNewPage } from './bots/BotNewPage';
 import { BotIdentityPage } from './bots/BotIdentityPage';
 import { BotPermissionsPage } from './bots/BotPermissionsPage';
@@ -30,6 +35,8 @@ import { BotToolsPage } from './bots/BotToolsPage';
 import { BotComputerPage } from './bots/BotComputerPage';
 import { BotAgentPage } from './bots/BotAgentPage';
 import { BotItemsPage } from './bots/BotItemsPage';
+import { BotActivityPage } from './bots/BotActivityPage';
+import { BotWebhooksPage } from './bots/BotWebhooksPage';
 import { BotLookAroundPage } from './bots/BotLookAroundPage';
 import { BotTidyUpPage } from './bots/BotTidyUpPage';
 import { BotMemoryPage } from './bots/BotMemoryPage';
@@ -96,6 +103,8 @@ struct Index {
   @Local selectedBot: BotRow = new BotRow();
   /** Which bot sub-page `bot-page` shows: identity | permissions | who-can-ask | … */
   @Local botPage: string = '';
+  @Local botRoomId: string = '';
+  @Local botRoomName: string = '';
   @Local detailSessions: AgentSession[] = [];
   @Local detailTerminals: TerminalInfo[] = [];
   @Local detailLoading: boolean = false;
@@ -105,6 +114,8 @@ struct Index {
   @Local chatHost: string = '';
   /** Workspace behind the chat page's tab strip; empty hides the strip. */
   @Local chatWorktreeId: string = '';
+  /** Text the chat page opens with in its box; empty is no draft. */
+  @Local chatDraft: string = '';
   @Local terminalHost: string = '';
   @Local selectedChat: AgentSession = new AgentSession();
   @Local previewPath: string = '';
@@ -365,6 +376,13 @@ struct Index {
     this.paths.pushPath({ name: 'bot-page' });
   }
 
+  /** A room pushes on top of the rooms list, so back returns to the list. */
+  private openBotRoom(groupId: string, groupName: string): void {
+    this.botRoomId = groupId;
+    this.botRoomName = groupName;
+    this.paths.pushPath({ name: 'bot-room' });
+  }
+
   /** New bot lives off the Bots tab, not under one bot; the created row opens its hub. */
   private openNewBot(): void {
     this.paths.pushPath({ name: 'bot-new' });
@@ -381,7 +399,38 @@ struct Index {
     this.selectedChat = ref.agent;
     this.chatHost = ref.hostId;
     this.chatWorktreeId = ref.workspaceId;
+    this.chatDraft = ref.draft;
     this.paths.pushPath({ name: 'chat' });
+  }
+
+  /** From Activity's Up next: opens the bot's Home Chat with the ask already in the box. */
+  private async openBotChatWith(ask: string): Promise<void> {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    try {
+      const sessionId = await openBotChat(this.service, this.selectedBot.hostId, this.selectedBot.id);
+      if (sessionId.length === 0) {
+        return;
+      }
+      const agent = new AgentSession();
+      agent.agent = this.selectedBot.agent;
+      agent.agentType = agent.agent;
+      agent.sessionId = sessionId;
+      agent.title = this.selectedBot.name;
+      agent.state = 'structured';
+      agent.structured = true;
+      const ref = new SessionRef();
+      const folderId = this.selectedBot.folderWorkspaceId;
+      ref.workspaceId = folderId.length > 0 ? 'folder:' + folderId : '';
+      ref.workspaceName = this.selectedBot.name;
+      ref.hostId = this.selectedBot.hostId;
+      ref.agent = agent;
+      ref.draft = ask;
+      this.openSession(ref);
+    } catch (err) {
+      promptAction.showToast({ message: '打开聊天失败' });
+    }
   }
 
   private openTerminal(terminal: TerminalInfo): void {
@@ -396,6 +445,7 @@ struct Index {
     // paired desktop and a server session looks empty.
     this.chatHost = this.selected.hostId;
     this.chatWorktreeId = this.selected.id;
+    this.chatDraft = '';
     this.paths.pushPath({ name: 'chat' });
   }
 
@@ -633,6 +683,18 @@ struct Index {
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }
             })
+          } else if (this.botPage === 'activity') {
+            BotActivityPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); },
+              onAsk: (ask: string): void => { this.openBotChatWith(ask); }
+            })
+          } else if (this.botPage === 'webhooks') {
+            BotWebhooksPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); },
+              onAsk: (ask: string): void => { this.openBotChatWith(ask); }
+            })
           } else if (this.botPage === 'identity') {
             BotIdentityPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
@@ -698,12 +760,42 @@ struct Index {
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }
             })
+          } else if (this.botPage === 'groups') {
+            BotGroupsPage({
+              bots: this.bots, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); },
+              onOpenGroup: (group: BotGroupInfo): void => {
+                this.openBotRoom(group.id, group.name);
+              }
+            })
+          } else if (this.botPage === 'share') {
+            BotSharingPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
           } else {
             BotAgentPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }
             })
           }
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'bot-room') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          BotGroupRoomPage({
+            groupId: this.botRoomId,
+            groupName: this.botRoomName,
+            service: this.service,
+            hostId: this.selectedBot.hostId,
+            onBack: (): void => { this.paths.pop(); }
+          })
         }
         .width('100%')
         .height('100%')
@@ -807,6 +899,7 @@ struct Index {
             session: this.selectedChat,
             executionHost: this.chatHost,
             worktreeId: this.chatWorktreeId,
+            draft: this.chatDraft,
             service: this.service,
             onBack: (): void => { this.paths.pop(); },
             onOpenChatTab: (tab: SessionTab): void => { this.openChatTab(tab); },
