@@ -1,5 +1,4 @@
 /** Sessions tab: sub-agent rows grouped by status by default, with a native filter sheet. */
-import { curves } from '@kit.ArkUI';
 import { AgentSession, relativeTime, SessionRef, WorkspaceRow, collectSessions } from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -88,6 +87,12 @@ export struct SessionsTab {
   @Local hideIdle: boolean = false;
   @Local idleOpen: boolean = false;
   @Local pressedKey: string = '';
+  /** Flips once after first layout so the card lifts into place instead of snapping. */
+  @Local appear: boolean = false;
+
+  aboutToAppear(): void {
+    setTimeout((): void => { this.appear = true; }, 80);
+  }
 
   private filtered(): SessionRef[] {
     const all = collectSessions(this.rows);
@@ -382,12 +387,14 @@ export struct SessionsTab {
           startMargin: 46,
           endMargin: 18
         })
-        .padding({ bottom: 120 })
+        .padding({ bottom: 150 })
         .margin({ left: 12, right: 12 })
         .borderRadius(22)
         .backgroundBlurStyle(GLASS_BLUR_THIN)
         .systemMaterial(glassThin())
-        .animation({ curve: curves.springMotion(0.5, 0.85) })
+        .opacity(this.appear ? 1 : 0)
+        .translate({ y: this.appear ? 0 : 14 })
+        .animation({ duration: 320, curve: SPRING_SOFT })
       } else {
         Column({ space: 6 }) {
           Text('没有符合条件的会话')

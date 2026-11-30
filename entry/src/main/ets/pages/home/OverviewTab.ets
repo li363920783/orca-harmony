@@ -1,41 +1,108 @@
-/** Overview feed: bots → active sessions → this computer → new workspace, with the only FAB. */
+/**
+ * Overview feed. Each kind of thing gets its own card and its own row shape, so a bot never
+ * reads like a session or a workspace: round face = bot, colour bar = live session, tinted
+ * icon tile = shortcut. Cards enter on the native spring, staggered top to bottom.
+ */
 import { curves } from '@kit.ArkUI';
-import { AgentSession, BotRow, botSubtitle, relativeTime, SessionRef, WorkspaceRow } from '../../orca/app/WorkspaceModels';
+import {
+  AgentSession, BotRow, botSubtitle, collectSessions, relativeTime, SessionRef, WorkspaceRow
+} from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin } from '../../orca/ui/Chrome';
+import {
+  GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT
+} from '../../orca/ui/Chrome';
+
+const MAX_BOTS: number = 3;
+const MAX_SESSIONS: number = 3;
 
 function topBots(bots: BotRow[]): BotRow[] {
   const out: BotRow[] = [];
-  for (let i = 0; i < bots.length && out.length < 3; i++) {
+  for (let i = 0; i < bots.length && out.length < MAX_BOTS; i++) {
     out.push(bots[i]);
   }
   return out;
 }
 
-function activeSessions(rows: WorkspaceRow[]): SessionRef[] {
-  const out: SessionRef[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    for (let j = 0; j < row.agents.length; j++) {
-      const agent: AgentSession = row.agents[j];
-      if (agent.state === 'working' || agent.state === 'waiting' || agent.state === 'blocked') {
-        const ref = new SessionRef();
-        ref.workspaceId = row.id;
-        ref.workspaceName = row.displayName.length > 0 ? row.displayName : row.repo;
-        ref.repo = row.repo;
-        ref.agent = agent;
-        out.push(ref);
-      }
+/**
+ * Live sessions for the feed, built by the same collector the 会话 tab uses so the workspace
+ * label is the row's own title and cannot repeat the conversation name. When nothing is running
+ * the card would vanish and leave a hole in the column, so it falls back to the most recent.
+ */
+function feedSessions(rows: WorkspaceRow[]): SessionRef[] {
+  const all = collectSessions(rows);
+  const live: SessionRef[] = [];
+  for (let i = 0; i < all.length && live.length < MAX_SESSIONS; i++) {
+    const state = all[i].agent.state;
+    if (state === 'working' || state === 'waiting' || state === 'blocked' || state === 'permission') {
+      live.push(all[i]);
     }
   }
-  out.sort((a: SessionRef, b: SessionRef): number => b.agent.updatedAt - a.agent.updatedAt);
-  const capped: SessionRef[] = [];
-  for (let i = 0; i < out.length && capped.length < 3; i++) {
-    capped.push(out[i]);
+  if (live.length > 0) {
+    return live;
   }
-  return capped;
+  const recent: SessionRef[] = [];
+  for (let i = 0; i < all.length && recent.length < MAX_SESSIONS; i++) {
+    recent.push(all[i]);
+  }
+  return recent;
+}
+
+/** Stable per-agent colour, the same hash the 会话 tab uses for its accent bar. */
+function agentTint(agent: AgentSession): ResourceColor {
+  const key: string = agent.agent.length > 0 ? agent.agent
+    : (agent.agentType.length > 0 ? agent.agentType : 'agent');
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 33 + key.charCodeAt(i)) % 9973;
+  }
+  const pick = hash % 5;
+  if (pick === 0) {
+    return $r('app.color.running');
+  }
+  if (pick === 1) {
+    return $r('app.color.transitioning');
+  }
+  if (pick === 2) {
+    return $r('app.color.active_dot');
+  }
+  if (pick === 3) {
+    return $r('app.color.session_accent');
+  }
+  return $r('app.color.notice_warning');
+}
+
+function agentTitle(agent: AgentSession): string {
+  if (agent.title.length > 0) {
+    return agent.title;
+  }
+  return agent.agentType.length > 0 ? agent.agentType : '会话';
+}
+
+/**
+ * Session subtitle: where it runs and which agent, never a repeat of the line above it. The
+ * workspace row is often named after the agent itself ("老五"), so the comparison is against the
+ * title too, not just against the agent type.
+ */
+function sessionSubtitle(ref: SessionRef): string {
+  const place = ref.workspaceName.length > 0 ? ref.workspaceName : ref.repo;
+  const kind = ref.agent.agentType;
+  const title = agentTitle(ref.agent);
+  if (place.length === 0) {
+    return kind === title ? '' : kind;
+  }
+  if (place === title) {
+    return kind === title ? '' : kind;
+  }
+  if (kind.length === 0 || kind === place) {
+    return place;
+  }
+  return place + ' · ' + kind;
+}
+
+function needsState(state: string): boolean {
+  return state === 'blocked' || state === 'permission';
 }
 
 @ComponentV2
@@ -57,79 +124,199 @@ export struct OverviewTab {
 
   @Local fabIn: boolean = false;
   @Local fabPressed: boolean = false;
+  /** Flips once after first layout; every card's opacity/offset animates from it. */
+  @Local appear: boolean = false;
+  @Local pressedKey: string = '';
 
+  /** Agents actually doing something, not every agent on the host. */
   private activeCount(): number {
+    const all = collectSessions(this.rows);
     let n = 0;
-    for (let i = 0; i < this.rows.length; i++) {
-      n += this.rows[i].agents.length;
+    for (let i = 0; i < all.length; i++) {
+      const state = all[i].agent.state;
+      if (state === 'working' || state === 'waiting' || state === 'blocked' || state === 'permission') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private needsYouCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.bots.length; i++) {
+      n += this.bots[i].needsYou;
     }
     return n;
   }
 
   aboutToAppear(): void {
-    setTimeout((): void => { this.fabIn = true; }, 120);
+    setTimeout((): void => { this.appear = true; }, 80);
+    setTimeout((): void => { this.fabIn = true; }, 260);
+  }
+
+  private press(key: string): void {
+    this.pressedKey = key;
+  }
+
+  private release(): void {
+    this.pressedKey = '';
+  }
+
+  private isPressed(key: string): boolean {
+    return this.pressedKey === key;
   }
 
   @Builder
   sectionTitle(title: string, count: number) {
-    Row() {
+    Row({ space: 8 }) {
       Text(title)
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.muted'))
         .layoutWeight(1)
-      Text('' + count)
-        .fontSize(11)
-        .fontColor($r('app.color.faint'))
+      if (count > 0) {
+        Text('' + count)
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+          .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+          .borderRadius(8)
+          .backgroundColor($r('app.color.subtle'))
+      }
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 12, bottom: 4 })
+    .padding({ left: 6, right: 6, top: 14, bottom: 6 })
   }
 
+  /** Summary strip: the three numbers worth knowing at a glance, big enough to read standing. */
+  @Builder
+  summaryCard() {
+    Row() {
+      Column({ space: 2 }) {
+        Text('' + this.rows.length)
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink'))
+        Text('工作区')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Divider()
+        .vertical(true)
+        .height(30)
+        .color($r('app.color.divider'))
+
+      Column({ space: 2 }) {
+        Text('' + this.activeCount())
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.running'))
+        Text('活跃 Agent')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16 })
+
+      Divider()
+        .vertical(true)
+        .height(30)
+        .color($r('app.color.divider'))
+
+      Column({ space: 2 }) {
+        Text('' + this.needsYouCount())
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.needsYouCount() > 0 ? $r('app.color.danger') : $r('app.color.faint'))
+        Text('待你处理')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16 })
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 16, bottom: 16 })
+  }
+
+  /** Bot rows: round face, two lines of its own words, the ask count on the right. */
   @Builder
   botLine(bot: BotRow) {
     Row({ space: 12 }) {
-      BotAvatar({ bot: bot, diameter: 30, surface: $r('app.color.canvas') })
-      Column({ space: 2 }) {
+      BotAvatar({ bot: bot, diameter: 36, surface: $r('app.color.canvas') })
+      Column({ space: 3 }) {
         Text(bot.name.length > 0 ? bot.name : '未命名机器人')
-          .fontSize(15)
+          .fontSize(16)
           .fontWeight(bot.needsYou > 0 ? FontWeight.Bold : FontWeight.Medium)
           .fontColor($r('app.color.ink'))
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(botSubtitle(bot))
-          .fontSize(12)
+          .fontSize(11)
           .fontColor($r('app.color.muted'))
-          .maxLines(1)
+          .lineHeight(15)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      CountBadge({ count: bot.needsYou })
-      Text(relativeTime(bot.lastActivityAt))
-        .fontSize(10)
-        .fontColor($r('app.color.faint'))
+
+      Column({ space: 4 }) {
+        CountBadge({ count: bot.needsYou })
+        Text(relativeTime(bot.lastActivityAt))
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+      }
+      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
-    .constraintSize({ minHeight: 58 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-    .opacity(bot.paused ? 0.6 : 1)
+    .constraintSize({ minHeight: 66 })
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .opacity(bot.paused ? 0.55 : (this.isPressed(bot.id) ? 0.75 : 1))
+    .scale({
+      x: this.isPressed(bot.id) ? PRESS_SCALE : 1,
+      y: this.isPressed(bot.id) ? PRESS_SCALE : 1
+    })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.press(bot.id);
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.release();
+      }
+    })
     .onClick((): void => { this.onOpenBot(bot); })
   }
 
+  /**
+   * Session rows: a tinted bar in the agent's own colour plus a state mark, no face. The bar is
+   * what tells a session apart from a bot at a glance.
+   */
   @Builder
   sessionLine(ref: SessionRef) {
-    Row({ space: 10 }) {
+    Row({ space: 11 }) {
+      Column()
+        .width(3)
+        .height(32)
+        .borderRadius(1.5)
+        .backgroundColor(agentTint(ref.agent))
       StateMark({ state: ref.agent.state, diameter: 9 })
-      Column({ space: 2 }) {
-        Text(ref.agent.title.length > 0 ? ref.agent.title : ref.agent.agentType)
+      Column({ space: 3 }) {
+        Text(agentTitle(ref.agent))
           .fontSize(15)
+          .fontWeight(needsState(ref.agent.state) ? FontWeight.Medium : FontWeight.Normal)
           .fontColor($r('app.color.ink'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(ref.workspaceName)
+        Text(sessionSubtitle(ref))
           .fontSize(11)
           .fontColor($r('app.color.faint'))
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -138,131 +325,126 @@ export struct OverviewTab {
         .fontColor($r('app.color.faint'))
     }
     .width('100%')
-    .constraintSize({ minHeight: 56 })
-    .padding({ left: 18, right: 18, top: 7, bottom: 7 })
+    .constraintSize({ minHeight: 58 })
+    .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+    .opacity(this.isPressed(ref.agent.paneKey) ? 0.75 : 1)
+    .scale({
+      x: this.isPressed(ref.agent.paneKey) ? PRESS_SCALE : 1,
+      y: this.isPressed(ref.agent.paneKey) ? PRESS_SCALE : 1
+    })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.press(ref.agent.paneKey);
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.release();
+      }
+    })
     .onClick((): void => { this.onOpenSession(ref); })
   }
 
+  /** Shortcut row: tinted icon tile and one line of what it opens. A row with no tap does not
+   *  dip under the finger, so a read-only line never pretends to be a button. */
   @Builder
-  computerLine() {
+  shortcutRow(key: string, icon: Resource, tint: ResourceColor, title: string, hint: string,
+    onTap: (() => void) | null, chevron: boolean = true) {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph($r('sys.symbol.pc'))
-          .fontSize(19)
-          .fontColor([$r('app.color.ink_soft')])
+        SymbolGlyph(icon)
+          .fontSize(18)
+          .fontColor([tint])
       }
       .width(34)
       .height(34)
-      .borderRadius(10)
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
+      .borderRadius(11)
+      .backgroundColor($r('app.color.subtle'))
+      .border({ width: 1, color: $r('app.color.card_border') })
+
       Column({ space: 2 }) {
-        Text('本机')
+        Text(title)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.ink'))
-        Text(this.rows.length + ' 个工作区 · ' + this.activeCount() + ' 个活跃')
+          .maxLines(1)
+        Text(hint)
           .fontSize(11)
           .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(13)
-        .fontColor([$r('app.color.faint')])
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 62 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-  }
 
-  @Builder
-  taskLine() {
-    Row({ space: 12 }) {
-      Stack() {
-        Text('☑')
-          .fontSize(17)
-          .fontColor($r('app.color.ink_soft'))
+      if (chevron) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('app.color.faint')])
       }
-      .width(34)
-      .height(34)
-      .borderRadius(10)
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
-      Column({ space: 2 }) {
-        Text('Linear 任务')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-        Text('团队、问题列表、详情与评论')
-          .fontSize(11)
-          .fontColor($r('app.color.muted'))
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(13)
-        .fontColor([$r('app.color.faint')])
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 62 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-    .onClick((): void => { this.onOpenTasks(); })
-  }
-
-  @Builder
-  historyLine() {
-    Row({ space: 12 }) {
-      Stack() {
-        Text('🕘')
-          .fontSize(16)
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(10)
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
-      Column({ space: 2 }) {
-        Text('历史会话')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-        Text('最近会话、全文搜索、接续命令与交接提示词')
-          .fontSize(11)
-          .fontColor($r('app.color.muted'))
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(13)
-        .fontColor([$r('app.color.faint')])
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 62 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-    .onClick((): void => { this.onOpenHistory(); })
-  }
-
-  @Builder
-  newRow() {
-    Row({ space: 10 }) {
-      Stack() {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(16)
-          .fontColor([$r('app.color.on_primary_action')])
-      }
-      .width(30)
-      .height(30)
-      .borderRadius(15)
-      .backgroundColor($r('app.color.primary_action'))
-      Text('新建工作区')
-        .fontSize(15)
-        .fontColor($r('app.color.ink'))
-      Blank()
     }
     .width('100%')
     .constraintSize({ minHeight: 60 })
-    .padding({ left: 18, right: 18 })
+    .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+    .opacity(this.isPressed(key) ? 0.75 : 1)
+    .scale({
+      x: this.isPressed(key) ? PRESS_SCALE : 1,
+      y: this.isPressed(key) ? PRESS_SCALE : 1
+    })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (onTap === null) {
+        return;
+      }
+      if (event.type === TouchType.Down) {
+        this.press(key);
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.release();
+      }
+    })
+    .onClick((): void => {
+      if (onTap !== null) {
+        onTap();
+      }
+    })
+  }
+
+  @Builder
+  cardDivider() {
+    Divider()
+      .color($r('app.color.divider'))
+      .margin({ left: 14, right: 14 })
+  }
+
+  /** The one button on the feed: solid ink, full width, spring press and a short lift on entry. */
+  @Builder
+  newButton() {
+    Row({ space: 10 }) {
+      SymbolGlyph($r('sys.symbol.plus'))
+        .fontSize(16)
+        .fontColor([$r('app.color.on_primary_action')])
+      Text('新建工作区')
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.on_primary_action'))
+    }
+    .width('100%')
+    .height(52)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(17)
+    .backgroundColor($r('app.color.primary_action'))
+    .shadow({ radius: 14, color: $r('app.color.shadow'), offsetY: 6 })
+    .scale({
+      x: (this.isPressed('new') ? 0.97 : 1) * (this.appear ? 1 : 0.94),
+      y: (this.isPressed('new') ? 0.97 : 1) * (this.appear ? 1 : 0.94)
+    })
+    .opacity(this.appear ? 1 : 0)
+    .animation({ duration: 320, delay: this.appear ? 380 : 0, curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.press('new');
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.release();
+      }
+    })
     .onClick((): void => { this.onNewWorkspace(); })
   }
 
@@ -280,33 +462,96 @@ export struct OverviewTab {
           onSettings: this.onSettings
         })
         Scroll() {
-          Column() {
+          Column({ space: 0 }) {
+            // 摘要
+            Column() {
+              this.summaryCard()
+            }
+            .width('100%')
+            .borderRadius(20)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 8 })
+            .opacity(this.appear ? 1 : 0)
+            .translate({ y: this.appear ? 0 : 16 })
+            .animation({ duration: 340, delay: this.appear ? 0 : 0, curve: SPRING_SOFT })
+
+            // 机器人：圆形头像
             if (this.bots.length > 0) {
               this.sectionTitle('机器人', this.bots.length)
-              ForEach(topBots(this.bots), (bot: BotRow): void => {
-                this.botLine(bot);
-              }, (bot: BotRow): string => 'b|' + bot.id + '|' + bot.needsYou)
+              Column() {
+                ForEach(topBots(this.bots), (bot: BotRow, index: number): void => {
+                  if (index > 0) {
+                    this.cardDivider()
+                  }
+                  this.botLine(bot)
+                }, (bot: BotRow): string => 'b|' + bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+              }
+              .width('100%')
+              .borderRadius(20)
+              .backgroundBlurStyle(GLASS_BLUR)
+              .systemMaterial(glassSurface())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .clip(true)
+              .opacity(this.appear ? 1 : 0)
+              .translate({ y: this.appear ? 0 : 16 })
+              .animation({ duration: 340, delay: this.appear ? 60 : 0, curve: SPRING_SOFT })
             }
-            if (activeSessions(this.rows).length > 0) {
-              this.sectionTitle('活跃会话', activeSessions(this.rows).length)
-              ForEach(activeSessions(this.rows), (ref: SessionRef): void => {
-                this.sessionLine(ref);
-              }, (ref: SessionRef): string => 's|' + ref.agent.paneKey)
+
+            // 活跃会话：色条 + 状态点
+            if (feedSessions(this.rows).length > 0) {
+              this.sectionTitle('对话', feedSessions(this.rows).length)
+              Column() {
+                ForEach(feedSessions(this.rows), (ref: SessionRef, index: number): void => {
+                  if (index > 0) {
+                    this.cardDivider()
+                  }
+                  this.sessionLine(ref)
+                }, (ref: SessionRef): string => 's|' + ref.agent.paneKey + '|' + ref.agent.state)
+              }
+              .width('100%')
+              .borderRadius(20)
+              .backgroundBlurStyle(GLASS_BLUR)
+              .systemMaterial(glassSurface())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .clip(true)
+              .opacity(this.appear ? 1 : 0)
+              .translate({ y: this.appear ? 0 : 16 })
+              .animation({ duration: 340, delay: this.appear ? 120 : 0, curve: SPRING_SOFT })
             }
-            this.sectionTitle('电脑', 1)
-            this.computerLine()
-            this.sectionTitle('任务', 1)
-            this.taskLine()
-            this.sectionTitle('历史', 1)
-            this.historyLine()
-            this.newRow()
+
+            // 更多：彩色图标块，和上面两类行明显不同
+            this.sectionTitle('更多', 0)
+            Column() {
+              // Every other shortcut opens a page; this one pointed at nothing and swallowed taps.
+              this.shortcutRow('computer', $r('sys.symbol.pc'), $r('app.color.transitioning'), '电脑与配对',
+                this.rows.length + ' 个工作区 · ' + this.activeCount() + ' 个活跃', this.onSettings, true)
+              this.cardDivider()
+              this.shortcutRow('tasks', $r('sys.symbol.checkmark'), $r('app.color.running'), 'Linear 任务',
+                '团队、问题列表、详情与评论', this.onOpenTasks)
+              this.cardDivider()
+              this.shortcutRow('history', $r('sys.symbol.clock'), $r('app.color.active_dot'), '历史会话',
+                '最近会话、全文搜索、接续与交接', this.onOpenHistory)
+            }
+            .width('100%')
+            .borderRadius(20)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .clip(true)
+            .opacity(this.appear ? 1 : 0)
+            .translate({ y: this.appear ? 0 : 16 })
+            .animation({ duration: 340, delay: this.appear ? 180 : 0, curve: SPRING_SOFT })
+
+            Column() {
+              this.newButton()
+            }
+            .width('100%')
+            .margin({ top: 16 })
           }
           .width('100%')
-          .padding({ bottom: 150 })
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .systemMaterial(glassThin())
-          .margin({ left: 12, right: 12 })
-          .borderRadius(22)
+          .padding({ left: 14, right: 14, bottom: 150 })
         }
         .align(Alignment.Top)
         .width('100%')

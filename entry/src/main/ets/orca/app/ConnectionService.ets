@@ -1,7 +1,7 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { declareClientCapabilities } from './Capabilities';
-import { nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
+import { CONVERSATION_STOP_CAPABILITY, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import {
@@ -577,6 +577,16 @@ export class ConnectionService {
     return caps !== undefined ? caps : [];
   }
 
+  /** The host's advertised capabilities, from its status.get; pages gate newer methods on these. */
+  hostCapabilities(executionHost?: string): string[] {
+    return this.capsOf(executionHost !== undefined ? executionHost : '');
+  }
+
+  /** True when the host takes a Stop naming no turn, so a chat can be stopped from here. */
+  stopsWholeConversation(executionHost?: string): boolean {
+    return this.hostCapabilities(executionHost).indexOf(CONVERSATION_STOP_CAPABILITY) >= 0;
+  }
+
   /** A `upload:<revision>` avatar's PNG bytes, base64; empty when the host has none. */
   async readBotAvatar(botId: string, executionHost?: string): Promise<string> {
     const client = this.requireClient(executionHost);
@@ -598,9 +608,10 @@ export class ConnectionService {
     for (let i = 0; i < terminals.length; i++) {
       const item = terminals[i];
       const info = new TerminalInfo();
-      info.handle = item.handle;
-      info.title = item.title !== undefined && item.title.length > 0 ? item.title : item.handle;
-      info.agent = item.agent !== undefined ? item.agent : '';
+      info.handle = item.handle !== undefined && item.handle !== null ? item.handle : '';
+      info.title = item.title !== undefined && item.title !== null && item.title.length > 0
+        ? item.title : info.handle;
+      info.agent = item.agent !== undefined && item.agent !== null ? item.agent : '';
       info.hostId = hostId;
       out.push(info);
     }
@@ -618,11 +629,11 @@ export class ConnectionService {
     for (let i = 0; i < tabs.length; i++) {
       const tab = tabs[i];
       const info = new AgentSession();
-      info.title = tab.title !== undefined ? tab.title : '';
+      info.title = tab.title !== undefined && tab.title !== null ? tab.title : '';
       info.terminal = tab.terminal !== undefined && tab.terminal !== null ? tab.terminal : '';
       if (tab.type === 'agent-session') {
-        info.agent = tab.agent !== undefined ? tab.agent : '';
-        info.sessionId = tab.sessionId !== undefined ? tab.sessionId : '';
+        info.agent = tab.agent !== undefined && tab.agent !== null ? tab.agent : '';
+        info.sessionId = tab.sessionId !== undefined && tab.sessionId !== null ? tab.sessionId : '';
         info.state = 'structured';
         if (info.agent.length > 0 && info.sessionId.length > 0) {
           out.push(info);
@@ -632,23 +643,29 @@ export class ConnectionService {
       if (tab.type !== 'terminal') {
         continue;
       }
-      const live = tab.agentStatus !== undefined ? tab.agentStatus : undefined;
+      const live = tab.agentStatus !== undefined && tab.agentStatus !== null ? tab.agentStatus : undefined;
       const remembered = tab.nativeChatIdentity;
-      info.agent = live !== undefined && live.agentType !== undefined
-        ? live.agentType
-        : (remembered !== undefined && remembered.agent !== undefined ? remembered.agent : '');
+      // Host rows routinely carry null for absent strings; dereferencing them aborts the whole list.
+      const liveAgent = live !== undefined && live.agentType !== undefined && live.agentType !== null
+        ? live.agentType : '';
+      const rememberedAgent = remembered !== undefined && remembered.agent !== undefined &&
+        remembered.agent !== null ? remembered.agent : '';
+      info.agent = liveAgent.length > 0 ? liveAgent : rememberedAgent;
       if (info.agent.length === 0) {
         continue;
       }
-      if (live !== undefined && live.providerSession !== undefined && live.providerSession.id !== undefined) {
+      if (live !== undefined && live.providerSession !== undefined && live.providerSession !== null &&
+        live.providerSession.id !== undefined && live.providerSession.id !== null) {
         info.sessionId = live.providerSession.id;
-        info.transcriptPath = live.providerSession.transcriptPath !== undefined
-          ? live.providerSession.transcriptPath : '';
-      } else if (remembered !== undefined && remembered.sessionId !== undefined) {
+        info.transcriptPath = live.providerSession.transcriptPath !== undefined &&
+          live.providerSession.transcriptPath !== null ? live.providerSession.transcriptPath : '';
+      } else if (remembered !== undefined && remembered.sessionId !== undefined &&
+        remembered.sessionId !== null) {
         info.sessionId = remembered.sessionId;
-        info.transcriptPath = remembered.transcriptPath !== undefined ? remembered.transcriptPath : '';
+        info.transcriptPath = remembered.transcriptPath !== undefined &&
+          remembered.transcriptPath !== null ? remembered.transcriptPath : '';
       }
-      info.state = live !== undefined && live.state !== undefined ? live.state : '';
+      info.state = live !== undefined && live.state !== undefined && live.state !== null ? live.state : '';
       if (info.sessionId.length > 0) {
         out.push(info);
       }
@@ -680,7 +697,7 @@ export class ConnectionService {
       let text = '';
       for (let j = 0; j < blocks.length; j++) {
         const block = blocks[j];
-        if (block.text !== undefined && block.text.length > 0) {
+        if (block.text !== undefined && block.text !== null && block.text.length > 0) {
           text += (text.length > 0 ? '\n' : '') + block.text;
         }
       }

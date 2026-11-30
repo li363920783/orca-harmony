@@ -1,8 +1,11 @@
-import { curves } from '@kit.ArkUI';
+import { curves, LengthMetrics } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
 import { ChatFrame, ChatMessageView, SendOutcome, sendAgentMessage, subscribeNativeChat, unsubscribeNativeChat } from '../orca/app/chatApi';
-import { closeStructuredSession, StructuredEvent, StructuredItem, subscribeStructuredSession } from '../orca/app/structuredChat';
+import {
+  ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
+  StructuredItem, subscribeStructuredSession
+} from '../orca/app/structuredChat';
 import {
   answerWorkerApproval, closeWorkerApprovals, DECISION_ALLOW, DECISION_DENY,
   subscribeWorkerApprovals, WorkerApprovalInfo, workerApprovalParty
@@ -48,10 +51,16 @@ export struct ChatPage {
   @Local approvalBusy: boolean = false;
   @Local approvalError: string = '';
   @Local approvalExpanded: boolean = false;
-  /** This chat's own agent waiting on a permission prompt; answerable only on the computer. */
+  /** This chat's own agent waiting on a permission prompt, with the answers it offers. */
   @Local structuredApprovalTitle: string = '';
   @Local structuredApprovalDetail: string = '';
   @Local structuredApprovalMuted: string = '';
+  @Local structuredApprovalItemId: string = '';
+  @Local structuredApprovalRevision: number = 0;
+  @Local structuredApprovalOptions: ApprovalOption[] = [];
+  @Local structuredBusy: boolean = false;
+  @Local structuredError: string = '';
+  @Local stopping: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
 
   private scroller: Scroller = new Scroller();
@@ -390,6 +399,9 @@ export struct ChatPage {
     const merged: ChatMessageView[] = [];
     let approvalTitle: string = '';
     let approvalDetail: string = '';
+    let approvalItemId: string = '';
+    let approvalRevision: number = 0;
+    let approvalOptions: ApprovalOption[] = [];
     for (let i = 0; i < this.itemOrder.length; i++) {
       const item = this.items.get(this.itemOrder[i]);
       if (item !== undefined) {
@@ -398,12 +410,60 @@ export struct ChatPage {
         if (item.approvalTitle.length > 0) {
           approvalTitle = item.approvalTitle;
           approvalDetail = item.approvalDetail;
+          approvalItemId = item.id;
+          approvalRevision = item.revision;
+          approvalOptions = item.approvalOptions;
         }
       }
     }
     this.messages = merged;
     this.structuredApprovalTitle = approvalTitle;
     this.structuredApprovalDetail = approvalDetail;
+    this.structuredApprovalItemId = approvalItemId;
+    this.structuredApprovalRevision = approvalRevision;
+    this.structuredApprovalOptions = approvalOptions;
+  }
+
+  private approvalMuteKey(): string {
+    return this.structuredApprovalItemId + ':' + this.structuredApprovalRevision;
+  }
+
+  private async answerStructured(option: ApprovalOption): Promise<void> {
+    if (this.structuredBusy || this.structuredApprovalItemId.length === 0) {
+      return;
+    }
+    this.structuredBusy = true;
+    this.structuredError = '';
+    const outcome = await respondToApproval(this.service.rpcClient(this.executionHost),
+      this.session.sessionId, this.fence, this.structuredApprovalItemId,
+      this.structuredApprovalRevision, option.id, this.executionHost);
+    this.structuredBusy = false;
+    if (!outcome.ok) {
+      this.structuredError = outcome.message;
+      Haptics.soft();
+      return;
+    }
+    Haptics.success();
+    this.refresh();
+  }
+
+  private async stopSession(): Promise<void> {
+    if (this.stopping) {
+      return;
+    }
+    this.stopping = true;
+    this.sendError = '';
+    const outcome = await cancelSession(this.service.rpcClient(this.executionHost),
+      this.session.sessionId, this.fence,
+      this.service.stopsWholeConversation(this.executionHost), this.executionHost);
+    this.stopping = false;
+    if (!outcome.ok) {
+      this.sendError = outcome.message;
+      Haptics.soft();
+      return;
+    }
+    Haptics.success();
+    this.refresh();
   }
 
   private onFrame(frame: ChatFrame): void {
@@ -722,14 +782,14 @@ export struct ChatPage {
     .edgeEffect(EdgeEffect.Spring)
   }
 
-  /** The card above the composer: an answerable worker prompt first, else a read-only one. */
+  /** Above the composer: an answerable worker prompt first, else this chat's own agent prompt. */
   @Builder
   approvalCard() {
     if (this.workerApprovals.length > 0) {
       this.workerApprovalCard(this.workerApprovals[0])
     } else if (this.structuredApprovalTitle.length > 0
-      && this.structuredApprovalTitle !== this.structuredApprovalMuted) {
-      this.readonlyApprovalCard()
+      && this.approvalMuteKey() !== this.structuredApprovalMuted) {
+      this.structuredApprovalCard()
     }
   }
 
@@ -826,9 +886,9 @@ export struct ChatPage {
     .border({ width: 1, color: $r('app.color.notice_warning') })
   }
 
-  /** This chat's own agent prompt: the phone holds no answer method for it, so say where to answer. */
+  /** This chat's own agent prompt: one button per answer the host offers. */
   @Builder
-  readonlyApprovalCard() {
+  structuredApprovalCard() {
     Column({ space: 7 }) {
       Row({ space: 7 }) {
         Text('⚠')
@@ -839,7 +899,7 @@ export struct ChatPage {
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.notice_warning'))
         Blank()
-        Text('只读')
+        Text('待应答')
           .fontSize(10)
           .fontColor($r('app.color.faint'))
       }
@@ -863,18 +923,47 @@ export struct ChatPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
-      Row({ space: 8 }) {
-        Text('本端暂不能代为应答，请到电脑上的 Orca 处理。')
+      if (this.structuredError.length > 0) {
+        Text(this.structuredError)
           .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .layoutWeight(1)
-        Text('知道了')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.ink'))
-          .onClick((): void => { this.structuredApprovalMuted = this.structuredApprovalTitle; })
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
       }
-      .width('100%')
+
+      if (this.structuredApprovalOptions.length > 0) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          ForEach(this.structuredApprovalOptions, (option: ApprovalOption): void => {
+            Button(this.structuredBusy ? '处理中…' : option.label)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(option.intent.indexOf('allow') === 0 ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(option.intent.indexOf('allow') === 0
+                ? $r('app.color.on_primary_action') : $r('app.color.error_text'))
+              .backgroundColor(option.intent.indexOf('allow') === 0
+                ? $r('app.color.primary_action') : $r('app.color.subtle'))
+              .border({ width: option.intent.indexOf('allow') === 0 ? 0 : 1, color: $r('app.color.card_border') })
+              .borderRadius(19)
+              .padding({ left: 18, right: 18 })
+              .enabled(!this.structuredBusy)
+              .opacity(this.structuredBusy ? 0.5 : 1)
+              .onClick((): void => { this.answerStructured(option); })
+          }, (option: ApprovalOption): string => option.id)
+        }
+        .width('100%')
+      } else {
+        Row({ space: 8 }) {
+          Text('这台电脑没有给出可选项，请到电脑上的 Orca 处理。')
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+            .layoutWeight(1)
+          Text('知道了')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+            .onClick((): void => { this.structuredApprovalMuted = this.approvalMuteKey(); })
+        }
+        .width('100%')
+      }
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
@@ -926,6 +1015,30 @@ export struct ChatPage {
         .backgroundColor($r('app.color.raised'))
         .borderRadius(20)
         .border({ width: 1, color: $r('app.color.input_border') })
+
+        if (this.isStructured() && this.session.sessionId.length > 0) {
+          Stack() {
+            if (this.stopping) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color($r('app.color.error_text'))
+            } else {
+              Text('■')
+                .fontSize(15)
+                .fontColor($r('app.color.error_text'))
+            }
+          }
+          .width(42)
+          .height(42)
+          .borderRadius(21)
+          .backgroundColor($r('app.color.subtle'))
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .scale({ x: this.stopping ? 0.94 : 1, y: this.stopping ? 0.94 : 1 })
+          .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
+          .enabled(!this.stopping && this.canType())
+          .onClick((): void => { this.stopSession(); })
+        }
 
         Stack() {
           if (this.sending) {

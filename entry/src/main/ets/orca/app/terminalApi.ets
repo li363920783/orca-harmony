@@ -31,12 +31,15 @@ export async function createTerminal(client: OrcaRpcClient, worktreeId: string,
   params.clientMutationId = 'native-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
   const reply = await client.call<TerminalCreateReply>('terminal.create', params, executionHost);
   const record = reply.result.terminal;
-  if (record === undefined || record.handle === undefined || record.handle.length === 0) {
+  if (record === undefined || record.handle === undefined || record.handle === null ||
+    record.handle.length === 0) {
     throw new Error('主机没有返回终端句柄');
   }
   const out = new CreatedTerminal();
   out.handle = record.handle;
-  out.title = record.title !== undefined && record.title.length > 0 ? record.title : '新终端';
-  out.agent = record.agent !== undefined ? record.agent : '';
+  // The host sends null for untitled terminals; `null.length` used to abort creation here.
+  out.title = record.title !== undefined && record.title !== null && record.title.length > 0
+    ? record.title : '新终端';
+  out.agent = record.agent !== undefined && record.agent !== null ? record.agent : '';
   return out;
 }

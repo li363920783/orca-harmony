@@ -143,7 +143,7 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
     let prose: string = '';
     for (let j = 0; j < blocks.length; j++) {
       const block = blocks[j];
-      if (block.type === 'text' && block.text !== undefined && block.text.length > 0) {
+      if (block.type === 'text' && block.text !== undefined && block.text !== null && block.text.length > 0) {
         prose += (prose.length > 0 ? '\n' : '') + block.text;
       }
     }
@@ -248,7 +248,7 @@ export function unsubscribeNativeChat(client: OrcaRpcClient, subscriptionId: str
 }
 
 /** The send envelope is fenced: read the current lease fence from a status subscription first. */
-function readFence(client: OrcaRpcClient, sessionId: string, executionHost?: string): Promise<number> {
+export function readFence(client: OrcaRpcClient, sessionId: string, executionHost?: string): Promise<number> {
   return new Promise<number>((resolve: (fence: number) => void, reject: (error: Error) => void) => {
     const params = new SessionSubscribeParams();
     params.sessionId = sessionId;
@@ -347,11 +347,11 @@ function canonicalize(value: Object | null): string {
   return out + '}';
 }
 
-function fingerprint(sessionId: string, body: SendBody): string {
+/** Any structured mutation's digest: sha256 over key-sorted {method, sessionId, fields}. */
+export function payloadFingerprint(sessionId: string, method: string, fields: Object): string {
   const input = new FingerprintInput();
   input.sessionId = sessionId;
-  const fields = new SendFields();
-  fields.body = body;
+  input.method = method;
   input.fields = fields;
   const digest = sha256(utf8Encode(canonicalize(input as Object)));
   let hex: string = '';
@@ -362,9 +362,15 @@ function fingerprint(sessionId: string, body: SendBody): string {
   return hex;
 }
 
+function fingerprint(sessionId: string, body: SendBody): string {
+  const fields = new SendFields();
+  fields.body = body;
+  return payloadFingerprint(sessionId, 'agentSession.send', fields);
+}
+
 /** Host format: /^(\d{13})-[0-9a-f]{32}$/ (agent-session-host-authority.ts); anything else is
  *  refused as agent_session_operation_invalid / operationIdInvalid before the send even runs. */
-function newOperationId(): string {
+export function newOperationId(): string {
   let suffix: string = '';
   for (let i = 0; i < 4; i++) {
     let part = Math.floor(Math.random() * 0xffffffff).toString(16);

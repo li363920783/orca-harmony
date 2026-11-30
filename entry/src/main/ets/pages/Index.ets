@@ -4,6 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef } from '../orca/app/WorkspaceModels';
+import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT } from '../orca/ui/Chrome';
@@ -115,6 +116,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.wantConnection = false;
+    stopNotifications(this.service);
     this.service.close();
   }
 
@@ -155,6 +157,7 @@ struct Index {
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
         Haptics.success();
+        startNotifications(this.service, this.getUIContext().getHostContext() as common.UIAbilityContext);
         hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots',
           result.rows.length, result.bots.bots.length);
         this.loadAvatars();
@@ -323,11 +326,17 @@ struct Index {
     this.detailSessions = [];
     this.detailTerminals = [];
     this.detailError = '';
-    this.detailLoading = true;
     this.paths.pushPath({ name: 'workspace' });
+    await this.reloadDetail();
+  }
+
+  /** Re-read the open workspace in place. Pushing from here would stack a second detail page. */
+  private async reloadDetail(): Promise<void> {
+    this.detailLoading = true;
     try {
-      this.detailSessions = await this.service.listSessions(row.id, row.hostId);
-      this.detailTerminals = await this.service.listTerminals(row.id, row.hostId);
+      this.detailSessions = await this.service.listSessions(this.selected.id, this.selected.hostId);
+      this.detailTerminals = await this.service.listTerminals(this.selected.id, this.selected.hostId);
+      this.detailError = '';
     } catch (err) {
       this.detailError = '读取会话失败：' + (err instanceof Error ? err.message : '未知错误');
     }
@@ -454,6 +463,7 @@ struct Index {
   private async disconnect(clearSaved: boolean): Promise<void> {
     Haptics.soft();
     this.wantConnection = false;
+    stopNotifications(this.service);
     this.service.close();
     if (clearSaved && this.store !== undefined) {
       await this.store.clear();
@@ -517,7 +527,7 @@ struct Index {
             service: this.service,
             onOpenTerminal: (terminal: TerminalInfo): void => { this.openTerminal(terminal); },
             onOpenChat: (session: AgentSession): void => { this.openChat(session); },
-            onRefresh: (): void => { this.openWorkspace(this.selected); },
+            onRefresh: (): void => { this.reloadDetail(); },
             onOpenFiles: (): void => { this.openFiles(); },
             onOpenSourceControl: (): void => { this.openSourceControl(); },
             onDelete: (): void => { this.deleteSelected(); },

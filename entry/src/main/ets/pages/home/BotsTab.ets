@@ -1,5 +1,4 @@
 /** Bot tab: one 64pt row per bot — face, name, specialty line, needs-you count, relative age. */
-import { curves } from '@kit.ArkUI';
 import { BotRow, botSubtitle, relativeTime } from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
@@ -58,6 +57,12 @@ export struct BotsTab {
   @Param topInset: number = 0;
 
   @Local pressedId: string = '';
+  /** Flips once after first layout so the card lifts into place instead of snapping. */
+  @Local appear: boolean = false;
+
+  aboutToAppear(): void {
+    setTimeout((): void => { this.appear = true; }, 80);
+  }
 
   /** Segment head, drawn only when the list spans more than one computer. */
   @Builder
@@ -179,12 +184,14 @@ export struct BotsTab {
           startMargin: 62,
           endMargin: 18
         })
-        .padding({ bottom: 120 })
+        .padding({ bottom: 150 })
         .backgroundBlurStyle(GLASS_BLUR_THIN)
         .systemMaterial(glassThin())
         .margin({ left: 12, right: 12, bottom: 8 })
         .borderRadius(22)
-        .animation({ curve: curves.springMotion(0.5, 0.85) })
+        .opacity(this.appear ? 1 : 0)
+        .translate({ y: this.appear ? 0 : 14 })
+        .animation({ duration: 320, curve: SPRING_SOFT })
       }
     }
     .width('100%')

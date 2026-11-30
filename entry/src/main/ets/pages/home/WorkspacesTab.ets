@@ -1,5 +1,4 @@
 /** Workspaces tab: project headers (sticky, collapsible) and indented workspace rows with children. */
-import { curves } from '@kit.ArkUI';
 import { ProjectGroup, groupProjects, relativeTime, rowSubtitle, rowTitle, shortBranch, WorkspaceRow } from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -47,6 +46,12 @@ function rightLabel(row: WorkspaceRow): string {
   return branch.length > 0 ? branch : pathTail(row.path);
 }
 
+/** Under-title line that never repeats the right-hand label; empty means draw no second line. */
+function rowSubtitleUnder(row: WorkspaceRow): string {
+  const sub: string = rowSubtitle(row);
+  return sub === rightLabel(row) ? '' : sub;
+}
+
 @ComponentV2
 export struct WorkspacesTab {
   @Param rows: WorkspaceRow[] = [];
@@ -63,6 +68,12 @@ export struct WorkspacesTab {
   @Local collapsed: string[] = [];
   @Local expanded: string[] = [];
   @Local pressedId: string = '';
+  /** Flips once after first layout so the card lifts into place instead of snapping. */
+  @Local appear: boolean = false;
+
+  aboutToAppear(): void {
+    setTimeout((): void => { this.appear = true; }, 80);
+  }
 
   private isCollapsed(repo: string): boolean {
     return this.collapsed.indexOf(repo) >= 0;
@@ -127,25 +138,35 @@ export struct WorkspacesTab {
         ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
         .fontSize(12)
         .fontColor([$r('app.color.faint')])
-      SymbolGlyph($r('sys.symbol.folder_fill'))
-        .fontSize(14)
-        .fontColor([$r('app.color.active_dot')])
+      // Project mark: a tinted tile, so a project never reads as just another row.
+      Stack() {
+        SymbolGlyph($r('sys.symbol.folder_fill'))
+          .fontSize(12)
+          .fontColor([$r('app.color.session_accent_text')])
+      }
+      .width(22)
+      .height(22)
+      .borderRadius(7)
+      .backgroundColor('#1A18866A')
       Text(group.repo)
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.ink_soft'))
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text('' + (group.rows.length + group.children.length))
         .fontSize(10)
-        .fontColor($r('app.color.faint'))
+        .fontColor($r('app.color.session_accent_text'))
+        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        .borderRadius(8)
+        .backgroundColor('#1A18866A')
     }
     .width('100%')
-    .height(36)
-    .padding({ left: 10, right: 14 })
-    .margin({ left: 4, right: 4, top: 2 })
-    .borderRadius(12)
+    .height(38)
+    .padding({ left: 10, right: 12 })
+    .margin({ left: 4, right: 4, top: 4 })
+    .borderRadius(13)
     .backgroundColor($r('app.color.subtle'))
     .onClick((): void => { this.toggleCollapsed(group.repo); })
   }
@@ -192,6 +213,7 @@ export struct WorkspacesTab {
           .borderRadius(1)
       }
       // Square tray, never a circle: workspaces stay square icons next to round bot faces.
+      // The tray is tinted by live state, so two rows in the same project never look alike.
       Stack() {
         Stack() {
           if (row.workspaceKind === 'folder-workspace') {
@@ -222,14 +244,6 @@ export struct WorkspacesTab {
             SymbolGlyph($r('sys.symbol.arrow_up_right'))
               .fontSize(11)
               .fontColor([$r('app.color.faint')])
-          }
-          if (row.repo.length > 0) {
-            Text(row.repo)
-              .fontSize(10)
-              .fontColor($r('app.color.ink_soft'))
-              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-              .backgroundColor($r('app.color.subtle'))
-              .borderRadius(6)
           }
           Text(rowTitle(row))
             .fontSize(15)
@@ -272,7 +286,7 @@ export struct WorkspacesTab {
               .fontSize(10)
               .fontColor($r('app.color.muted'))
           }
-          Text(rowSubtitle(row))
+          Text(rowSubtitleUnder(row))
             .fontSize(11)
             .fontColor($r('app.color.muted'))
             .maxLines(1)
@@ -446,12 +460,14 @@ export struct WorkspacesTab {
       .edgeEffect(EdgeEffect.Spring)
         .onScroll((offset: number): void => { this.onScrollY(offset); })
       .sticky(StickyStyle.Header)
-      .padding({ bottom: 120 })
+      .padding({ bottom: 150 })
       .margin({ left: 12, right: 12 })
       .borderRadius(22)
       .backgroundBlurStyle(GLASS_BLUR_THIN)
       .systemMaterial(glassThin())
-      .animation({ curve: curves.springMotion(0.5, 0.85) })
+      .opacity(this.appear ? 1 : 0)
+      .translate({ y: this.appear ? 0 : 14 })
+      .animation({ duration: 320, curve: SPRING_SOFT })
     }
     .width('100%')
     .height('100%')

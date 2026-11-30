@@ -226,10 +226,10 @@ export struct SettingsPage {
             Divider()
               .color($r('app.color.divider'))
               .margin({ top: 4 })
-            if (this.automationCount > 0) {
-              this.entryRow('自动化', this.automationCount + ' 个任务 · 定时、事件与一次性',
-                this.onOpenAutomations)
-            }
+            // The entry stays visible even at 0 tasks: hiding it made automations look absent.
+            this.entryRow('自动化',
+              this.automationCount > 0 ? this.automationCount + ' 个任务 · 定时、事件与一次性' : '定时、事件与一次性任务',
+              this.onOpenAutomations)
             this.entryRow('MCP 服务器', '命令、URL、Agent 开关与登录状态', this.onOpenMcp)
           }
           .width('100%')
@@ -409,7 +409,7 @@ export struct SettingsPage {
             Divider().color($r('app.color.divider'))
             this.toggleRow('任务完成时提醒', 'Agent 会话或任务完成时推送', this.prefs.notifyTasksDone,
               this.prefs.notifyEnabled, (on: boolean): void => { this.setNotifyTasksDone(on); })
-            Text('偏好保存在本机。提醒需桌面端在线，由桌面端推送；本客户端不接入系统通知渠道。')
+            Text('偏好保存在本机。开关只在已连接时生效，事件由桌面端推来，走后进系统通知中心。')
               .fontSize(this.fs(10))
               .fontColor($r('app.color.faint'))
               .width('100%')

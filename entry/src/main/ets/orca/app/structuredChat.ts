@@ -1,5 +1,14 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { toMessageViews, ChatMessageView, WireBlock, WireMessage } from './chatApi';
+import {
+  newOperationId,
+  payloadFingerprint,
+  readFence,
+  toMessageViews,
+  ChatMessageView,
+  SendOutcome,
+  WireBlock,
+  WireMessage
+} from './chatApi';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 
 // Structured agent sessions over agentSession.hold + agentSession.subscribe.
@@ -9,6 +18,20 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 const SNAPSHOT_TIMEOUT_MS: number = 10000;
 
+/** Only a host that takes a Stop naming no turn can cancel a chat whose turn this client cannot see. */
+export const CONVERSATION_STOP_CAPABILITY: string = 'agent-session.conversation-stop.v1';
+
+/** One answer offered on an approval card. */
+export class ApprovalOption {
+  id: string = '';
+  label: string = '';
+  description: string = '';
+  /** A block to compare before choosing; rendered as plain monospace text. */
+  preview: string = '';
+  /** allow_once / allow_always / reject_once / reject_always; empty for a non-granting option. */
+  intent: string = '';
+}
+
 export class StructuredItem {
   id: string = '';
   revision: number = 0;
@@ -16,6 +39,7 @@ export class StructuredItem {
   /** The pending approval this item holds, empty for every other item and once it is resolved. */
   approvalTitle: string = '';
   approvalDetail: string = '';
+  approvalOptions: ApprovalOption[] = [];
 }
 
 export class StructuredEvent {
@@ -40,6 +64,14 @@ interface WireResolution {
   state?: string;
 }
 
+interface WireOption {
+  id?: string;
+  label?: string;
+  description?: string;
+  preview?: string;
+  intent?: string;
+}
+
 interface WireJournalBody {
   kind?: string;
   role?: string;
@@ -53,6 +85,7 @@ interface WireJournalBody {
   question?: string;
   description?: string;
   detail?: string | null;
+  options?: WireOption[];
   resolution?: WireResolution;
 }
 
@@ -146,10 +179,11 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
   return views;
 }
 
-/** The pending approval's title and detail; empty for every other body and once resolved. */
+/** The pending approval's title, detail and answers; empty for every other body and once resolved. */
 class PendingApproval {
   title: string = '';
   detail: string = '';
+  options: ApprovalOption[] = [];
 }
 
 function pendingApprovalOf(body: WireJournalBody | undefined): PendingApproval {
@@ -166,6 +200,20 @@ function pendingApprovalOf(body: WireJournalBody | undefined): PendingApproval {
     out.detail = body.detail;
   } else if (body.description !== undefined) {
     out.detail = body.description;
+  }
+  const wire = body.options !== undefined ? body.options : [];
+  for (let i = 0; i < wire.length; i++) {
+    const option = wire[i];
+    if (option.id === undefined || option.id.length === 0) {
+      continue;
+    }
+    const target = new ApprovalOption();
+    target.id = option.id;
+    target.label = option.label !== undefined && option.label.length > 0 ? option.label : option.id;
+    target.description = option.description !== undefined ? option.description : '';
+    target.preview = option.preview !== undefined ? option.preview : '';
+    target.intent = option.intent !== undefined ? option.intent : '';
+    out.options.push(target);
   }
   return out;
 }
@@ -199,6 +247,7 @@ function toStructuredEvent(payload: Object | undefined): StructuredEvent {
     const pending = pendingApprovalOf(source.body);
     entry.approvalTitle = pending.title;
     entry.approvalDetail = pending.detail;
+    entry.approvalOptions = pending.options;
     event.items.push(entry);
   }
   if (event.type === 'error' && wire.message !== undefined) {
@@ -308,4 +357,138 @@ export function closeStructuredSession(client: OrcaRpcClient, sessionId: string,
     return;
   }
   closeStream(client, sessionId, streamId, executionHost);
+}
+
+class MutationEnvelope {
+  sessionId: string = '';
+  clientOperationId: string = '';
+  expectedRuntimeFence: number = 0;
+  payloadFingerprint: string = '';
+}
+
+class CancelFields {
+}
+
+class CancelParams {
+  envelope: MutationEnvelope = new MutationEnvelope();
+}
+
+class RespondFields {
+  itemId: string = '';
+  expectedRevision: number = 0;
+  optionId: string = '';
+}
+
+class RespondParams {
+  envelope: MutationEnvelope = new MutationEnvelope();
+  itemId: string = '';
+  expectedRevision: number = 0;
+  optionId: string = '';
+}
+
+interface MutationReply {
+  ok?: boolean;
+  replayed?: boolean;
+  refusal?: Object;
+  value?: Object;
+}
+
+function envelopeOf(sessionId: string, fence: number, method: string, fields: Object): MutationEnvelope {
+  const envelope = new MutationEnvelope();
+  envelope.sessionId = sessionId;
+  envelope.clientOperationId = newOperationId();
+  envelope.expectedRuntimeFence = fence;
+  envelope.payloadFingerprint = payloadFingerprint(sessionId, method, fields);
+  return envelope;
+}
+
+/** A refusal's own words, else the fallback; the host writes refusals for a person to read. */
+function refusalText(refusal: Object | undefined, fallback: string): string {
+  if (refusal === undefined) {
+    return fallback;
+  }
+  const record = refusal as Record<string, Object>;
+  const message = record['message'];
+  return typeof message === 'string' && (message as string).length > 0 ? message as string : fallback;
+}
+
+/**
+ * Stop what this conversation has in flight. `stopsWholeConversation` is the host's
+ * agent-session.conversation-stop.v1: without it the host needs a turnId this client cannot see,
+ * so the press is refused here instead of being sent as a no-op.
+ */
+export async function cancelSession(client: OrcaRpcClient, sessionId: string, fence: number,
+  stopsWholeConversation: boolean, executionHost?: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  if (!stopsWholeConversation) {
+    outcome.message = '这台电脑的版本不支持从这里停止，请在电脑上操作';
+    return outcome;
+  }
+  let usableFence: number = fence;
+  if (usableFence <= 0) {
+    try {
+      usableFence = await readFence(client, sessionId, executionHost);
+    } catch (err) {
+      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      return outcome;
+    }
+  }
+  const params = new CancelParams();
+  params.envelope = envelopeOf(sessionId, usableFence, 'agentSession.cancel', new CancelFields());
+  try {
+    const reply = await client.call<MutationReply>('agentSession.cancel', params, executionHost);
+    if (reply.result.ok === true) {
+      outcome.ok = true;
+      hilog.info(DOMAIN, TAG, 'agentSession.cancel ok session=%{public}s', sessionId);
+      return outcome;
+    }
+    outcome.message = refusalText(reply.result.refusal, '停止被拒绝');
+    hilog.warn(DOMAIN, TAG, 'agentSession.cancel refused: %{public}s', outcome.message);
+    return outcome;
+  } catch (err) {
+    // Never claim it did not run; the caller re-reads the transcript to find out.
+    outcome.message = err instanceof Error ? err.message : '停止结果未知，请查看会话';
+    hilog.error(DOMAIN, TAG, 'agentSession.cancel failed: %{public}s', outcome.message);
+    return outcome;
+  }
+}
+
+/** Answer this chat's own agent; a stale `expectedRevision` is refused by the host, not retried here. */
+export async function respondToApproval(client: OrcaRpcClient, sessionId: string, fence: number,
+  itemId: string, expectedRevision: number, optionId: string,
+  executionHost?: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  let usableFence: number = fence;
+  if (usableFence <= 0) {
+    try {
+      usableFence = await readFence(client, sessionId, executionHost);
+    } catch (err) {
+      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      return outcome;
+    }
+  }
+  const fields = new RespondFields();
+  fields.itemId = itemId;
+  fields.expectedRevision = expectedRevision;
+  fields.optionId = optionId;
+  const params = new RespondParams();
+  params.envelope = envelopeOf(sessionId, usableFence, 'agentSession.respondTo:approval', fields);
+  params.itemId = fields.itemId;
+  params.expectedRevision = fields.expectedRevision;
+  params.optionId = fields.optionId;
+  try {
+    const reply = await client.call<MutationReply>('agentSession.respondToApproval', params, executionHost);
+    if (reply.result.ok === true) {
+      outcome.ok = true;
+      hilog.info(DOMAIN, TAG, 'respondToApproval ok item=%{public}s option=%{public}s', itemId, optionId);
+      return outcome;
+    }
+    outcome.message = refusalText(reply.result.refusal, '应答被拒绝');
+    hilog.warn(DOMAIN, TAG, 'respondToApproval refused: %{public}s', outcome.message);
+    return outcome;
+  } catch (err) {
+    outcome.message = err instanceof Error ? err.message : '应答结果未知，请查看会话';
+    hilog.error(DOMAIN, TAG, 'respondToApproval failed: %{public}s', outcome.message);
+    return outcome;
+  }
 }
