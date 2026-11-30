@@ -6,7 +6,7 @@ import {
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
-import { searchFilePaths } from '../orca/app/filesApi';
+import { filterFilePaths, listWorkspaceFilePaths } from '../orca/app/filesApi';
 import {
   ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
   StructuredItem, subscribeStructuredSession
@@ -97,6 +97,8 @@ export struct ChatPage {
   @Local menuIds: string[] = [];
   @Local menuTitles: string[] = [];
   @Local menuSubtitles: string[] = [];
+  /** Cleaned workspace inventory behind the `@` sheet; queries filter it locally. */
+  @Local filePaths: string[] = [];
   @Local models: ModelChoice[] = [];
   @Local modelId: string = '';
   @Local modelLabel: string = '';
@@ -112,7 +114,6 @@ export struct ChatPage {
   private items: Map<string, StructuredItem> = new Map();
   private tabStreamId: string = '';
   private fileSearchSeq: number = 0;
-  private fileSearchTimer: number = -1;
 
   aboutToAppear(): void {
     this.load();
@@ -124,10 +125,6 @@ export struct ChatPage {
     this.closeStream();
     this.closeApprovals();
     this.closeTabs();
-    if (this.fileSearchTimer >= 0) {
-      clearTimeout(this.fileSearchTimer);
-      this.fileSearchTimer = -1;
-    }
   }
 
   private isStructured(): boolean {
@@ -250,6 +247,23 @@ export struct ChatPage {
 
   // ---- workspace tab strip ----
 
+  private hasTerminalTab(): boolean {
+    for (let i = 0; i < this.tabs.length; i++) {
+      if (this.tabs[i].type === 'terminal') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The strip earns its space once there is a terminal to reach: a lone terminal tab, or any
+   * second tab. Only an agent-only workspace keeps the old header and gets a `终端` entry.
+   */
+  private showsTabs(): boolean {
+    return this.tabs.length > 1 || this.hasTerminalTab();
+  }
+
   private applyTabs(tabs: SessionTab[], activeId: string = ''): void {
     this.tabs = tabs;
     let active = activeId;
@@ -358,10 +372,6 @@ export struct ChatPage {
     this.menuTitles = [];
     this.menuSubtitles = [];
     this.fileSearchSeq++;
-    if (this.fileSearchTimer >= 0) {
-      clearTimeout(this.fileSearchTimer);
-      this.fileSearchTimer = -1;
-    }
   }
 
   private menuTitle(): string {
@@ -423,47 +433,52 @@ export struct ChatPage {
       return;
     }
     Haptics.soft();
-    this.loadFilePaths('');
+    this.loadFilePaths();
   }
 
-  private loadFilePaths(query: string): void {
+  private async loadFilePaths(): Promise<void> {
     const seq = ++this.fileSearchSeq;
     this.menuBusy = true;
     this.menuMessage = '';
-    searchFilePaths(this.service.rpcClient(this.executionHost), this.worktreeId, query, 20,
-      this.executionHost).then((paths: string[]): void => {
+    try {
+      const paths = await listWorkspaceFilePaths(this.service.rpcClient(this.executionHost),
+        this.worktreeId, this.executionHost);
+      if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
+        return;
+      }
+      this.filePaths = paths;
+      this.menuBusy = false;
+      this.showFileMatches();
+    } catch (err) {
       if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
         return;
       }
       this.menuBusy = false;
-      this.menuIds = paths;
-      this.menuTitles = paths;
-      const subtitles: string[] = [];
-      for (let i = 0; i < paths.length; i++) {
-        subtitles.push('');
-      }
-      this.menuSubtitles = subtitles;
-      if (paths.length === 0) {
-        this.menuMessage = query.length > 0 ? '没有匹配的文件' : '工作区里没有可引用的文件';
-      }
-    }, (err: Error): void => {
-      if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
-        return;
-      }
-      this.menuBusy = false;
-      this.menuMessage = '搜索失败：' + err.message;
-    });
+      this.menuMessage = '读取文件列表失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+  }
+
+  /** The inventory already drops build noise and leads with source; the query narrows it. */
+  private showFileMatches(): void {
+    const paths = filterFilePaths(this.filePaths, this.menuQuery, 20);
+    const subtitles: string[] = [];
+    for (let i = 0; i < paths.length; i++) {
+      subtitles.push('');
+    }
+    this.menuIds = paths;
+    this.menuTitles = paths;
+    this.menuSubtitles = subtitles;
+    if (paths.length === 0 && !this.menuBusy) {
+      this.menuMessage = this.menuQuery.trim().length > 0
+        ? '没有匹配的文件' : '工作区里没有可引用的文件';
+    } else if (paths.length > 0) {
+      this.menuMessage = '';
+    }
   }
 
   private onFileQuery(value: string): void {
     this.menuQuery = value;
-    if (this.fileSearchTimer >= 0) {
-      clearTimeout(this.fileSearchTimer);
-    }
-    this.fileSearchTimer = setTimeout((): void => {
-      this.fileSearchTimer = -1;
-      this.loadFilePaths(value);
-    }, 180);
+    this.showFileMatches();
   }
 
   private async openCommandsMenu(): Promise<void> {
@@ -1064,6 +1079,19 @@ export struct ChatPage {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
 
+      if (this.tabs.length > 0 && !this.showsTabs()) {
+        Text('终端')
+          .fontSize(11)
+          .fontColor($r('app.color.ink_soft'))
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(14)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .enabled(!this.tabBusy)
+          .onClick((): void => { this.createTab(); })
+      }
+
       IconButton({
         icon: $r('sys.symbol.arrow_clockwise'),
         label: '刷新',
@@ -1617,7 +1645,7 @@ export struct ChatPage {
     Column() {
       this.header()
 
-      if (this.tabs.length > 1) {
+      if (this.showsTabs()) {
         Column() {
           SessionTabsBar({
             tabs: this.tabs,

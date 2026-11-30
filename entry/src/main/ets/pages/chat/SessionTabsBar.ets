@@ -56,7 +56,7 @@ export struct SessionTabsBar {
     .height(TAB_HEIGHT)
     .padding({ left: 10, right: 10 })
     .borderRadius(16)
-    .backgroundColor(this.isActive(tab) ? $r('app.color.primary_action') : Color.Transparent)
+    .backgroundColor(this.isActive(tab) ? $r('app.color.ink') : Color.Transparent)
     .backgroundBlurStyle(this.isActive(tab) ? BlurStyle.NONE : GLASS_BLUR_THIN)
     .systemMaterial(this.isActive(tab) ? undefined : glassThin())
     .border({ width: this.isActive(tab) ? 0 : 1, color: $r('app.color.card_border') })

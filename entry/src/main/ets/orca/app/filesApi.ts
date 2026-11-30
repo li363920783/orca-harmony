@@ -258,53 +258,104 @@ export async function readImagePreview(client: OrcaRpcClient, worktreeId: string
   return image;
 }
 
-class PathSearchParams {
-  worktree: string = '';
-  query: string = '';
-  limit: number = 20;
+/** Directories a file picker should never offer: build output, dependencies, VCS metadata. */
+const SKIP_SEGMENTS: string[] = ['.git', '.hvigor', 'build', 'node_modules', 'oh_modules', '.idea', '.ohpm'];
+/** Source files first; the composer's `@` list should lead with code, not config. */
+const SOURCE_RANK: string[] = ['ets', 'ts', 'tsx', 'js', 'json', 'md', 'css', 'html'];
+const OTHER_RANK: number = SOURCE_RANK.length;
+/** The host caps `files.list` around 5000 rows; keep the picker's inventory under that. */
+const INVENTORY_LIMIT: number = 5000;
+
+function pathSegments(path: string): string[] {
+  return path.split('/');
 }
 
-interface PathSearchReply {
-  files?: LegacyFileRow[];
+/** True for hidden entries (`.gitignore`) and build/dependency directories at any depth. */
+function isNoisePath(path: string): boolean {
+  const segments = pathSegments(path);
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (segment.length === 0) {
+      continue;
+    }
+    if (segment.charAt(0) === '.') {
+      return true;
+    }
+    if (SKIP_SEGMENTS.indexOf(segment) >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extensionRank(path: string): number {
+  const slash = path.lastIndexOf('/');
+  const name = slash >= 0 ? path.substring(slash + 1) : path;
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) {
+    return OTHER_RANK;
+  }
+  const rank = SOURCE_RANK.indexOf(name.substring(dot + 1).toLowerCase());
+  return rank >= 0 ? rank : OTHER_RANK;
+}
+
+/** Drops build noise, then source extensions first and shallower paths before deeper ones. */
+function cleanPaths(paths: string[], limit: number): string[] {
+  const kept: string[] = [];
+  const seen: string[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i];
+    if (path.length === 0 || isNoisePath(path) || seen.indexOf(path) >= 0) {
+      continue;
+    }
+    seen.push(path);
+    kept.push(path);
+  }
+  kept.sort((a: string, b: string): number => {
+    const byRank = extensionRank(a) - extensionRank(b);
+    if (byRank !== 0) {
+      return byRank;
+    }
+    const depth = pathSegments(a).length - pathSegments(b).length;
+    if (depth !== 0) {
+      return depth;
+    }
+    return a.localeCompare(b);
+  });
+  return kept.length > limit ? kept.slice(0, limit) : kept;
 }
 
 /**
- * Workspace-relative paths for the composer's `@` menu. `files.searchPaths` ranks them on the
- * host; an older host only answers the flat `files.list`, which this filters itself.
+ * The whole workspace's paths for the composer's `@` menu, hidden/build noise already dropped and
+ * source extensions first. The host's `files.searchPaths` ranks its own capped slice alphabetically,
+ * so an empty query leads with `AppScope/…` and `.hvigor`; one inventory read ranks locally instead.
  */
-export async function searchFilePaths(client: OrcaRpcClient, worktreeId: string,
-  query: string, limit: number, executionHost?: string): Promise<string[]> {
-  const params = new PathSearchParams();
+export async function listWorkspaceFilePaths(client: OrcaRpcClient, worktreeId: string,
+  executionHost?: string): Promise<string[]> {
+  const params = new WorktreeOnlyParams();
   params.worktree = 'id:' + worktreeId;
-  params.query = query;
-  params.limit = limit;
-  try {
-    const reply = await client.call<PathSearchReply>('files.searchPaths', params, executionHost);
-    const files = reply.result.files !== undefined ? reply.result.files : [];
-    const out: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const path = files[i].relativePath !== undefined ? files[i].relativePath : '';
-      if (path.length > 0) {
-        out.push(path);
-      }
-    }
-    return out;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'unknown';
-    if (!isMethodMissing(message)) {
-      throw new Error(message);
+  const reply = await client.call<LegacyListReply>('files.list', params, executionHost);
+  const files = reply.result.files !== undefined ? reply.result.files : [];
+  const raw: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const path = files[i].relativePath !== undefined ? files[i].relativePath : '';
+    if (path.length > 0) {
+      raw.push(path);
     }
   }
-  const legacy = new WorktreeOnlyParams();
-  legacy.worktree = 'id:' + worktreeId;
-  const reply = await client.call<LegacyListReply>('files.list', legacy, executionHost);
-  const files = reply.result.files !== undefined ? reply.result.files : [];
+  return cleanPaths(raw, INVENTORY_LIMIT);
+}
+
+/** Case-insensitive substring match over the cleaned inventory, keeping its source-first order. */
+export function filterFilePaths(paths: string[], query: string, limit: number): string[] {
   const needle = query.trim().toLowerCase();
+  if (needle.length === 0) {
+    return paths.length > limit ? paths.slice(0, limit) : paths;
+  }
   const out: string[] = [];
-  for (let i = 0; i < files.length && out.length < limit; i++) {
-    const path = files[i].relativePath !== undefined ? files[i].relativePath : '';
-    if (path.length > 0 && (needle.length === 0 || path.toLowerCase().indexOf(needle) >= 0)) {
-      out.push(path);
+  for (let i = 0; i < paths.length && out.length < limit; i++) {
+    if (paths[i].toLowerCase().indexOf(needle) >= 0) {
+      out.push(paths[i]);
     }
   }
   return out;
