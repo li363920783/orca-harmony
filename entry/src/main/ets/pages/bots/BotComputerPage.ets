@@ -6,6 +6,7 @@ import { BotConfig, OrcaAccountInfo, readBot, readOrcaAccount } from '../../orca
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 @ComponentV2
 export struct BotComputerPage {
@@ -41,7 +42,7 @@ export struct BotComputerPage {
       this.config = config === null ? undefined : config;
       this.account = await readOrcaAccount(this.service, this.hostId);
     } catch (err) {
-      this.errorText = '读取电脑信息失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取电脑信息失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -75,7 +76,7 @@ export struct BotComputerPage {
         this.errorText = '复制失败：' + err.message;
       });
     } catch (err) {
-      this.errorText = '复制失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '复制失败：' + hostErrorText(err);
     }
   }
 

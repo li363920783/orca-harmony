@@ -7,6 +7,7 @@ import { STALE_DAY_CHOICES, saveStaleDays, staleDayLabel } from '../../orca/app/
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 const STALE_ALL_CHOICES: string[] = ['3', '5', '7', '14', 'never'];
 
@@ -49,7 +50,7 @@ export struct BotStalePage {
         this.stale = config.itemsStale;
       }
     } catch (err) {
-      this.errorText = '读取陈旧天数失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取陈旧天数失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -74,7 +75,7 @@ export struct BotStalePage {
       await saveStaleDays(this.service, this.hostId, this.bot.id, value);
       this.notice = '已保存';
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.stale = previous;
       this.errorText = '保存失败：' + reason;
       promptAction.showToast({ message: '保存失败：' + reason });

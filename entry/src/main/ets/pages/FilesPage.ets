@@ -11,6 +11,7 @@ import {
   formatSize, formatTime, iconOf, KIND_BINARY, KIND_DIRECTORY, kindLabel, pathAtSegments, SORT_NAME,
   SORT_SIZE, SORT_TIME, visibleEntries
 } from './FileTypes';
+import { hostErrorText } from '../orca/app/hostErrors';
 
 // Imported by Index.ets (destination 'files'). Reads through ConnectionService.rpcClient() + filesApi.
 // No wire schema is added here: files.readDir replies {entries[{name,isDirectory,isSymlink}],total,hasMore}.
@@ -72,7 +73,7 @@ export struct FilesPage {
       await this.enrichMissing(listing.entries);
       this.entries = listing.entries.slice();
     } catch (err) {
-      this.errorText = '读取目录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取目录失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'files.readDir failed for %{public}s', path);
     }
     this.loading = false;
@@ -163,7 +164,7 @@ export struct FilesPage {
       }
       this.copyText(text.content, '内容');
     } catch (err) {
-      this.toast('读取内容失败：' + (err instanceof Error ? err.message : '未知错误'));
+      this.toast('读取内容失败：' + hostErrorText(err));
     }
   }
 

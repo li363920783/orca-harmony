@@ -9,6 +9,7 @@ import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
 import { StateMark } from '../orca/ui/StatusDot';
 import { relativeTimeOf } from './FileTypes';
+import { hostErrorText } from '../orca/app/hostErrors';
 
 @ComponentV2
 export struct WorkspaceDetail {
@@ -118,7 +119,7 @@ export struct WorkspaceDetail {
       this.toast('已重命名为 ' + name);
       this.onRefresh();
     } catch (err) {
-      this.actionError = '重命名失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.actionError = '重命名失败：' + hostErrorText(err);
     }
     this.renaming = false;
   }
@@ -144,7 +145,7 @@ export struct WorkspaceDetail {
       this.onOpenTerminal(terminal);
       this.onRefresh();
     } catch (err) {
-      this.actionError = '开新会话失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.actionError = '开新会话失败：' + hostErrorText(err);
     }
     this.creating = false;
   }

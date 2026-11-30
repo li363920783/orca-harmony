@@ -6,6 +6,7 @@ import {
   GROUP_EVENT, GROUP_ONCE, GROUP_SCHEDULED, createAutomation, deleteAutomation, formatClock,
   readBotChoices, scheduleText, updateAutomation
 } from '../../orca/app/automationApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
@@ -328,7 +329,7 @@ export struct AutomationEditorPage {
       promptAction.showToast({ message: '已保存' });
       this.onSaved();
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -397,7 +398,7 @@ export struct AutomationEditorPage {
       promptAction.showToast({ message: '已删除' });
       this.onDeleted();
     } catch (err) {
-      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除失败：' + hostErrorText(err);
     }
   }
 

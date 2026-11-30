@@ -9,6 +9,7 @@ import {
   ActivityRow, AutomationRow, BotActivityView, UpNextItem, activityStateLabel,
   dismissBotSuggestion, markBotUpNextSeen, readBotActivity, startBotSuggestion
 } from '../../orca/app/botActivityApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
@@ -51,7 +52,7 @@ export struct BotActivityPage {
           (): void => {});
       }
     } catch (err) {
-      this.errorText = '读取活动失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取活动失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -81,7 +82,7 @@ export struct BotActivityPage {
       this.onAsk(ask.length > 0 ? ask : item.ask);
       await this.load();
     } catch (err) {
-      this.errorText = '启动失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '启动失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -96,7 +97,7 @@ export struct BotActivityPage {
       await dismissBotSuggestion(this.service, this.hostId, this.bot.id, item.id);
       await this.load();
     } catch (err) {
-      this.errorText = '忽略失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '忽略失败：' + hostErrorText(err);
     }
     this.busy = false;
   }

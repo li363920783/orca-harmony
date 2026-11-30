@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { sha256 } from '../core/sha256';
 import { utf8Encode } from '../core/bytes';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+import { hostErrorText } from './hostErrors';
 
 // Callers: ChatPage (to be extended). Wire shapes follow native-chat mobile sources:
 // nativeChat.readSession -> {messages:[{id,role,timestamp,blocks[{type,text,name,input,output}]}],hasMore,beforeOffset}
@@ -451,7 +452,7 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
     try {
       fence = await readFence(client, sessionId, executionHost);
     } catch (err) {
-      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      outcome.message = hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'agentSession.send: fence unavailable: %{public}s', outcome.message);
       return outcome;
     }
@@ -501,7 +502,7 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
       sessionId, fence);
     return outcome;
   } catch (err) {
-    outcome.message = err instanceof Error ? err.message : '发送失败';
+    outcome.message = hostErrorText(err);
     hilog.error(DOMAIN, TAG, 'agentSession.send failed: %{public}s', outcome.message);
     return outcome;
   }
@@ -688,7 +689,7 @@ export async function setSessionModel(client: OrcaRpcClient, sessionId: string, 
     outcome.ok = true;
     hilog.info(DOMAIN, TAG, 'agentSession.setOption model=%{public}s ok', modelId);
   } catch (err) {
-    outcome.message = err instanceof Error ? err.message : '切换模型失败';
+    outcome.message = hostErrorText(err);
     hilog.warn(DOMAIN, TAG, 'agentSession.setOption failed: %{public}s', outcome.message);
   }
   return outcome;
@@ -709,7 +710,7 @@ export async function saveModelPreference(client: OrcaRpcClient, agent: string, 
     await client.call<Object>('settings.mutateNativeChatSessionOptions', params, executionHost);
     outcome.ok = true;
   } catch (err) {
-    outcome.message = err instanceof Error ? err.message : '保存模型默认值失败';
+    outcome.message = hostErrorText(err);
     hilog.warn(DOMAIN, TAG, 'mutateNativeChatSessionOptions failed: %{public}s', outcome.message);
   }
   return outcome;

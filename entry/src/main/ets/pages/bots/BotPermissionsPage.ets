@@ -5,6 +5,7 @@ import {
   BotConfig, agentLabel, permissionModesFor, permissionModeLabel, permissionModeDetail,
   readBot, savePermissionMode
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -47,7 +48,7 @@ export struct BotPermissionsPage {
         this.selected = config.permissionMode;
       }
     } catch (err) {
-      this.errorText = '读取失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -71,7 +72,7 @@ export struct BotPermissionsPage {
       this.selected = config.permissionMode;
     } catch (err) {
       this.selected = previous;
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

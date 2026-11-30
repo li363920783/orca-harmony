@@ -7,6 +7,7 @@ import {
   setBotItemStatus, SNOOZE_LATER_TODAY, SNOOZE_MONDAY, SNOOZE_TOMORROW, snoozeBotItem, snoozeUntil,
   snoozeUntilLabel, statusLabel
 } from '../../orca/app/botItemsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { promptAction } from '@kit.ArkUI';
 import { formatClock } from '../../orca/app/automationApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
@@ -49,7 +50,7 @@ export struct BotItemDetailPage {
     try {
       this.detail = await readBotItem(this.service, this.hostId, this.item.uid);
     } catch (err) {
-      this.errorText = '读取事项失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取事项失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -74,7 +75,7 @@ export struct BotItemDetailPage {
       await this.load();
       promptAction.showToast({ message: '已发送' });
     } catch (err) {
-      this.errorText = '发送失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '发送失败：' + hostErrorText(err);
     }
     this.phase = PHASE_IDLE;
   }
@@ -92,7 +93,7 @@ export struct BotItemDetailPage {
       await this.load();
       promptAction.showToast({ message: '状态已改为' + statusLabel(status) });
     } catch (err) {
-      this.errorText = '改状态失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '改状态失败：' + hostErrorText(err);
     }
   }
 
@@ -108,7 +109,7 @@ export struct BotItemDetailPage {
       promptAction.showToast({ message: until === null ? '已取消延后'
         : '延后到 ' + snoozeUntilLabel(until, now) });
     } catch (err) {
-      this.errorText = '延后失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '延后失败：' + hostErrorText(err);
     }
   }
 

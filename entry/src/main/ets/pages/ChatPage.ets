@@ -6,6 +6,7 @@ import {
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
+import { hostErrorText } from '../orca/app/hostErrors';
 import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
 import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
 import {
@@ -343,7 +344,7 @@ export struct ChatPage {
     } catch (err) {
       this.tabBusy = false;
       this.getUIContext().getPromptAction().showToast({
-        message: '切换标签失败：' + (err instanceof Error ? err.message : '未知错误')
+        message: '切换标签失败：' + hostErrorText(err)
       });
       return;
     }
@@ -366,7 +367,7 @@ export struct ChatPage {
       Haptics.soft();
     } catch (err) {
       this.getUIContext().getPromptAction().showToast({
-        message: '关闭标签失败：' + (err instanceof Error ? err.message : '未知错误')
+        message: '关闭标签失败：' + hostErrorText(err)
       });
     }
     this.tabBusy = false;
@@ -383,7 +384,7 @@ export struct ChatPage {
       Haptics.success();
     } catch (err) {
       this.getUIContext().getPromptAction().showToast({
-        message: '新建终端失败：' + (err instanceof Error ? err.message : '未知错误')
+        message: '新建终端失败：' + hostErrorText(err)
       });
     }
     this.tabBusy = false;
@@ -481,7 +482,7 @@ export struct ChatPage {
         return;
       }
       this.menuBusy = false;
-      this.menuMessage = '读取文件列表失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.menuMessage = '读取文件列表失败：' + hostErrorText(err);
     }
   }
 
@@ -550,7 +551,7 @@ export struct ChatPage {
       }
     } catch (err) {
       if (this.menuMode === 'commands') {
-        this.menuMessage = '这个会话读不到命令：' + (err instanceof Error ? err.message : '未知错误');
+        this.menuMessage = '这个会话读不到命令：' + hostErrorText(err);
       }
     }
     this.menuBusy = false;
@@ -606,7 +607,7 @@ export struct ChatPage {
       }
     } catch (err) {
       if (this.menuMode === 'models') {
-        this.menuMessage = '读取模型失败：' + (err instanceof Error ? err.message : '未知错误');
+        this.menuMessage = '读取模型失败：' + hostErrorText(err);
       }
     }
     this.menuBusy = false;
@@ -716,7 +717,7 @@ export struct ChatPage {
         : '';
       this.scrollToBottom();
     } catch (err) {
-      this.errorText = '读取会话失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取会话失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'nativeChat.readSession failed');
     }
   }
@@ -832,7 +833,7 @@ export struct ChatPage {
       });
       Haptics.success();
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.approvalError = '应答失败：' + reason;
       this.getUIContext().getPromptAction().showToast({ message: '应答失败：' + reason });
       hilog.error(DOMAIN, TAG, 'orchestration.approvalAnswer failed: %{public}s', reason);
@@ -1136,7 +1137,7 @@ export struct ChatPage {
       }
       Haptics.soft();
     } catch (err) {
-      this.sendError = '图片上传失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.sendError = '图片上传失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'composer image upload failed');
     }
     this.imageBusy = false;

@@ -5,6 +5,7 @@
  */
 import { ConnectionService } from './ConnectionService';
 import { OrcaRpcClient } from '../protocol/rpc';
+import { hostErrorText } from './hostErrors';
 
 export const TRANSPORT_COMMAND: string = 'command';
 export const TRANSPORT_HTTP: string = 'http';
@@ -405,7 +406,7 @@ export async function startMcpSignIn(service: ConnectionService, hostId: string,
       start.errorText = signInFailureText(textOf(attempt.code));
     }
   } catch (err) {
-    start.errorText = err instanceof Error ? err.message : '登录失败';
+    start.errorText = hostErrorText(err);
   }
   return start;
 }
@@ -424,7 +425,7 @@ export async function finishMcpSignIn(service: ConnectionService, hostId: string
       result.errorText = signInFailureText(textOf(attempt.code));
     }
   } catch (err) {
-    result.errorText = err instanceof Error ? err.message : '登录失败';
+    result.errorText = hostErrorText(err);
   }
   return result;
 }
@@ -444,7 +445,7 @@ export async function waitMcpSignIn(service: ConnectionService, hostId: string,
       result.errorText = signInFailureText(textOf(attempt.code));
     }
   } catch (err) {
-    result.errorText = err instanceof Error ? err.message : '登录失败';
+    result.errorText = hostErrorText(err);
   }
   return result;
 }

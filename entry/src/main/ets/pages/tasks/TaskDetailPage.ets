@@ -5,6 +5,7 @@ import {
   LinearIssueUpdates, LinearMemberInfo, LinearStateInfo, listTeamMembers, listTeamStates,
   priorityLabel, readIssueComments, stateTint, updateLinearIssue
 } from '../../orca/app/tasksApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import { AppearancePrefs, appearanceStore, scaled } from '../AppearancePrefs';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
@@ -75,7 +76,7 @@ export struct TaskDetailPage {
           this.workspaceId());
       }
     } catch (err) {
-      this.errorText = '读取任务失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取任务失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -109,7 +110,7 @@ export struct TaskDetailPage {
         this.detail = next;
       }
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -158,7 +159,7 @@ export struct TaskDetailPage {
       this.comments = await readIssueComments(this.service, this.hostId, detail.id,
         this.workspaceId());
     } catch (err) {
-      this.errorText = '发送评论失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '发送评论失败：' + hostErrorText(err);
     }
     this.sending = false;
   }

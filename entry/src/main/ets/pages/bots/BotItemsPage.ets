@@ -6,6 +6,7 @@ import {
   BotItemGroupInfo, BotItemInfo, BotItemsOptions, BotItemsPageInfo, GROUP_NEEDS_YOU,
   isItemUnseen, markBotItemsOpened, readBotItems, statusIcon, statusLabel
 } from '../../orca/app/botItemsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -73,7 +74,7 @@ export struct BotItemsPage {
           .catch((): void => {});
       }
     } catch (err) {
-      this.errorText = '读取待办失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取待办失败：' + hostErrorText(err);
     }
     this.loading = false;
   }

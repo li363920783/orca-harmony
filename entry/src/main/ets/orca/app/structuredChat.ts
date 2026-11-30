@@ -10,6 +10,7 @@ import {
   WireMessage
 } from './chatApi';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+import { hostErrorText, hostText } from './hostErrors';
 
 // Structured agent sessions over agentSession.hold + agentSession.subscribe.
 // Wire shapes: orca/src/shared/agent-session/agent-session-wire.ts (snapshot.page.items,
@@ -297,7 +298,7 @@ export async function openStructuredSession(client: OrcaRpcClient, sessionId: st
   try {
     await client.call<Object>('agentSession.hold', hold, executionHost);
   } catch (err) {
-    out.error = err instanceof Error ? err.message : '结构化会话不可用';
+    out.error = hostErrorText(err);
     hilog.error(DOMAIN, TAG, 'agentSession.hold failed: %{public}s', out.error);
     return out;
   }
@@ -332,7 +333,7 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
     try {
       streamId = client.subscribe('agentSession.subscribe', params, (envelope: RpcEnvelope): void => {
         if (!envelope.ok) {
-          finish(envelope.error !== undefined ? envelope.error.message : '结构化会话不可用');
+          finish(envelope.error !== undefined ? hostText(envelope.error.code + ': ' + envelope.error.message) : '结构化会话不可用');
           return;
         }
         const event = toStructuredEvent(envelope.result);
@@ -347,7 +348,7 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
         }
       }, executionHost);
     } catch (err) {
-      finish(err instanceof Error ? err.message : '订阅失败');
+      finish(hostErrorText(err));
     }
   });
 }
@@ -361,7 +362,7 @@ export function subscribeStructuredSession(client: OrcaRpcClient, sessionId: str
     if (!envelope.ok) {
       const failed = new StructuredEvent();
       failed.type = 'error';
-      failed.error = envelope.error !== undefined ? envelope.error.message : '会话流已断开';
+      failed.error = envelope.error !== undefined ? hostText(envelope.error.code + ': ' + envelope.error.message) : '会话流已断开';
       onEvent(failed);
       return;
     }
@@ -451,7 +452,7 @@ export async function cancelSession(client: OrcaRpcClient, sessionId: string, fe
     try {
       usableFence = await readFence(client, sessionId, executionHost);
     } catch (err) {
-      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      outcome.message = hostErrorText(err);
       return outcome;
     }
   }
@@ -469,7 +470,7 @@ export async function cancelSession(client: OrcaRpcClient, sessionId: string, fe
     return outcome;
   } catch (err) {
     // Never claim it did not run; the caller re-reads the transcript to find out.
-    outcome.message = err instanceof Error ? err.message : '停止结果未知，请查看会话';
+    outcome.message = hostErrorText(err);
     hilog.error(DOMAIN, TAG, 'agentSession.cancel failed: %{public}s', outcome.message);
     return outcome;
   }
@@ -485,7 +486,7 @@ export async function respondToApproval(client: OrcaRpcClient, sessionId: string
     try {
       usableFence = await readFence(client, sessionId, executionHost);
     } catch (err) {
-      outcome.message = err instanceof Error ? err.message : '读取会话状态失败';
+      outcome.message = hostErrorText(err);
       return outcome;
     }
   }
@@ -509,7 +510,7 @@ export async function respondToApproval(client: OrcaRpcClient, sessionId: string
     hilog.warn(DOMAIN, TAG, 'respondToApproval refused: %{public}s', outcome.message);
     return outcome;
   } catch (err) {
-    outcome.message = err instanceof Error ? err.message : '应答结果未知，请查看会话';
+    outcome.message = hostErrorText(err);
     hilog.error(DOMAIN, TAG, 'respondToApproval failed: %{public}s', outcome.message);
     return outcome;
   }

@@ -6,6 +6,7 @@ import { readSoulText } from '../../orca/app/botSettingsApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 @ComponentV2
 export struct BotSoulPage {
@@ -48,7 +49,7 @@ export struct BotSoulPage {
       }
     } catch (err) {
       this.readable = false;
-      this.errorText = '读取灵魂失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取灵魂失败：' + hostErrorText(err);
     }
     this.loading = false;
   }

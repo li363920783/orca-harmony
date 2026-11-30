@@ -52,6 +52,7 @@ import { UsageTab } from './stats/UsageTab';
 import { McpServersPage } from './mcp/McpServersPage';
 import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
+import { hostErrorText } from '../orca/app/hostErrors';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -189,7 +190,7 @@ struct Index {
       } catch (err) {
         lastError = err instanceof Error ? err.message : '连接失败';
         hilog.error(DOMAIN, TAG, 'connect attempt %{public}d failed: %{public}s', attempt + 1, lastError);
-        this.errorText = lastError;
+        this.errorText = hostErrorText(err);
       }
     }
     this.status = STATUS_ERROR;
@@ -361,7 +362,7 @@ struct Index {
       this.detailTerminals = await this.service.listTerminals(this.selected.id, this.selected.hostId);
       this.detailError = '';
     } catch (err) {
-      this.detailError = '读取会话失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.detailError = '读取会话失败：' + hostErrorText(err);
     }
     this.detailLoading = false;
   }
@@ -533,7 +534,7 @@ struct Index {
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
     } catch (err) {
-      this.detailError = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.detailError = '删除失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'worktree.rm failed');
     }
   }
@@ -553,7 +554,7 @@ struct Index {
       this.bots = this.mergeBotFacts(snapshot.bots);
       Haptics.success();
     } catch (err) {
-      this.errorText = '新建失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '新建失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'worktree.create failed');
     }
     this.creating = false;

@@ -6,6 +6,7 @@
  */
 import { ConnectionService } from './ConnectionService';
 import { OrcaRpcClient } from '../protocol/rpc';
+import { hostErrorText } from './hostErrors';
 
 const DEFAULT_AVATAR_COLOR: string = '#b3dbf4';
 const MASCOT_PREFIX: string = 'mascot:';
@@ -840,7 +841,7 @@ export async function startToolSignIn(service: ConnectionService, hostId: string
     start.expiresAt = numOf(attempt.expiresAt);
     start.code = textOf(attempt.code);
   } catch (err) {
-    start.errorText = err instanceof Error ? err.message : '登录失败';
+    start.errorText = hostErrorText(err);
   }
   return start;
 }
@@ -1284,7 +1285,7 @@ export async function readModelCatalog(service: ConnectionService, hostId: strin
     }
     info.defaultModelId = textOf(result.defaultModelId);
   } catch (err) {
-    info.errorText = err instanceof Error ? err.message : '读取模型列表失败';
+    info.errorText = hostErrorText(err);
   }
   return info;
 }
@@ -1313,7 +1314,7 @@ export async function readModelEfforts(service: ConnectionService, hostId: strin
       }
     }
   } catch (err) {
-    info.errorText = err instanceof Error ? err.message : '读取选项失败';
+    info.errorText = hostErrorText(err);
   }
   return info;
 }
@@ -1339,7 +1340,7 @@ export async function startConnectorConnect(service: ConnectionService, hostId: 
       trip.errorText = textOf(result.error).length > 0 ? textOf(result.error) : '连接失败';
     }
   } catch (err) {
-    trip.errorText = err instanceof Error ? err.message : '连接失败';
+    trip.errorText = hostErrorText(err);
   }
   return trip;
 }

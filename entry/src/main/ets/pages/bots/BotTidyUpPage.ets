@@ -6,6 +6,7 @@ import {
   TIDY_UP_EVERY_CHOICES, TidyUpSummaryInfo, TidyUpViewInfo, readTidyUp, saveTidyUpSetting,
   tidyNow, tidyUpEveryLabel, undoTidy
 } from '../../orca/app/botSettingsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -70,7 +71,7 @@ export struct BotTidyUpPage {
     try {
       this.view = await readTidyUp(this.service, this.hostId, this.bot.id);
     } catch (err) {
-      this.errorText = '读取整理记录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取整理记录失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -95,7 +96,7 @@ export struct BotTidyUpPage {
       await saveTidyUpSetting(this.service, this.hostId, this.bot.id, on, every);
       this.notice = '已保存';
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.view = previous;
       this.errorText = '保存失败：' + reason;
       promptAction.showToast({ message: '保存失败：' + reason });
@@ -115,7 +116,7 @@ export struct BotTidyUpPage {
       this.notice = '已开始整理，完成后这里会显示它做了什么。';
       promptAction.showToast({ message: '正在整理…' });
     } catch (err) {
-      this.errorText = '开始失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '开始失败：' + hostErrorText(err);
     }
     this.saving = false;
     await this.load();
@@ -137,7 +138,7 @@ export struct BotTidyUpPage {
         : '整理之后记忆又变过，这次没有撤销。';
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.errorText = '撤销失败：' + reason;
       await this.load();
     }

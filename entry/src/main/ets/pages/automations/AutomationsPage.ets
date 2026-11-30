@@ -7,6 +7,7 @@ import {
   GROUP_SCHEDULED, readAutomationRuns, readAutomations, runResultText,
   scheduleText, setAutomationEnabled, triggerText
 } from '../../orca/app/automationApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -115,7 +116,7 @@ export struct AutomationsPage {
       this.automations = info.automations;
       await this.loadRuns();
     } catch (err) {
-      this.errorText = '读取自动化失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取自动化失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -163,7 +164,7 @@ export struct AutomationsPage {
       this.applyUpdate(updated);
       promptAction.showToast({ message: enabled ? '已启用' : '已停用' });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       // The switch reads the model, so re-reading the list is the rollback.
       promptAction.showToast({ message: '保存失败：' + reason });
       this.errorText = '保存失败：' + reason;

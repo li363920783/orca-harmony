@@ -5,6 +5,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotConfig, deleteBot, openBotChat, readBot, agentLabel, permissionModeLabel, savePaused
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { lookAroundEveryLabel, staleDayLabel, tidyUpEveryLabel } from '../../orca/app/botSettingsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark } from '../../orca/ui/StatusDot';
@@ -99,7 +100,7 @@ export struct BotDetailPage {
         this.config = config;
       }
     } catch (err) {
-      this.errorText = '读取机器人失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取机器人失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -148,7 +149,7 @@ export struct BotDetailPage {
         this.onOpenSession(ref);
       }
     } catch (err) {
-      this.errorText = '打开聊天失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '打开聊天失败：' + hostErrorText(err);
     }
     this.openingChat = false;
   }
@@ -360,7 +361,7 @@ export struct BotDetailPage {
       this.config = await savePaused(this.service, this.hostId, this.bot.id, paused);
       promptAction.showToast({ message: paused ? '已暂停：它不再回答消息' : '已启用' });
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.savingPaused = false;
   }
@@ -376,7 +377,7 @@ export struct BotDetailPage {
       promptAction.showToast({ message: '已删除「' + this.bot.name + '」' });
       this.onBack();
     } catch (err) {
-      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除失败：' + hostErrorText(err);
     }
     this.deleting = false;
   }

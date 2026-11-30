@@ -7,6 +7,7 @@ import {
   MemoryFactInfo, MemoryRowInfo, editMemory, forgetMemory, parseMemoryFacts, readMemoryHistory,
   readMemoryText, undoMemory
 } from '../../orca/app/botSettingsApi';
+import { hostErrorCode, hostErrorText, isGone } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -103,12 +104,19 @@ export struct BotMemoryPage {
       }
     } catch (err) {
       this.memoryReadable = false;
-      this.errorText = '读取记忆失败：' + (err instanceof Error ? err.message : '未知错误');
+      // The folder the host named is gone: say so, and drop what we were showing rather than
+      // leave facts on screen that the host no longer holds.
+      const code = hostErrorCode(err);
+      this.errorText = isGone(code) ? '这个机器人的记忆文件夹已经不在了。' : '读取记忆失败：' + hostErrorText(err);
+      if (isGone(code)) {
+        this.facts = [];
+        this.history = [];
+      }
     }
     try {
       this.history = await readMemoryHistory(this.service, this.hostId, this.bot.id);
     } catch (err) {
-      this.errorText = '读取历史失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取历史失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -127,7 +135,7 @@ export struct BotMemoryPage {
       this.draft = '';
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      this.errorText = '添加失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '添加失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -148,7 +156,7 @@ export struct BotMemoryPage {
       this.editorOpen = false;
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -167,7 +175,7 @@ export struct BotMemoryPage {
       this.editorOpen = false;
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      this.errorText = '忘记失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '忘记失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -185,7 +193,7 @@ export struct BotMemoryPage {
       this.notice = '已撤销这次改动。';
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      this.errorText = '撤销失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '撤销失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();

@@ -4,6 +4,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
 import { FileEntry, FileImage, FileStat, FileText, readImagePreview, readTextFile, statPath } from '../orca/app/filesApi';
+import { hostErrorText } from '../orca/app/hostErrors';
 import { decodeBase64 } from '../orca/core/bytes';
 import { OrcaRpcClient } from '../orca/protocol/rpc';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
@@ -162,7 +163,7 @@ export struct FilePreviewPage {
         this.kind = KIND_BINARY;
         this.errorText = '该文件是二进制文件，手机端不提供预览';
       } else {
-        this.errorText = '图片预览失败：' + message;
+        this.errorText = '图片预览失败：' + hostErrorText(err);
       }
       hilog.error(DOMAIN, TAG, 'files.readPreview failed');
     }
@@ -206,7 +207,7 @@ export struct FilePreviewPage {
       } else if (message.indexOf('file_too_large') >= 0 || message.indexOf('too_large') >= 0) {
         this.errorText = '文件过大，手机端不提供预览';
       } else {
-        this.errorText = '读取文件失败：' + message;
+        this.errorText = '读取文件失败：' + hostErrorText(err);
       }
       hilog.error(DOMAIN, TAG, 'files.read failed');
     }

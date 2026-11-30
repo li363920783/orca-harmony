@@ -4,6 +4,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotConfig, BotIdentityInput, BOT_NAME_MAX_LENGTH, mascotAvatar, mascotIdOf, readBot, saveIdentity
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { BotAvatar, mascotResource } from '../../orca/ui/BotAvatar';
 import { GLASS_BLUR, glassSurface, glassThin } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -60,7 +61,7 @@ export struct BotIdentityPage {
         this.applyConfig(config);
       }
     } catch (err) {
-      this.errorText = '读取失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -123,7 +124,7 @@ export struct BotIdentityPage {
       this.onBack();
     } catch (err) {
       this.saving = false;
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
   }
 

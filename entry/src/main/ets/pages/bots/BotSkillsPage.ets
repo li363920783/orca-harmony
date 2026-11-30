@@ -6,6 +6,7 @@ import { SkillInfo, SkillProjectInfo, SkillsScanInfo, scanSkills } from '../../o
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 function projectStatusText(status: string): string {
   if (status === 'missing') {
@@ -53,7 +54,7 @@ export struct BotSkillsPage {
         this.scan = await scanSkills(this.service, this.hostId, this.bot.id, config.skillProjects);
       }
     } catch (err) {
-      this.errorText = '读取技能失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取技能失败：' + hostErrorText(err);
     }
     this.loading = false;
   }

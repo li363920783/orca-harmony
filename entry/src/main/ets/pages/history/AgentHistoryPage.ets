@@ -7,6 +7,7 @@ import {
   prepareHistoryHandoff, prepareHistoryResume, readHistorySessions, readHistoryStatus,
   SEARCH_KIND_RESULTS, searchHistorySessions, searchUnavailableText
 } from '../../orca/app/historyApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import { copyText } from '../chat/ChatTheme';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
@@ -80,7 +81,7 @@ export struct AgentHistoryPage {
       this.sessions = await readHistorySessions(this.service, this.hostId);
     } catch (err) {
       this.errorText = '读取历史会话失败：'
-        + (err instanceof Error ? err.message : '未知错误');
+        + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'aiVault.listSessions failed');
     }
     this.loading = false;
@@ -186,7 +187,7 @@ export struct AgentHistoryPage {
     try {
       this.resumeInfo = await prepareHistoryResume(this.service, this.hostId, row);
     } catch (err) {
-      this.detailError = '准备接续失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.detailError = '准备接续失败：' + hostErrorText(err);
     }
     this.detailBusy = false;
   }
@@ -208,7 +209,7 @@ export struct AgentHistoryPage {
       this.handoffFull = info.focused.length === 0 && info.full.length > 0;
     } catch (err) {
       this.detailError = '生成交接提示词失败：'
-        + (err instanceof Error ? err.message : '未知错误');
+        + hostErrorText(err);
     }
     this.detailBusy = false;
   }

@@ -6,6 +6,7 @@
  * that is "no data yet", and a failed read is a problem string, never a row of zeros.
  */
 import { ConnectionService } from './ConnectionService';
+import { hostErrorText } from './hostErrors';
 import { OrcaRpcClient } from '../protocol/rpc';
 
 /** `stats.summary` reply; every field is optional because an account-less host sends `{}`. */
@@ -123,7 +124,7 @@ function numOf(value: number | null | undefined): number {
 }
 
 function problemOf(err: Object): string {
-  return err instanceof Error ? err.message : '未知错误';
+  return hostErrorText(err);
 }
 
 /** One host's totals; an unreachable host comes back with `answered: false` and `problem`. */

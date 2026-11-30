@@ -6,6 +6,7 @@ import {
   McpListInfo, McpProblemInfo, McpServerInfo, TRANSPORT_HTTP, problemText, readMcpProblems,
   readMcpServers, setMcpAgentEnabled, transportLabel
 } from '../../orca/app/mcpApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
@@ -75,7 +76,7 @@ export struct McpServersPage {
       if (isMcpUnavailable(err instanceof Error ? err.message : '')) {
         this.unsupported = true;
       } else {
-        this.errorText = '读取 MCP 服务器失败：' + (err instanceof Error ? err.message : '未知错误');
+        this.errorText = '读取 MCP 服务器失败：' + hostErrorText(err);
       }
     }
     this.loading = false;
@@ -120,9 +121,13 @@ export struct McpServersPage {
       await this.load();
       promptAction.showToast({ message: on ? '已为所有 Agent 启用' : '已为所有 Agent 停用' });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
-      promptAction.showToast({ message: '保存失败：' + reason });
-      this.errorText = '保存失败：' + reason;
+      // MCP turned off between opening this page and the tap is a state, not a failure: `load`
+      // below turns it into the same empty state, so do not also paint a red error.
+      if (!isMcpUnavailable(err instanceof Error ? err.message : '')) {
+        const reason = hostErrorText(err);
+        promptAction.showToast({ message: '保存失败：' + reason });
+        this.errorText = '保存失败：' + reason;
+      }
       await this.load();
     }
     this.savingId = '';

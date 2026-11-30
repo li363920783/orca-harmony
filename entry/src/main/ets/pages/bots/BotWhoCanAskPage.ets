@@ -5,6 +5,7 @@ import {
   BotAccessRequest, BotConfig, BotMemberInfo, MemberSearchResult, addMembers, decideAccessRequest,
   readAccessRequests, readBot, removeMember, searchLinearMembers, searchSlackMembers
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -115,7 +116,7 @@ export struct BotWhoCanAskPage {
         this.config = config;
       }
     } catch (err) {
-      this.errorText = '读取失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取失败：' + hostErrorText(err);
     }
     try {
       this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
@@ -138,7 +139,7 @@ export struct BotWhoCanAskPage {
       }
       this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
     } catch (err) {
-      this.errorText = '处理失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '处理失败：' + hostErrorText(err);
     }
     this.requestBusyId = '';
   }
@@ -186,7 +187,7 @@ export struct BotWhoCanAskPage {
       }
       this.results = found.members;
     } catch (err) {
-      this.errorText = '搜索失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '搜索失败：' + hostErrorText(err);
     }
     this.searching = false;
   }
@@ -203,7 +204,7 @@ export struct BotWhoCanAskPage {
       this.results = [];
       this.query = '';
     } catch (err) {
-      this.errorText = '添加失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '添加失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -219,7 +220,7 @@ export struct BotWhoCanAskPage {
       const config = await removeMember(this.service, this.hostId, this.bot.id, member);
       this.config = config;
     } catch (err) {
-      this.errorText = '移除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '移除失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

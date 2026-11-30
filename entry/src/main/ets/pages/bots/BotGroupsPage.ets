@@ -4,6 +4,7 @@ import { BotRow, relativeTime } from '../../orca/app/WorkspaceModels';
 import {
   BotGroupInfo, createBotGroup, deleteBotGroup, listBotGroups
 } from '../../orca/app/botGroupsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -45,7 +46,7 @@ export struct BotGroupsPage {
       this.groups = await listBotGroups(this.service, this.hostId);
       this.errorText = '';
     } catch (err) {
-      this.errorText = '读取房间失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取房间失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -75,7 +76,7 @@ export struct BotGroupsPage {
       await this.load();
       this.onOpenGroup(group);
     } catch (err) {
-      this.errorText = '新建失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '新建失败：' + hostErrorText(err);
     }
     this.creating = false;
   }
@@ -91,7 +92,7 @@ export struct BotGroupsPage {
       await deleteBotGroup(this.service, this.hostId, group.id);
       await this.load();
     } catch (err) {
-      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除失败：' + hostErrorText(err);
     }
     this.creating = false;
   }

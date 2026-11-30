@@ -6,6 +6,7 @@ import {
   listLinearIssues, listLinearTeams, priorityLabel, readLinearStatus, stateTint, LINEAR_PRIORITY_HIGH,
   LINEAR_PRIORITY_URGENT
 } from '../../orca/app/tasksApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import {
   AppearancePrefs, appearanceStore, scaled
@@ -78,7 +79,7 @@ export struct TasksPage {
         this.errorText = 'Linear 凭据无法读取：' + this.status.credentialError;
       }
     } catch (err) {
-      this.errorText = '读取 Linear 状态失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取 Linear 状态失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -98,7 +99,7 @@ export struct TasksPage {
     try {
       await this.loadStatus();
     } catch (err) {
-      this.errorText = '刷新失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '刷新失败：' + hostErrorText(err);
     }
     this.refreshing = false;
   }
@@ -122,7 +123,7 @@ export struct TasksPage {
         this.errorText = '连接失败：' + result.errorText;
       }
     } catch (err) {
-      this.errorText = '连接失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '连接失败：' + hostErrorText(err);
     }
     this.connecting = false;
   }

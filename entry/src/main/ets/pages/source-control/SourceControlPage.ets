@@ -15,6 +15,7 @@ import {
   GitGeneratedMessage, GitStatus, LINE_ADD, LINE_DELETE, loadBranches, loadCommitFiles, loadDiff,
   loadHistory, loadStatus, pull, push, stagePath, unstagePath
 } from '../../orca/app/gitApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { relativeTimeOf } from '../FileTypes';
@@ -28,7 +29,7 @@ const TAB_BRANCHES: number = 2;
 const HISTORY_LIMIT: number = 50;
 
 function errorTextOf(err: Error): string {
-  return err instanceof Error ? err.message : '未知错误';
+  return hostErrorText(err);
 }
 
 /** Git's one-letter status, the way the desktop SCM list writes it. */

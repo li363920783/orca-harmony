@@ -5,6 +5,7 @@
  * phone it is one stray tap away).
  */
 import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import {
   BotToolDetails, BotToolEdit, BotToolInfo, BotToolProblem, ToolConnectStart, ToolContext,
   ToolSecretDraft, ToolSignInStart, ToolSignInStatus, ToolSignInView, cancelToolSignIn,
@@ -12,6 +13,7 @@ import {
   readToolDetails, readToolProblems, readToolSignInStatus, removeBotTool, startToolSignIn,
   toolSecretRows, toolUrlOrigin, updateBotTool, waitToolSignIn
 } from '../../orca/app/botApi';
+import { hostErrorCode, hostErrorText, isGone } from '../../orca/app/hostErrors';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -131,7 +133,16 @@ export struct BotToolPage {
       this.fillEdit(this.details);
       this.errorText = '';
     } catch (err) {
-      this.errorText = '读取工具值失败：' + (err instanceof Error ? err.message : '未知错误');
+      // The tool was deleted or renamed on the computer while this page was open. Do not keep
+      // editing a value it no longer holds: say it in a toast (a banner would vanish with the
+      // page) and go back, where the list re-reads the real state.
+      if (isGone(hostErrorCode(err))) {
+        promptAction.showToast({ message: '这个工具已经不在这个机器人上了。' });
+        this.onChanged();
+        this.onBack();
+      } else {
+        this.errorText = '读取工具值失败：' + hostErrorText(err);
+      }
     }
     this.loading = false;
   }
@@ -196,7 +207,7 @@ export struct BotToolPage {
       }
       this.context = await readToolContext(this.service, this.hostId, this.botId);
     } catch (err) {
-      this.errorText = '检查失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '检查失败：' + hostErrorText(err);
     }
     this.checking = false;
   }
@@ -275,7 +286,7 @@ export struct BotToolPage {
         this.errorText = '登录失败：电脑没有返回登录地址。';
       }
     } catch (err) {
-      this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '登录失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -362,7 +373,7 @@ export struct BotToolPage {
       }
     } catch (err) {
       if (gen === this.flowGen) {
-        const message = err instanceof Error ? err.message : '未知错误';
+        const message = hostErrorText(err);
         this.errorText = message.indexOf('BOT_TOOL_SIGN_IN_NEEDS_UPDATE') >= 0
           ? '需要更新电脑上的 Orca 才能登录这个应用。'
           : '登录失败：' + message;
@@ -417,7 +428,7 @@ export struct BotToolPage {
     } catch (err) {
       if (gen === this.flowGen) {
         this.signingFinishing = false;
-        this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+        this.errorText = '登录失败：' + hostErrorText(err);
       }
     }
   }
@@ -434,7 +445,7 @@ export struct BotToolPage {
     } catch (err) {
       if (gen === this.flowGen) {
         this.signingFinishing = false;
-        this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+        this.errorText = '登录失败：' + hostErrorText(err);
       }
       return;
     }
@@ -631,7 +642,7 @@ export struct BotToolPage {
       this.onChanged();
       await this.load();
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -668,7 +679,7 @@ export struct BotToolPage {
       this.onChanged();
       this.onBack();
     } catch (err) {
-      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除失败：' + hostErrorText(err);
     }
     this.busy = false;
   }

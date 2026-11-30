@@ -6,6 +6,7 @@ import {
   BotToolInfo, BotToolsSnapshot, ToolSignInStart, addBotTool, readBotTools,
   setHostMcpServers, startToolSignIn
 } from '../../orca/app/botApi';
+import { hostErrorCode, hostErrorText, isSwitchedOff } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -46,7 +47,7 @@ export struct BotToolsPage {
     try {
       this.snapshot = await readBotTools(this.service, this.hostId, this.bot.id);
     } catch (err) {
-      this.errorText = '读取工具失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取工具失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -75,7 +76,13 @@ export struct BotToolsPage {
       await setHostMcpServers(this.service, this.hostId, this.bot.id, enabled);
       await this.load();
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      // MCP switched off on that computer is a state, not a failed save: say it as a hint and let
+      // the reload put the switch back, rather than painting a red error.
+      if (isSwitchedOff(hostErrorCode(err))) {
+        this.notice = '这台电脑还没开 MCP 服务器，先在电脑上开启。';
+      } else {
+        this.errorText = '保存失败：' + hostErrorText(err);
+      }
       // The switch already moved; re-read so it shows what the host actually kept.
       await this.load();
     }
@@ -96,7 +103,7 @@ export struct BotToolsPage {
       this.notice = '工具已添加。';
       await this.load();
     } catch (err) {
-      this.errorText = '添加失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '添加失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -118,7 +125,7 @@ export struct BotToolsPage {
         this.notice = '已打开登录页面；完成后回到本页刷新工具。';
       }
     } catch (err) {
-      this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '登录失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

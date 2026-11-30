@@ -7,6 +7,7 @@ import {
   LOOK_AROUND_EVERY_CHOICES, LOOK_AROUND_FOCUS_MAX_LENGTH, lookAroundEveryLabel, lookNow,
   setLookAround
 } from '../../orca/app/botSettingsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -55,7 +56,7 @@ export struct BotLookAroundPage {
         this.focus = config.lookAroundFocus;
       }
     } catch (err) {
-      this.errorText = '读取四处看看失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取四处看看失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -80,7 +81,7 @@ export struct BotLookAroundPage {
       await setLookAround(this.service, this.hostId, this.bot.id, on, every, weekdaysOnly, focus);
       this.notice = '已保存';
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.on = previousOn;
       this.every = previousEvery;
       this.weekdaysOnly = previousWeekdays;
@@ -103,7 +104,7 @@ export struct BotLookAroundPage {
       this.notice = '已让它在后台看一次，结果会出现在电脑上的「接下来」里。';
       promptAction.showToast({ message: '正在看…' });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.errorText = '开始失败：' + reason;
     }
     this.saving = false;

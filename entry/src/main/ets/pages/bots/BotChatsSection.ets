@@ -10,6 +10,7 @@ import {
   chatSessionId, chatWaitingCount, deleteBotChat, markBotChatsSeen, orderBotChats,
   paneKeySessionId, readBotChatTree, resetBotHomeChat, searchBotChats, startBotSideChat
 } from '../../orca/app/botChatTreeApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { BOT_CARD_RADIUS } from './BotPageHeader';
@@ -246,7 +247,7 @@ export struct BotChatsSection {
         this.shownFinished = shown;
       }
     } catch (err) {
-      this.errorText = '读取更多失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取更多失败：' + hostErrorText(err);
     }
     this.pagingChatId = '';
   }
@@ -352,7 +353,7 @@ export struct BotChatsSection {
         this.openChatSession(chat);
       }
     } catch (err) {
-      this.errorText = '开始新对话失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '开始新对话失败：' + hostErrorText(err);
     }
     this.resetting = false;
   }
@@ -397,7 +398,7 @@ export struct BotChatsSection {
         this.openChatSession(chat);
       }
     } catch (err) {
-      this.errorText = '开始新聊天失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '开始新聊天失败：' + hostErrorText(err);
     }
     this.resetting = false;
   }
@@ -419,7 +420,7 @@ export struct BotChatsSection {
       this.moreHits = found.more;
       this.errorText = '';
     } catch (err) {
-      this.errorText = '搜索失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '搜索失败：' + hostErrorText(err);
     }
     this.searching = false;
   }
@@ -464,7 +465,7 @@ export struct BotChatsSection {
       }
       await this.load();
     } catch (err) {
-      this.errorText = '删除会话失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除会话失败：' + hostErrorText(err);
     }
     this.deletingChatId = '';
   }

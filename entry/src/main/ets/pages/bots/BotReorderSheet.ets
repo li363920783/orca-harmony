@@ -12,6 +12,7 @@ import { BotGroupInfo, listBotGroups, reorderBotGroup } from '../../orca/app/bot
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { GLASS_BLUR, glassSurface, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -176,7 +177,7 @@ export struct BotReorderSheet {
       await Promise.all(jobs);
     } catch (err) {
       // Some writes may have landed; the host is the only truth. Say so rather than show a guess.
-      this.errorText = '保存顺序失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存顺序失败：' + hostErrorText(err);
       hilog.warn(DOMAIN, TAG, 'reorder write failed: %{public}s', this.errorText);
       this.saving = false;
       return;

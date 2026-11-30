@@ -7,6 +7,7 @@ import {
   readAutomationRuns, readBotNames, runAutomationNow, runResultText, runTriggerText, scheduleText,
   triggerText
 } from '../../orca/app/automationApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
@@ -63,7 +64,7 @@ export struct AutomationDetailPage {
     try {
       this.info = await readAutomation(this.service, this.hostId, this.info.id);
     } catch (err) {
-      this.errorText = '读取自动化失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取自动化失败：' + hostErrorText(err);
     }
     try {
       this.botNames = await readBotNames(this.service, this.hostId);
@@ -73,7 +74,7 @@ export struct AutomationDetailPage {
     try {
       this.runs = await readAutomationRuns(this.service, this.hostId, this.info.id, RUN_LIMIT);
     } catch (err) {
-      this.errorText = '读取运行记录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取运行记录失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -93,7 +94,7 @@ export struct AutomationDetailPage {
       promptAction.showToast({ message: this.notice });
       this.runs = await readAutomationRuns(this.service, this.hostId, this.info.id, RUN_LIMIT);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.errorText = '运行失败：' + reason;
       promptAction.showToast({ message: '运行失败：' + reason });
     }

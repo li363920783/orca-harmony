@@ -8,6 +8,7 @@ import {
   problemText, readMcpProblems, readMcpServerDetails, readMcpServers, removeMcpServer,
   setMcpAgentEnabled, signInText, signOutMcpServer, startMcpSignIn, transportLabel
 } from '../../orca/app/mcpApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
@@ -58,12 +59,12 @@ export struct McpServerDetailPage {
         }
       }
     } catch (err) {
-      this.errorText = '读取服务器失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取服务器失败：' + hostErrorText(err);
     }
     try {
       this.details = await readMcpServerDetails(this.service, this.hostId, this.info.id);
     } catch (err) {
-      this.errorText = '读取配置失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取配置失败：' + hostErrorText(err);
     }
     try {
       const problems = await readMcpProblems(this.service, this.hostId);
@@ -89,7 +90,7 @@ export struct McpServerDetailPage {
       await this.load();
       promptAction.showToast({ message: on ? '已为 ' + agentLabel(agent) + ' 启用' : '已停用 ' + agentLabel(agent) });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : '未知错误';
+      const reason = hostErrorText(err);
       this.errorText = '保存失败：' + reason;
       promptAction.showToast({ message: '保存失败：' + reason });
       await this.load();
@@ -132,7 +133,7 @@ export struct McpServerDetailPage {
         this.notice = '登录已开始，请在电脑上完成。';
       }
     } catch (err) {
-      this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '登录失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -161,7 +162,7 @@ export struct McpServerDetailPage {
         this.notice = '登录还在进行，稍后再刷新。';
       }
     } catch (err) {
-      this.errorText = '登录失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '登录失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -181,7 +182,7 @@ export struct McpServerDetailPage {
       promptAction.showToast({ message: '已登出' });
       await this.load();
     } catch (err) {
-      this.errorText = '登出失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '登出失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -213,7 +214,7 @@ export struct McpServerDetailPage {
       promptAction.showToast({ message: '已删除' });
       this.onBack();
     } catch (err) {
-      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '删除失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

@@ -5,6 +5,7 @@
  */
 import { ConnectionService } from './ConnectionService';
 import { OrcaRpcClient } from '../protocol/rpc';
+import { hostErrorText } from './hostErrors';
 
 class BotRpc {
   client: OrcaRpcClient | undefined = undefined;
@@ -570,7 +571,7 @@ export async function readSlack(service: ConnectionService, hostId: string,
     }
   } catch (err) {
     reading.ok = false;
-    reading.error = err instanceof Error ? err.message : '读取失败';
+    reading.error = hostErrorText(err);
   }
   return reading;
 }
@@ -595,7 +596,7 @@ export async function setUpSlackApp(service: ConnectionService, hostId: string,
       answer.authorizeUrl = textOf(value.authorizeUrl);
     }
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '连接失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -618,7 +619,7 @@ export async function saveSlackGrant(service: ConnectionService, hostId: string,
       answer.teamId = textOf(value.teamId);
     }
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '保存失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -635,7 +636,7 @@ export async function removeSlack(service: ConnectionService, hostId: string,
     answer.ok = boolOf(result.ok);
     answer.error = answer.ok ? '' : textOf(result.error);
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '移除失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -661,7 +662,7 @@ export async function setSlackPostAs(service: ConnectionService, hostId: string,
       answer.authorizeUrl = textOf(value.authorizeUrl);
     }
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '设置失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -700,7 +701,7 @@ export async function readLinear(service: ConnectionService, hostId: string): Pr
     }
   } catch (err) {
     reading.ok = false;
-    reading.error = err instanceof Error ? err.message : '读取失败';
+    reading.error = hostErrorText(err);
   }
   return reading;
 }
@@ -716,7 +717,7 @@ export async function unlinkLinear(service: ConnectionService, hostId: string,
     answer.ok = boolOf(result.ok);
     answer.error = answer.ok ? '' : textOf(result.error);
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '解除关联失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -733,7 +734,7 @@ export async function setLinearDefaultBot(service: ConnectionService, hostId: st
     answer.ok = boolOf(result.ok);
     answer.error = answer.ok ? '' : textOf(result.error);
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '设置失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -785,7 +786,7 @@ export async function readGitHub(service: ConnectionService, hostId: string): Pr
     reading.gh = textOf(value.gh);
   } catch (err) {
     reading.ok = false;
-    reading.error = err instanceof Error ? err.message : '读取失败';
+    reading.error = hostErrorText(err);
   }
   return reading;
 }
@@ -801,7 +802,7 @@ export async function unlinkGitHub(service: ConnectionService, hostId: string,
     answer.ok = boolOf(result.ok);
     answer.error = answer.ok ? '' : textOf(result.error);
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '解除关联失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -818,7 +819,7 @@ export async function setGitHubDefaultBot(service: ConnectionService, hostId: st
     answer.ok = boolOf(result.ok);
     answer.error = answer.ok ? '' : textOf(result.error);
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '设置失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -867,7 +868,7 @@ export async function readGoogle(service: ConnectionService, hostId: string,
     }
     reading.ok = true;
   } catch (err) {
-    reading.error = err instanceof Error ? err.message : '读取失败';
+    reading.error = hostErrorText(err);
   }
   return reading;
 }
@@ -892,7 +893,7 @@ export async function setGoogleForBot(service: ConnectionService, hostId: string
       }
     }
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '设置失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -920,7 +921,7 @@ export async function startGoogleSignIn(service: ConnectionService, hostId: stri
     trip.ok = true;
   } catch (err) {
     trip.ok = false;
-    trip.error = err instanceof Error ? err.message : '登录失败';
+    trip.error = hostErrorText(err);
   }
   return trip;
 }
@@ -938,7 +939,7 @@ export async function waitGoogleSignIn(service: ConnectionService, hostId: strin
     trip.ok = true;
   } catch (err) {
     trip.ok = false;
-    trip.error = err instanceof Error ? err.message : '等待失败';
+    trip.error = hostErrorText(err);
   }
   return trip;
 }
@@ -952,7 +953,7 @@ export async function cancelGoogleSignIn(service: ConnectionService, hostId: str
     await botCall<Object>(service, hostId, 'google.signIn.cancel', request);
     answer.ok = true;
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '取消失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -967,7 +968,7 @@ export async function disconnectGoogle(service: ConnectionService, hostId: strin
     await botCall<Object>(service, hostId, 'google.disconnect', request, 45000);
     answer.ok = true;
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '断开失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -981,7 +982,7 @@ export async function setGoogleDefault(service: ConnectionService, hostId: strin
     await botCall<GoogleDefaultSource>(service, hostId, 'google.default.set', request);
     answer.ok = true;
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '设置失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -1032,7 +1033,7 @@ export async function readComposioApps(service: ConnectionService, hostId: strin
     page.nextCursor = textOf(result.nextCursor);
     page.ok = true;
   } catch (err) {
-    page.error = err instanceof Error ? err.message : '读取应用列表失败';
+    page.error = hostErrorText(err);
   }
   return page;
 }
@@ -1085,7 +1086,7 @@ export async function readComposio(service: ConnectionService, hostId: string,
     }
     reading.ok = true;
   } catch (err) {
-    reading.error = err instanceof Error ? err.message : '读取失败';
+    reading.error = hostErrorText(err);
   }
   return reading;
 }
@@ -1105,7 +1106,7 @@ export async function connectComposioApp(service: ConnectionService, hostId: str
       answer.error = '没有拿到授权地址';
     }
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '连接失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -1120,7 +1121,7 @@ export async function disconnectComposioApp(service: ConnectionService, hostId: 
     await botCall<Object>(service, hostId, 'bots.composio.disconnect', request, 45000);
     answer.ok = true;
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '断开失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }
@@ -1173,7 +1174,7 @@ export async function waitConnect(service: ConnectionService, hostId: string,
     }
   } catch (err) {
     end.state = 'done';
-    end.error = err instanceof Error ? err.message : '等待失败';
+    end.error = hostErrorText(err);
   }
   return end;
 }
@@ -1187,7 +1188,7 @@ export async function cancelConnect(service: ConnectionService, hostId: string,
     await botCall<Object>(service, hostId, 'bots.connect.cancel', request);
     answer.ok = true;
   } catch (err) {
-    answer.error = err instanceof Error ? err.message : '取消失败';
+    answer.error = hostErrorText(err);
   }
   return answer;
 }

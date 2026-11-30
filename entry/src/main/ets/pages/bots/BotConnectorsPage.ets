@@ -18,6 +18,7 @@ import {
   setLinearDefaultBot, setSlackPostAs, setUpSlackApp, startGoogleSignIn, unlinkGitHub, unlinkLinear,
   waitConnect, waitGoogleSignIn
 } from '../../orca/app/connectorsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
@@ -108,7 +109,7 @@ export struct BotConnectorsPage {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       this.config = config !== null ? config : undefined;      this.errorText = '';
     } catch (err) {
-      this.errorText = '读取失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -179,7 +180,7 @@ export struct BotConnectorsPage {
         }
       }
     } catch (err) {
-      this.errorText = '连接失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '连接失败：' + hostErrorText(err);
     }
     this.tripId = '';
     this.tripSource = '';
@@ -250,7 +251,7 @@ export struct BotConnectorsPage {
         this.errorText = answer.error;
       }
     } catch (err) {
-      this.errorText = err instanceof Error ? err.message : '操作失败';
+      this.errorText = hostErrorText(err);
     }
     this.busy = false;
   }
@@ -359,7 +360,7 @@ export struct BotConnectorsPage {
         }
       }
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -380,7 +381,7 @@ export struct BotConnectorsPage {
         this.errorText = '创建 Slack 应用失败：' + link.error;
       }
     } catch (err) {
-      this.errorText = '创建 Slack 应用失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '创建 Slack 应用失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -404,7 +405,7 @@ export struct BotConnectorsPage {
         this.errorText = answer.error;
       }
     } catch (err) {
-      this.errorText = err instanceof Error ? err.message : '设置失败';
+      this.errorText = hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -460,7 +461,7 @@ export struct BotConnectorsPage {
         this.errorText = answer.error;
       }
     } catch (err) {
-      this.errorText = err instanceof Error ? err.message : '设置失败';
+      this.errorText = hostErrorText(err);
     }
     this.busy = false;
     await this.load();
@@ -485,7 +486,7 @@ export struct BotConnectorsPage {
         this.errorText = '保存失败：' + this.keyLabel();
       }
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -505,7 +506,7 @@ export struct BotConnectorsPage {
         this.errorText = '搜索失败：' + page.error;
       }
     } catch (err) {
-      this.errorText = '搜索失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '搜索失败：' + hostErrorText(err);
     }
     this.appsBusy = false;
   }
@@ -525,7 +526,7 @@ export struct BotConnectorsPage {
         this.errorText = '连接失败：' + link.error;
       }
     } catch (err) {
-      this.errorText = '连接失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '连接失败：' + hostErrorText(err);
     }
     this.busy = false;
   }

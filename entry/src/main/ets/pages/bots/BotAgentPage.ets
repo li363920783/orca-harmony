@@ -5,6 +5,7 @@ import {
   AgentChoices, BotConfig, EffortChoiceInfo, ModelCatalogInfo, ModelChoiceInfo, agentLabel,
   readAgentChoices, readBot, readModelCatalog, readModelEfforts, saveAgent, saveLaunch
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -55,7 +56,7 @@ export struct BotAgentPage {
         await this.loadEfforts(this.selectedModelId());
       }
     } catch (err) {
-      this.errorText = '读取配置失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取配置失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -154,7 +155,7 @@ export struct BotAgentPage {
       this.notice = '已切换到 ' + agentLabel(agent) + '。';
       await this.load();
     } catch (err) {
-      this.errorText = '切换失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '切换失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -171,7 +172,7 @@ export struct BotAgentPage {
         this.config !== undefined ? this.config.launchEffort : '', false);
       await this.load();
     } catch (err) {
-      this.errorText = '保存模型失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存模型失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -187,7 +188,7 @@ export struct BotAgentPage {
       await saveLaunch(this.service, this.hostId, this.bot.id, this.selectedModelId(), value, false);
       await this.load();
     } catch (err) {
-      this.errorText = '保存强度失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存强度失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -204,7 +205,7 @@ export struct BotAgentPage {
       this.notice = '已改为使用聊天默认。';
       await this.load();
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

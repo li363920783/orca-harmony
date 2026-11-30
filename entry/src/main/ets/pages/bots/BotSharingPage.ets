@@ -11,6 +11,7 @@ import {
   BotShareCandidate, BotShareLink, BotShareOutcome, prepareBotShare, publishBotShare,
   readBotShare, stopBotShare
 } from '../../orca/app/botsShareApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
@@ -57,7 +58,7 @@ export struct BotSharingPage {
       this.link = await readBotShare(this.service, this.hostId, this.bot.id);
       this.errorText = '';
     } catch (err) {
-      this.errorText = '读取分享状态失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取分享状态失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -76,7 +77,7 @@ export struct BotSharingPage {
         await this.publish();
       }
     } catch (err) {
-      this.errorText = '准备分享失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '准备分享失败：' + hostErrorText(err);
     }
     this.busy = false;
   }
@@ -110,7 +111,7 @@ export struct BotSharingPage {
         await this.load();
       }
     } catch (err) {
-      this.errorText = '停止分享失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '停止分享失败：' + hostErrorText(err);
     }
     this.busy = false;
   }

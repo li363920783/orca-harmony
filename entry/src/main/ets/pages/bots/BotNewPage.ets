@@ -5,6 +5,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   AgentChoices, BotConfig, BOT_NAME_MAX_LENGTH, agentLabel, createBot, mascotAvatar, readAgentChoices
 } from '../../orca/app/botApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { BotAvatar, mascotResource } from '../../orca/ui/BotAvatar';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -78,7 +79,7 @@ export struct BotNewPage {
         this.errorText = '这台电脑还没有可用的 Agent，先在桌面端装好一个再创建机器人。';
       }
     } catch (err) {
-      this.errorText = '读取 Agent 失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取 Agent 失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -123,7 +124,7 @@ export struct BotNewPage {
       promptAction.showToast({ message: '已创建「' + config.name + '」' });
       this.onCreated(row);
     } catch (err) {
-      this.errorText = '创建失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '创建失败：' + hostErrorText(err);
     }
     this.saving = false;
   }

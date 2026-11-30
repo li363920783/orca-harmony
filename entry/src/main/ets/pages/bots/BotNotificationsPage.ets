@@ -6,6 +6,7 @@ import { BotConfig, readBot, saveNotifications } from '../../orca/app/botApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
+import { hostErrorText } from '../../orca/app/hostErrors';
 
 @ComponentV2
 export struct BotNotificationsPage {
@@ -48,7 +49,7 @@ export struct BotNotificationsPage {
         this.couldNotFinish = config.notifyCouldNotFinish;
       }
     } catch (err) {
-      this.errorText = '读取通知设置失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取通知设置失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -67,7 +68,7 @@ export struct BotNotificationsPage {
       this.taskComplete = config.notifyTaskComplete;
       this.couldNotFinish = config.notifyCouldNotFinish;
     } catch (err) {
-      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '保存失败：' + hostErrorText(err);
       promptAction.showToast({ message: '保存失败' });
       await this.load();
     }

@@ -15,9 +15,19 @@ export interface OrcaSocket {
   onClose(handler: (code: number, reason: string) => void): void
 }
 
+/** The bot failure main sends beside its English (`shared/bots/bot-failure-copy.ts`). */
+export interface BotFailureRef {
+  code: string
+}
+
+export interface RpcErrorData {
+  botFailure?: BotFailureRef
+}
+
 export interface RpcErrorBody {
   code: string
   message: string
+  data?: RpcErrorData
 }
 
 export interface RpcMeta {
@@ -239,6 +249,12 @@ export class OrcaRpcClient {
     const error = envelope.error
     if (error === undefined) {
       return 'rpc failed'
+    }
+    // Main keeps `runtime_error` for older clients but names the real refusal in `data.botFailure`;
+    // that code is what pages branch on, so put it where the code normally goes.
+    const data = error.data
+    if (data !== undefined && data.botFailure !== undefined && data.botFailure.code.length > 0) {
+      return data.botFailure.code + ': ' + error.message
     }
     return error.code + ': ' + error.message
   }

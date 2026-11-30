@@ -9,6 +9,7 @@ import {
   BotGroupTurnInfo, newGroupMessageId, newGroupThread, readBotGroup, renameGroupThread,
   sendToBotGroup, stopBotGroup
 } from '../../orca/app/botGroupsApi';
+import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -58,7 +59,7 @@ export struct BotGroupRoomPage {
       this.apply(reading);
       this.errorText = '';
     } catch (err) {
-      this.errorText = '读取房间失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取房间失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -85,7 +86,7 @@ export struct BotGroupRoomPage {
       this.hasEarlier = reading.hasEarlier;
       this.group = reading.group;
     } catch (err) {
-      this.errorText = '读取更早消息失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '读取更早消息失败：' + hostErrorText(err);
     }
     this.loadingEarlier = false;
   }
@@ -107,7 +108,7 @@ export struct BotGroupRoomPage {
       // The host bumps the revision when a message lands; take the fresh one.
       await this.refresh();
     } catch (err) {
-      this.errorText = '发送失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '发送失败：' + hostErrorText(err);
     }
     this.sending = false;
   }
@@ -140,7 +141,7 @@ export struct BotGroupRoomPage {
       }
       await this.refresh();
     } catch (err) {
-      this.errorText = '停止失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '停止失败：' + hostErrorText(err);
     }
     this.stopping = false;
   }
@@ -157,7 +158,7 @@ export struct BotGroupRoomPage {
       this.threadId = thread.id;
       await this.load();
     } catch (err) {
-      this.errorText = '开新话题失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '开新话题失败：' + hostErrorText(err);
     }
     this.busyThread = false;
   }
@@ -174,7 +175,7 @@ export struct BotGroupRoomPage {
       this.renameDraft = '';
       await this.refresh();
     } catch (err) {
-      this.errorText = '改名失败：' + (err instanceof Error ? err.message : '未知错误');
+      this.errorText = '改名失败：' + hostErrorText(err);
     }
     this.busyThread = false;
   }
