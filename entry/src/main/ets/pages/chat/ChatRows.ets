@@ -416,16 +416,25 @@ export struct ToolGroupRow {
 export struct SystemRow {
   @Param message: ChatMessageView = new ChatMessageView();
 
+  private isError(): boolean {
+    return this.message.tone === 'error';
+  }
+
+  private isWarning(): boolean {
+    return this.message.tone === 'warning';
+  }
+
   build() {
     Row() {
       Text(this.message.text)
-        .fontSize(11.5)
-        .lineHeight(16)
-        .fontColor($r('app.color.muted'))
+        .fontSize(this.isError() || this.isWarning() ? 12 : 11.5)
+        .lineHeight(17)
+        .fontColor(this.isError() ? $r('app.color.error_text')
+          : (this.isWarning() ? $r('app.color.notice_warning') : $r('app.color.muted')))
         .textAlign(TextAlign.Center)
         .padding({ left: 10, right: 10, top: 5, bottom: 5 })
         .borderRadius(10)
-        .backgroundColor($r('app.color.subtle'))
+        .backgroundColor(this.isError() ? $r('app.color.error_surface') : $r('app.color.subtle'))
         .copyOption(CopyOptions.LocalDevice)
     }
     .width('100%')

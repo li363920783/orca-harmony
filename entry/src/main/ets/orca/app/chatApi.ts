@@ -22,6 +22,10 @@ export class ChatMessageView {
   toolSummary: string = '';
   isTool: boolean = false;
   timeMs: number = 0;
+  /** Host status rows only: 'error' | 'warning' | 'notice' (journal status body `tone`). */
+  tone: string = '';
+  /** Display-only: a provider-retry row; only the newest of a run is drawn (host parity). */
+  isRetry: boolean = false;
   /** Display-only: reasoning duration derived from the next timed row, 0 when unknown. */
   thinkMs: number = 0;
   /** Display-only: members of a collapsed consecutive tool run; empty on ordinary rows. */

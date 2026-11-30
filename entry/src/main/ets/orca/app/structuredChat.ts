@@ -87,6 +87,11 @@ interface WireJournalBody {
   detail?: string | null;
   options?: WireOption[];
   resolution?: WireResolution;
+  /** status body: the one line the host wants said (errors, retries, memory notes). */
+  text?: string;
+  /** status body: 'error' | 'warning' | 'notice'; absent means neutral. */
+  tone?: string;
+  presentation?: string;
 }
 
 interface WireJournalItem {
@@ -172,6 +177,23 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
     line.role = 'tool-call';
     line.toolName = '等待回答';
     line.toolSummary = body.question !== undefined ? body.question : '';
+  } else if (body.kind === 'status') {
+    // Host explanations (errors, retries, memory notes). Dropping them leaves a send
+    // that never answers with no reason on screen, which is the worst failure mode.
+    const said = body.text !== undefined ? body.text.trim() : '';
+    if (said.length === 0) {
+      return views;
+    }
+    const note = new ChatMessageView();
+    note.id = id;
+    note.role = 'system';
+    note.tone = body.tone !== undefined ? body.tone : '';
+    // Item ids are URI-encoded on the wire: `orca:provider-retry%3Aclaude%3A2%3A7`.
+    note.isRetry = id.indexOf('orca:provider-retry%3A') === 0 || id.indexOf('orca:provider-retry:') === 0;
+    note.text = said;
+    note.timeMs = timeMs;
+    views.push(note);
+    return views;
   } else {
     return views;
   }

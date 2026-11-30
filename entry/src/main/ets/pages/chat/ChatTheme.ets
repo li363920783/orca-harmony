@@ -113,6 +113,16 @@ export function prepareChatRows(rows: ChatMessageView[]): ChatMessageView[] {
   let i = 0;
   while (i < rows.length) {
     const row = rows[i];
+    if (row.isRetry) {
+      // Host parity: one run of retries draws only its newest row; anything else ends the run.
+      let end = i;
+      while (end < rows.length && rows[end].isRetry) {
+        end++;
+      }
+      out.push(rows[end - 1]);
+      i = end;
+      continue;
+    }
     if (row.isTool) {
       let end = i;
       while (end < rows.length && rows[end].isTool) {
