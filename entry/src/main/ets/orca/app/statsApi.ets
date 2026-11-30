@@ -53,7 +53,7 @@ export async function readStatsSummary(service: ConnectionService,
   if (client === undefined) {
     return out;
   }
-  const reply = await client.call<SummarySource>('stats.summary', undefined, rpc.executionHost);
+  const reply = await client.call<SummarySource>('stats.summary', undefined, rpc.executionHost, 20000);
   const result = reply.result;
   if (result === undefined || result === null) {
     return out;

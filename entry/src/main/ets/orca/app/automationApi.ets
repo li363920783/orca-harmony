@@ -185,6 +185,9 @@ function resolveRpc(service: ConnectionService, hostId: string): AutomationRpc {
   return rpc;
 }
 
+/** Serializes to `{}`: the params object Android sends for a call that takes none. */
+class EmptyParams {}
+
 async function automationCall<T>(service: ConnectionService, hostId: string,
   method: string, params?: Object): Promise<T> {
   const rpc = resolveRpc(service, hostId);
@@ -192,7 +195,10 @@ async function automationCall<T>(service: ConnectionService, hostId: string,
   if (client === undefined) {
     throw new Error('未连接到电脑');
   }
-  const reply = await client.call<T>(method, params, rpc.executionHost);
+  // Android sends `{}` for a paramless automation call; an absent params object can stall the
+  // host's reply, so match it. Host-scoped reads can queue behind a busy runtime.
+  const send: Object = params !== undefined ? params : new EmptyParams();
+  const reply = await client.call<T>(method, send, rpc.executionHost, 25000);
   return reply.result;
 }
 
