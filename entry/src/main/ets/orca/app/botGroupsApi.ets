@@ -180,6 +180,10 @@ interface GroupOneSource {
   group?: GroupSource | null;
 }
 
+interface GroupSendSource {
+  message?: MessageSource | null;
+}
+
 interface GroupReadSource {
   group?: GroupSource | null;
   messages?: MessageSource[] | null;
@@ -465,8 +469,10 @@ export async function sendToBotGroup(service: ConnectionService, hostId: string,
   }
   params.messageId = messageId;
   params.text = text;
-  const reply = await botCall<MessageSource>(service, hostId, 'bots.groups.send', params);
-  return parseMessage(reply);
+  const reply = await botCall<GroupSendSource>(service, hostId, 'bots.groups.send', params);
+  const message = reply.message;
+  return message !== undefined && message !== null ? parseMessage(message)
+    : new BotGroupMessageInfo();
 }
 
 /** Stops every member's turn in the room, or one member's. */
