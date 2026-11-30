@@ -430,6 +430,20 @@ export class ConnectionService {
     return this.hosts.get(executionHost) !== undefined;
   }
 
+  /** Every directly paired computer's key: the primary `''` first, then each extra host. */
+  hostKeys(): string[] {
+    const out: string[] = [''];
+    this.hosts.forEach((client: OrcaRpcClient, key: string): void => {
+      out.push(key);
+    });
+    return out;
+  }
+
+  /** A computer's display name by key; an unknown key still reads as the paired desktop. */
+  hostLabel(hostKey: string): string {
+    return this.labelOf(hostKey);
+  }
+
   /** One socket per paired link; the first link is the primary this page treats as `''`. */
   async connect(links: string[]): Promise<ConnectResult> {
     const selfTest = runSelfTests();

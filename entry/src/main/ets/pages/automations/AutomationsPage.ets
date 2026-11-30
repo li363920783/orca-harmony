@@ -1,25 +1,92 @@
 /** Automations: grouped list, enable switches, and a detail page with recent runs. */
 import { curves, promptAction } from '@kit.ArkUI';
 import { ConnectionService } from '../../orca/app/ConnectionService';
+import { agentLabel } from '../../orca/app/botApi';
 import {
-  AutomationInfo, GROUP_EVENT, GROUP_ONCE, GROUP_SCHEDULED, nextRunText, readAutomations,
-  setAutomationEnabled, triggerText
+  AutomationInfo, AutomationRunInfo, formatClock, GROUP_EVENT, GROUP_ONCE,
+  GROUP_SCHEDULED, readAutomationRuns, readAutomations, runResultText,
+  scheduleText, setAutomationEnabled, triggerText
 } from '../../orca/app/automationApi';
+import { relativeTime } from '../../orca/app/WorkspaceModels';
+import { StateMark } from '../../orca/ui/StatusDot';
+import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 import { AutomationDetailPage } from './AutomationDetailPage';
+
+const RECENT_RUN_LIMIT: number = 5;
+const RUNS_PER_AUTOMATION: number = 3;
+
+/** One recent run plus the automation it belongs to, so a tap knows which detail to open. */
+class RecentRun {
+  automationId: string = '';
+  name: string = '';
+  run: AutomationRunInfo = new AutomationRunInfo();
+}
+
+/** The agent an automation runs as, in the one word the row has room for. */
+function planAgent(agentId: string): string {
+  if (agentId.length === 0) {
+    return '';
+  }
+  return agentId === 'claude' ? 'Claude' : agentLabel(agentId);
+}
+
+/** The row's plan line: its schedule or trigger, then the agent. */
+function planText(info: AutomationInfo): string {
+  const base = info.group === GROUP_SCHEDULED ? scheduleText(info.rrule) : triggerText(info);
+  const agent = planAgent(info.agentId);
+  return agent.length > 0 ? base + ' · ' + agent : base;
+}
+
+/** Both lines always carry their label, so 「下次」 and 「上次」 never swap places. */
+function nextLine(info: AutomationInfo): string {
+  if (!info.enabled) {
+    return '下次 已停用';
+  }
+  if (info.nextRunAt <= 0) {
+    return info.group === GROUP_EVENT ? '下次 等待事件' : '下次 未排期';
+  }
+  return '下次 ' + formatClock(info.nextRunAt);
+}
+
+function lastLine(info: AutomationInfo): string {
+  return info.lastRunAt > 0 ? '上次 ' + formatClock(info.lastRunAt) : '上次 从未运行';
+}
+
+/** Dot colour for a run: green done, amber for a failed dispatch, a spinner while running. */
+function runState(status: string): string {
+  if (status === 'completed') {
+    return 'done';
+  }
+  if (status === 'dispatch_failed') {
+    return 'blocked';
+  }
+  if (status === 'pending' || status === 'dispatching' || status === 'dispatched') {
+    return 'working';
+  }
+  return '';
+}
+
+function runTitle(item: RecentRun): string {
+  const name = item.name.length > 0 ? item.name : '运行';
+  return item.run.runNumber > 0 ? name + ' run ' + item.run.runNumber : name;
+}
 
 @ComponentV2
 export struct AutomationsPage {
   @Param service: ConnectionService = new ConnectionService();
   /** Empty for the paired desktop; `runtime:…` for a relayed server. */
   @Param hostId: string = '';
+  /** True when the page is a bottom tab: no back chevron, and room for the floating bar. */
+  @Param embedded: boolean = false;
   @Event onBack: () => void = (): void => {};
 
   @Local loading: boolean = true;
   @Local errorText: string = '';
   @Local automations: AutomationInfo[] = [];
+  @Local recent: RecentRun[] = [];
   @Local savingId: string = '';
   @Local detail: AutomationInfo | undefined = undefined;
   @Local insets: WindowInsets = windowInsets();
@@ -43,10 +110,43 @@ export struct AutomationsPage {
     try {
       const info = await readAutomations(this.service, this.hostId);
       this.automations = info.automations;
+      await this.loadRuns();
     } catch (err) {
       this.errorText = '读取自动化失败：' + (err instanceof Error ? err.message : '未知错误');
     }
     this.loading = false;
+  }
+
+  /** Recent runs across every automation, newest first; one failed read leaves the rest visible. */
+  private async loadRuns(): Promise<void> {
+    const all: RecentRun[] = [];
+    for (let i = 0; i < this.automations.length; i++) {
+      const automation = this.automations[i];
+      try {
+        const runs = await readAutomationRuns(this.service, this.hostId, automation.id,
+          RUNS_PER_AUTOMATION);
+        for (let j = 0; j < runs.length; j++) {
+          const item = new RecentRun();
+          item.automationId = automation.id;
+          item.name = automation.name;
+          item.run = runs[j];
+          all.push(item);
+        }
+      } catch (err) {
+        // The list still stands; a history read is best effort.
+      }
+    }
+    all.sort((a: RecentRun, b: RecentRun): number => b.run.at - a.run.at);
+    this.recent = all.length > RECENT_RUN_LIMIT ? all.slice(0, RECENT_RUN_LIMIT) : all;
+  }
+
+  private openRun(item: RecentRun): void {
+    for (let i = 0; i < this.automations.length; i++) {
+      if (this.automations[i].id === item.automationId) {
+        this.openDetail(this.automations[i]);
+        return;
+      }
+    }
   }
 
   private async toggle(automation: AutomationInfo, enabled: boolean): Promise<void> {
@@ -128,13 +228,18 @@ export struct AutomationsPage {
           .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(triggerText(automation))
+        Text(planText(automation))
           .fontSize(11)
           .fontColor($r('app.color.muted'))
           .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(nextRunText(automation))
+        Text(nextLine(automation))
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+          .maxLines(1)
+        Text(lastLine(automation))
           .fontSize(11)
           .fontColor($r('app.color.faint'))
           .width('100%')
@@ -150,6 +255,61 @@ export struct AutomationsPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+  }
+
+  /** One recent run: status dot, its name and run number, outcome, and how long ago. */
+  @Builder
+  runRow(item: RecentRun) {
+    Row({ space: 10 }) {
+      StateMark({ state: runState(item.run.status), diameter: 9 })
+      Column({ space: 2 }) {
+        Text(runTitle(item))
+          .fontSize(14)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(runResultText(item.run.status))
+          .fontSize(11)
+          .fontColor(item.run.status === 'dispatch_failed' ? $r('app.color.error_text')
+            : $r('app.color.muted'))
+          .width('100%')
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Text(relativeTime(item.run.at))
+        .fontSize(10)
+        .fontColor($r('app.color.faint'))
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .onClick((): void => { this.openRun(item); })
+  }
+
+  @Builder
+  recentSection() {
+    if (this.recent.length > 0) {
+      Column({ space: 8 }) {
+        Text('最近运行')
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .padding({ left: 4 })
+        Column() {
+          ForEach(this.recent, (item: RecentRun): void => {
+            this.runRow(item)
+          }, (item: RecentRun): string => 'run|' + item.run.id)
+        }
+        .width('100%')
+        .borderRadius(BOT_CARD_RADIUS)
+        .backgroundBlurStyle(GLASS_BLUR)
+        .systemMaterial(glassSurface())
+        .border({ width: 1, color: $r('app.color.card_border') })
+        .clip(true)
+      }
+      .width('100%')
+    }
   }
 
   @Builder
@@ -189,15 +349,26 @@ export struct AutomationsPage {
   @Builder
   listView() {
     Column({ space: 0 }) {
-      BotPageHeader({
-        title: '自动化',
-        topInset: this.topInset(),
-        actionLabel: '刷新',
-        actionBusy: this.loading,
-        actionEnabled: !this.loading,
-        onBack: this.onBack,
-        onAction: (): void => { this.load(); }
-      })
+      if (this.embedded) {
+        HomeHeader({
+          topInset: this.topInset(),
+          title: '自动化',
+          subtitle: this.automations.length + ' 个自动化',
+          refreshing: this.loading,
+          showRefresh: true,
+          onRefresh: (): void => { this.load(); }
+        })
+      } else {
+        BotPageHeader({
+          title: '自动化',
+          topInset: this.topInset(),
+          actionLabel: '刷新',
+          actionBusy: this.loading,
+          actionEnabled: !this.loading,
+          onBack: this.onBack,
+          onAction: (): void => { this.load(); }
+        })
+      }
       Scroll() {
         Column({ space: 12 }) {
           if (this.errorText.length > 0) {
@@ -239,6 +410,7 @@ export struct AutomationsPage {
             this.groupSection(GROUP_EVENT)
             this.groupSection(GROUP_ONCE)
           }
+          this.recentSection()
           Text('开关立即写回电脑；稍后生效的下次运行时间会随列表刷新。')
             .fontSize(11)
             .fontColor($r('app.color.faint'))
@@ -246,7 +418,7 @@ export struct AutomationsPage {
             .padding({ left: 4 })
         }
         .width('100%')
-        .padding({ left: 12, right: 12, bottom: 40 })
+        .padding({ left: 12, right: 12, bottom: this.embedded ? 150 : 40 })
       }
       .align(Alignment.Top)
       .width('100%')

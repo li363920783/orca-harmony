@@ -475,8 +475,11 @@ function pad2(value: number): string {
   return value < 10 ? '0' + value : '' + value;
 }
 
+/** 24h hour -> the phone-facing 12h clock: 上午/下午, with 12 for noon and midnight. */
 function clockOf(hour: number, minute: number): string {
-  return pad2(hour) + ':' + pad2(minute);
+  const suffix = hour < 12 ? '上午' : '下午';
+  const bare = hour % 12;
+  return suffix + (bare === 0 ? 12 : bare) + ':' + pad2(minute);
 }
 
 function intParam(expression: string, key: string): number {
