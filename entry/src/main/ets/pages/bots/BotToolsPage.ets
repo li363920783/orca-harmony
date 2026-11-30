@@ -76,6 +76,8 @@ export struct BotToolsPage {
       await this.load();
     } catch (err) {
       this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+      // The switch already moved; re-read so it shows what the host actually kept.
+      await this.load();
     }
     this.saving = false;
   }
