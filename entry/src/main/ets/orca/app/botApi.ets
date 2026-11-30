@@ -58,6 +58,16 @@ export class BotConfig {
   hostMcpServers: boolean = false;
   /** "3" | "5" | "7" | "14" | "never"; empty reads as the host default (5). */
   itemsStale: string = '';
+  /** Look around, as saved; absent on the host reads as its defaults (on, 4h, weekdays). */
+  lookAroundOn: boolean = true;
+  lookAroundEvery: string = 'every-4h';
+  lookAroundWeekdaysOnly: boolean = true;
+  lookAroundFocus: string = '';
+  /** Memory upkeep; absent reads as on, each night. */
+  tidyUpOn: boolean = true;
+  tidyUpEvery: string = 'night';
+  /** Projects whose skills the bot loads. */
+  skillProjects: string[] = [];
   updatedAt: number = 0;
 }
 
@@ -201,6 +211,18 @@ interface LaunchSource {
   options?: Record<string, string>;
 }
 
+interface LookAroundSource {
+  on?: boolean;
+  every?: string;
+  weekdaysOnly?: boolean;
+  focus?: string;
+}
+
+interface TidyUpSource {
+  on?: boolean;
+  every?: string;
+}
+
 interface BotSource {
   id?: string;
   name?: string;
@@ -223,6 +245,9 @@ interface BotSource {
   googleAccounts?: string[];
   hostMcpServers?: boolean;
   itemsStale?: number | string;
+  lookAround?: LookAroundSource | null;
+  tidyUp?: TidyUpSource | null;
+  skillProjects?: string[];
   updatedAt?: number;
 }
 
@@ -395,6 +420,20 @@ export function parseBot(source: BotSource | undefined): BotConfig {
   const stale = source.itemsStale;
   bot.itemsStale = stale === undefined || stale === null ? ''
     : (typeof stale === 'string' ? stale : '' + stale);
+  const look = source.lookAround !== undefined && source.lookAround !== null
+    ? source.lookAround : undefined;
+  if (look !== undefined) {
+    bot.lookAroundOn = look.on !== false;
+    bot.lookAroundEvery = textOf(look.every).length > 0 ? textOf(look.every) : 'every-4h';
+    bot.lookAroundWeekdaysOnly = look.weekdaysOnly !== false;
+    bot.lookAroundFocus = textOf(look.focus);
+  }
+  const tidy = source.tidyUp !== undefined && source.tidyUp !== null ? source.tidyUp : undefined;
+  if (tidy !== undefined) {
+    bot.tidyUpOn = tidy.on !== false;
+    bot.tidyUpEvery = textOf(tidy.every).length > 0 ? textOf(tidy.every) : 'night';
+  }
+  bot.skillProjects = stringArray(source.skillProjects);
   bot.updatedAt = numOf(source.updatedAt);
   return bot;
 }
@@ -413,6 +452,20 @@ export class BotLaunchUpdate {
 }
 
 /** Only the fields an update sets are serialised; `undefined` clears nothing. */
+/** Look around is set through its own RPC; these are the fields `bots.update` would carry. */
+export class BotLookAroundUpdate {
+  on?: boolean;
+  every?: string;
+  weekdaysOnly?: boolean;
+  focus?: string;
+}
+
+/** Memory upkeep, as `bots.update` takes it. */
+export class BotTidyUpUpdate {
+  on?: boolean;
+  every?: string;
+}
+
 export class BotUpdates {
   name?: string;
   agent?: string;
@@ -433,7 +486,10 @@ export class BotUpdates {
   github?: Object | null;
   google?: boolean;
   skillProjects?: string[];
-  itemsStale?: string;
+  lookAround?: BotLookAroundUpdate;
+  tidyUp?: BotTidyUpUpdate;
+  /** 3 | 5 | 7 | 14, or 'never'. */
+  itemsStale?: number | string;
 }
 
 class BotUpdateRequest {

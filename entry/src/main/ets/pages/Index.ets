@@ -29,6 +29,11 @@ import { BotToolsPage } from './bots/BotToolsPage';
 import { BotComputerPage } from './bots/BotComputerPage';
 import { BotAgentPage } from './bots/BotAgentPage';
 import { BotItemsPage } from './bots/BotItemsPage';
+import { BotLookAroundPage } from './bots/BotLookAroundPage';
+import { BotTidyUpPage } from './bots/BotTidyUpPage';
+import { BotMemoryPage } from './bots/BotMemoryPage';
+import { BotSkillsPage } from './bots/BotSkillsPage';
+import { BotStalePage } from './bots/BotStalePage';
 import { TasksPage } from './tasks/TasksPage';
 import { TaskDetailPage } from './tasks/TaskDetailPage';
 import { LinearIssueInfo } from '../orca/app/tasksApi';
@@ -624,6 +629,31 @@ struct Index {
             })
           } else if (this.botPage === 'computer') {
             BotComputerPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'look-around') {
+            BotLookAroundPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'tidy-up') {
+            BotTidyUpPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'memory') {
+            BotMemoryPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'skills') {
+            BotSkillsPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'stale') {
+            BotStalePage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }
             })

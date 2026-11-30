@@ -2,6 +2,7 @@
 import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, collectSessions, relativeTime } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotConfig, readBot, agentLabel, permissionModeLabel } from '../../orca/app/botApi';
+import { lookAroundEveryLabel, staleDayLabel, tidyUpEveryLabel } from '../../orca/app/botSettingsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { GLASS_BLUR, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
@@ -16,6 +17,11 @@ const PAGE_TOOLS: string = 'tools';
 const PAGE_COMPUTER: string = 'computer';
 const PAGE_AGENT: string = 'agent';
 const PAGE_ITEMS: string = 'items';
+const PAGE_LOOK_AROUND: string = 'look-around';
+const PAGE_TIDY_UP: string = 'tidy-up';
+const PAGE_MEMORY: string = 'memory';
+const PAGE_SKILLS: string = 'skills';
+const PAGE_STALE: string = 'stale';
 
 function runStateLabel(status: string, paused: boolean): string {
   if (paused) {
@@ -157,6 +163,33 @@ export struct BotDetailPage {
   private subtitleOf(page: string, title: string): string {
     if (page === PAGE_ITEMS) {
       return this.bot.needsYou > 0 ? this.bot.needsYou + ' 件待你处理' : '没有待你处理的事';
+    }
+    if (page === PAGE_LOOK_AROUND) {
+      if (this.config === undefined) {
+        return this.loading ? '读取中…' : '需要更新服务端';
+      }
+      return this.config.lookAroundOn
+        ? lookAroundEveryLabel(this.config.lookAroundEvery)
+        : '已关闭';
+    }
+    if (page === PAGE_TIDY_UP) {
+      if (this.config === undefined) {
+        return this.loading ? '读取中…' : '需要更新服务端';
+      }
+      return this.config.tidyUpOn ? tidyUpEveryLabel(this.config.tidyUpEvery) : '已关闭';
+    }
+    if (page === PAGE_MEMORY) {
+      return '它记得的事，以及每次改动';
+    }
+    if (page === PAGE_SKILLS) {
+      return this.config === undefined
+        ? (this.loading ? '读取中…' : '需要更新服务端')
+        : (this.config.skillProjects.length + ' 个关联项目');
+    }
+    if (page === PAGE_STALE) {
+      return this.config === undefined
+        ? (this.loading ? '读取中…' : '需要更新服务端')
+        : staleDayLabel(this.config.itemsStale);
     }
     if (page === PAGE_IDENTITY) {
       return this.bot.name + ' · ' + this.agentText();
@@ -384,6 +417,16 @@ export struct BotDetailPage {
             this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
             this.divider()
             this.entry('💻', '电脑', PAGE_COMPUTER)
+            this.divider()
+            this.entry('🌤️', '四处看看', PAGE_LOOK_AROUND)
+            this.divider()
+            this.entry('🧹', '整理记忆', PAGE_TIDY_UP)
+            this.divider()
+            this.entry('🧠', '记忆', PAGE_MEMORY)
+            this.divider()
+            this.entry('🧩', '技能', PAGE_SKILLS)
+            this.divider()
+            this.entry('🗓️', '陈旧天数', PAGE_STALE)
             this.divider()
             this.entry('⚙️', 'Agent 配置', PAGE_AGENT)
           }
