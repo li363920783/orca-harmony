@@ -503,6 +503,17 @@ interface MemoryTextReply {
 /** MEMORY.md itself, read from the bot's folder workspace. */
 export async function readMemoryText(service: ConnectionService, hostId: string,
   folderWorkspaceId: string): Promise<string> {
+  return await readHomeFile(service, hostId, folderWorkspaceId, 'MEMORY.md');
+}
+
+/** SOUL.md itself: the bot's character, as its own folder holds it. */
+export async function readSoulText(service: ConnectionService, hostId: string,
+  folderWorkspaceId: string): Promise<string> {
+  return await readHomeFile(service, hostId, folderWorkspaceId, 'SOUL.md');
+}
+
+async function readHomeFile(service: ConnectionService, hostId: string,
+  folderWorkspaceId: string, name: string): Promise<string> {
   const rpc = resolveRpc(service, hostId);
   const client = rpc.client;
   if (client === undefined) {
@@ -510,7 +521,7 @@ export async function readMemoryText(service: ConnectionService, hostId: string,
   }
   const request = new MemoryFileRequest();
   request.worktree = 'id:' + folderWorkspaceId;
-  request.relativePath = 'MEMORY.md';
+  request.relativePath = name;
   const reply = await client.call<MemoryTextReply>('files.read', request, rpc.executionHost);
   return textOf(reply.result.content);
 }

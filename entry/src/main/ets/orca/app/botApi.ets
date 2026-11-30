@@ -68,6 +68,10 @@ export class BotConfig {
   tidyUpEvery: string = 'night';
   /** Projects whose skills the bot loads. */
   skillProjects: string[] = [];
+  /** Which of its three notifications reach the owner; absent reads as all on. */
+  notifyNeedsPermission: boolean = true;
+  notifyTaskComplete: boolean = true;
+  notifyCouldNotFinish: boolean = true;
   updatedAt: number = 0;
 }
 
@@ -223,6 +227,12 @@ interface TidyUpSource {
   every?: string;
 }
 
+interface NotificationsSource {
+  needsPermission?: boolean;
+  taskComplete?: boolean;
+  couldNotFinish?: boolean;
+}
+
 interface BotSource {
   id?: string;
   name?: string;
@@ -248,6 +258,7 @@ interface BotSource {
   lookAround?: LookAroundSource | null;
   tidyUp?: TidyUpSource | null;
   skillProjects?: string[];
+  notifications?: NotificationsSource | null;
   updatedAt?: number;
 }
 
@@ -258,6 +269,10 @@ interface BotsListSource {
 
 interface BotReplySource {
   bot?: BotSource;
+}
+
+interface BotChatSource {
+  sessionId?: string;
 }
 
 interface ToolSource {
@@ -434,6 +449,13 @@ export function parseBot(source: BotSource | undefined): BotConfig {
     bot.tidyUpEvery = textOf(tidy.every).length > 0 ? textOf(tidy.every) : 'night';
   }
   bot.skillProjects = stringArray(source.skillProjects);
+  const notify = source.notifications !== undefined && source.notifications !== null
+    ? source.notifications : undefined;
+  if (notify !== undefined) {
+    bot.notifyNeedsPermission = notify.needsPermission !== false;
+    bot.notifyTaskComplete = notify.taskComplete !== false;
+    bot.notifyCouldNotFinish = notify.couldNotFinish !== false;
+  }
   bot.updatedAt = numOf(source.updatedAt);
   return bot;
 }
@@ -466,6 +488,13 @@ export class BotTidyUpUpdate {
   every?: string;
 }
 
+/** The three switches, all sent together because the schema requires the whole object. */
+export class BotNotificationsUpdate {
+  needsPermission: boolean = true;
+  taskComplete: boolean = true;
+  couldNotFinish: boolean = true;
+}
+
 export class BotUpdates {
   name?: string;
   agent?: string;
@@ -486,6 +515,7 @@ export class BotUpdates {
   github?: Object | null;
   google?: boolean;
   skillProjects?: string[];
+  notifications?: BotNotificationsUpdate;
   lookAround?: BotLookAroundUpdate;
   tidyUp?: BotTidyUpUpdate;
   /** 3 | 5 | 7 | 14, or 'never'. */
@@ -582,6 +612,35 @@ export async function saveAgent(service: ConnectionService, hostId: string, botI
   const updates = new BotUpdates();
   updates.agent = agent;
   return await updateBot(service, hostId, botId, updates);
+}
+
+export async function saveNotifications(service: ConnectionService, hostId: string,
+  botId: string, needsPermission: boolean, taskComplete: boolean,
+  couldNotFinish: boolean): Promise<BotConfig> {
+  const notifications = new BotNotificationsUpdate();
+  notifications.needsPermission = needsPermission;
+  notifications.taskComplete = taskComplete;
+  notifications.couldNotFinish = couldNotFinish;
+  const updates = new BotUpdates();
+  updates.notifications = notifications;
+  return await updateBot(service, hostId, botId, updates);
+}
+
+/** Deletes the bot only: its folder, soul and memory stay, exactly as the phone does it. */
+export async function deleteBot(service: ConnectionService, hostId: string,
+  botId: string): Promise<void> {
+  const request = new BotIdRequest();
+  request.botId = botId;
+  await botCall<Object>(service, hostId, 'bots.delete', request);
+}
+
+/** Opens (creating on first use) the bot's Home Chat; resolves to that chat's session id. */
+export async function openBotChat(service: ConnectionService, hostId: string,
+  botId: string): Promise<string> {
+  const request = new BotIdRequest();
+  request.botId = botId;
+  const result = await botCall<BotChatSource>(service, hostId, 'bots.chat.open', request);
+  return textOf(result.sessionId);
 }
 
 export async function removeMember(service: ConnectionService, hostId: string,

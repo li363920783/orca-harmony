@@ -1,7 +1,10 @@
 /** Bot hub: face, name, specialty, run state, agent, computer, and every settings page. */
-import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, collectSessions, relativeTime } from '../../orca/app/WorkspaceModels';
+import { promptAction } from '@kit.ArkUI';
+import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, collectSessions, relativeTime, AgentSession } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
-import { BotConfig, readBot, agentLabel, permissionModeLabel } from '../../orca/app/botApi';
+import {
+  BotConfig, deleteBot, openBotChat, readBot, agentLabel, permissionModeLabel, savePaused
+} from '../../orca/app/botApi';
 import { lookAroundEveryLabel, staleDayLabel, tidyUpEveryLabel } from '../../orca/app/botSettingsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark } from '../../orca/ui/StatusDot';
@@ -20,6 +23,8 @@ const PAGE_ITEMS: string = 'items';
 const PAGE_LOOK_AROUND: string = 'look-around';
 const PAGE_TIDY_UP: string = 'tidy-up';
 const PAGE_MEMORY: string = 'memory';
+const PAGE_SOUL: string = 'soul';
+const PAGE_NOTIFICATIONS: string = 'notifications';
 const PAGE_SKILLS: string = 'skills';
 const PAGE_STALE: string = 'stale';
 
@@ -59,6 +64,10 @@ export struct BotDetailPage {
   @Local config: BotConfig | undefined = undefined;
   @Local loading: boolean = true;
   @Local errorText: string = '';
+  @Local openingChat: boolean = false;
+  /** Active switch and Delete, the two writes this hub does itself. */
+  @Local savingPaused: boolean = false;
+  @Local deleting: boolean = false;
   @Local insets: WindowInsets = windowInsets();
   @Local pressedKey: string = '';
 
@@ -93,6 +102,44 @@ export struct BotDetailPage {
   private agentText(): string {
     const agent = this.config !== undefined ? this.config.agent : this.bot.agent;
     return agentLabel(agent);
+  }
+
+  /**
+   * The bot's Home Chat, exactly as the desktop opens it: ask the host to open (or create)
+   * the chat, then hand the returned session to the shared chat page. The workspace selector
+   * is the bot's folder, so the tab strip and the composer land in its own Home.
+   */
+  private async openChat(): Promise<void> {
+    if (this.openingChat || !this.service.isConnected()) {
+      return;
+    }
+    this.openingChat = true;
+    this.errorText = '';
+    try {
+      const sessionId = await openBotChat(this.service, this.hostId, this.bot.id);
+      if (sessionId.length === 0) {
+        this.errorText = '电脑没有返回它的聊天，可能需要更新服务端';
+      } else {
+        const folderId = this.config !== undefined ? this.config.folderWorkspaceId
+          : this.bot.folderWorkspaceId;
+        const agent = new AgentSession();
+        agent.agent = this.config !== undefined ? this.config.agent : this.bot.agent;
+        agent.agentType = agent.agent;
+        agent.sessionId = sessionId;
+        agent.title = this.bot.name;
+        agent.state = 'structured';
+        agent.structured = true;
+        const ref = new SessionRef();
+        ref.workspaceId = folderId.length > 0 ? 'folder:' + folderId : '';
+        ref.workspaceName = this.bot.name;
+        ref.hostId = this.bot.hostId;
+        ref.agent = agent;
+        this.onOpenSession(ref);
+      }
+    } catch (err) {
+      this.errorText = '打开聊天失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+    this.openingChat = false;
   }
 
   private permissionText(): string {
@@ -140,6 +187,22 @@ export struct BotDetailPage {
     return this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑';
   }
 
+  /** One line for the Notifications row: how many of the three are on. */
+  private notificationsText(): string {
+    if (this.config === undefined) {
+      return this.loading ? '读取中…' : '需要更新服务端';
+    }
+    const on: number = (this.config.notifyNeedsPermission ? 1 : 0) +
+      (this.config.notifyTaskComplete ? 1 : 0) + (this.config.notifyCouldNotFinish ? 1 : 0);
+    if (on === 3) {
+      return '全部三类提醒';
+    }
+    if (on === 0) {
+      return '全部关闭';
+    }
+    return '开着 ' + on + ' 类提醒';
+  }
+
   /** Only its own computer's rows: same-named bots on another server are different bots. */
   private hostRows(): WorkspaceRow[] {
     const out: WorkspaceRow[] = [];
@@ -180,6 +243,12 @@ export struct BotDetailPage {
     }
     if (page === PAGE_MEMORY) {
       return '它记得的事，以及每次改动';
+    }
+    if (page === PAGE_SOUL) {
+      return '它的性格，写在 SOUL.md 里';
+    }
+    if (page === PAGE_NOTIFICATIONS) {
+      return this.notificationsText();
     }
     if (page === PAGE_SKILLS) {
       return this.config === undefined
@@ -254,6 +323,103 @@ export struct BotDetailPage {
       }
     })
     .onClick((): void => { this.onOpenPage(page); })
+  }
+
+  private async setPaused(paused: boolean): Promise<void> {
+    if (this.savingPaused) {
+      return;
+    }
+    this.savingPaused = true;
+    this.errorText = '';
+    try {
+      this.config = await savePaused(this.service, this.hostId, this.bot.id, paused);
+      promptAction.showToast({ message: paused ? '已暂停：它不再回答消息' : '已启用' });
+    } catch (err) {
+      this.errorText = '保存失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+    this.savingPaused = false;
+  }
+
+  private async removeBot(): Promise<void> {
+    if (this.deleting) {
+      return;
+    }
+    this.deleting = true;
+    this.errorText = '';
+    try {
+      await deleteBot(this.service, this.hostId, this.bot.id);
+      promptAction.showToast({ message: '已删除「' + this.bot.name + '」' });
+      this.onBack();
+    } catch (err) {
+      this.errorText = '删除失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+    this.deleting = false;
+  }
+
+  @Builder
+  activeAndDanger() {
+    Column({ space: 0 }) {
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text('活跃')
+            .fontSize(15)
+            .fontColor($r('app.color.ink'))
+          Text('打开时它会回答消息、跑自动化。')
+            .fontSize(11)
+            .fontColor($r('app.color.muted'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: !this.bot.paused })
+          .enabled(!this.savingPaused && this.config !== undefined)
+          .onChange((value: boolean): void => { this.setPaused(!value); })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+
+      Divider().strokeWidth(1).color($r('app.color.divider')).margin({ left: 16 })
+
+      Row({ space: 8 }) {
+        Text(this.deleting ? '正在删除…' : '删除机器人')
+          .fontSize(15)
+          .fontColor($r('app.color.danger'))
+          .layoutWeight(1)
+        if (this.deleting) {
+          LoadingProgress().width(20).height(20).color($r('app.color.muted'))
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+      .enabled(!this.deleting)
+      .onClick((): void => { this.confirmDelete(); })
+    }
+    .width('100%')
+    .borderRadius(BOT_CARD_RADIUS)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .clip(true)
+  }
+
+  /** The desktop's own words: the folder, soul and memory stay. */
+  private confirmDelete(): void {
+    if (this.deleting) {
+      return;
+    }
+    const folder = this.bot.folder.length > 0 ? this.bot.folder : '原处';
+    AlertDialog.show({      title: '删除「' + this.bot.name + '」？',
+      message: '它的文件夹留在 ' + folder + '，灵魂和记忆都还在。',
+      autoCancel: true,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.danger'),
+        action: (): void => { this.removeBot(); }
+      }
+    });
   }
 
   @Builder
@@ -403,6 +569,65 @@ export struct BotDetailPage {
           }
 
           Column({ space: 0 }) {
+            Row({ space: 12 }) {
+              Stack() {
+                Text('💬')
+                  .fontSize(17)
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(11)
+              .backgroundColor(BOT_ROW_ICON_BG)
+
+              Column({ space: 2 }) {
+                Text('和它聊天')
+                  .fontSize(15)
+                  .fontColor($r('app.color.ink'))
+                  .maxLines(1)
+                Text(this.bot.paused ? '已暂停：它不会回答，先在下面「活跃」里打开'
+                  : '它的主页对话，直接说事')
+                  .fontSize(12)
+                  .fontColor($r('app.color.muted'))
+                  .maxLines(2)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              if (this.openingChat) {
+                LoadingProgress()
+                  .width(22)
+                  .height(22)
+                  .color($r('app.color.muted'))
+              } else {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(14)
+                  .fontColor([$r('app.color.faint')])
+              }
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .scale({
+              x: this.pressedKey === 'chat' ? PRESS_SCALE : 1,
+              y: this.pressedKey === 'chat' ? PRESS_SCALE : 1
+            })
+            .animation({ curve: SPRING_SOFT })
+            .onTouch((event: TouchEvent): void => {
+              if (event.type === TouchType.Down) {
+                this.pressedKey = 'chat';
+              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                this.pressedKey = '';
+              }
+            })
+            .onClick((): void => { this.openChat(); })
+          }
+          .width('100%')
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .clip(true)
+
+          Column({ space: 0 }) {
             this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
               PAGE_ITEMS)
             this.divider()
@@ -424,6 +649,10 @@ export struct BotDetailPage {
             this.divider()
             this.entry('🧠', '记忆', PAGE_MEMORY)
             this.divider()
+            this.entry('🫀', '灵魂', PAGE_SOUL)
+            this.divider()
+            this.entry('🔔', '通知', PAGE_NOTIFICATIONS)
+            this.divider()
             this.entry('🧩', '技能', PAGE_SKILLS)
             this.divider()
             this.entry('🗓️', '陈旧天数', PAGE_STALE)
@@ -436,6 +665,8 @@ export struct BotDetailPage {
           .systemMaterial(glassSurface())
           .border({ width: 1, color: $r('app.color.card_border') })
           .clip(true)
+
+          this.activeAndDanger()
 
           Column({ space: 0 }) {
             this.sectionTitle('它的工作区', this.botRows().length)

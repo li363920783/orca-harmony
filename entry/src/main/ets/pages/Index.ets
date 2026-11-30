@@ -32,6 +32,8 @@ import { BotItemsPage } from './bots/BotItemsPage';
 import { BotLookAroundPage } from './bots/BotLookAroundPage';
 import { BotTidyUpPage } from './bots/BotTidyUpPage';
 import { BotMemoryPage } from './bots/BotMemoryPage';
+import { BotSoulPage } from './bots/BotSoulPage';
+import { BotNotificationsPage } from './bots/BotNotificationsPage';
 import { BotSkillsPage } from './bots/BotSkillsPage';
 import { BotStalePage } from './bots/BotStalePage';
 import { TasksPage } from './tasks/TasksPage';
@@ -644,6 +646,16 @@ struct Index {
             })
           } else if (this.botPage === 'memory') {
             BotMemoryPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'soul') {
+            BotSoulPage({
+              bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
+              onBack: (): void => { this.paths.pop(); }
+            })
+          } else if (this.botPage === 'notifications') {
+            BotNotificationsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
               onBack: (): void => { this.paths.pop(); }
             })
