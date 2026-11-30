@@ -1,33 +1,59 @@
 /**
- * Usage tab: `stats.summary` totals for each paired computer. One row of three big numbers,
- * an explicit empty state when the host has no account data, and host chips when more than
- * one computer answered.
+ * Usage tab: `stats.summary` totals for every connected computer. A swipeable row of
+ * glass host chips picks the machine; local and relay servers all load in parallel,
+ * and a host that answers `{}` or cannot be reached reads 暂无数据, never zeros.
  */
 import { ConnectionService } from '../../orca/app/ConnectionService';
-import { readStatsSummary, StatsSummary } from '../../orca/app/statsApi';
-import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
+import { listUsageHosts, readStatsSummary, StatsSummary, UsageHost } from '../../orca/app/statsApi';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE,
+  SPRING_SOFT } from '../../orca/ui/Chrome';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 
 /** One computer plus the totals it answered with. */
 class HostStats {
   hostId: string = '';
   label: string = '';
+  relayed: boolean = false;
   stats: StatsSummary = new StatsSummary();
-  errorText: string = '';
 }
 
-/** Agent time in the biggest whole unit that still reads naturally. */
+/**
+ * Orca 1.4.x serves `stats.summary` in paired-desktop scope: the request is answered by
+ * the paired desktop's own runtime, so a relayed host returns the desktop's totals rather
+ * than its own. Identical relayed numbers are therefore a wrong attribution, not data.
+ */
+function sameTotals(a: StatsSummary, b: StatsSummary): boolean {
+  return a.totalAgentsSpawned === b.totalAgentsSpawned
+    && a.totalPRsCreated === b.totalPRsCreated
+    && a.totalAgentTimeMs === b.totalAgentTimeMs;
+}
+
+/** Agent time in the two units that read naturally: 「X 天 X 小时」 or 「X 小时 X 分钟」. */
 function formatAgentTime(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60000));
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
   if (days > 0) {
-    return days + ' 天';
+    return hours > 0 ? days + ' 天 ' + hours + ' 小时' : days + ' 天';
   }
   if (hours > 0) {
-    return hours + ' 小时';
+    return mins > 0 ? hours + ' 小时 ' + mins + ' 分钟' : hours + ' 小时';
   }
-  return minutes + ' 分钟';
+  return mins + ' 分钟';
+}
+
+/** Counts keep their thousands so a big lifetime total stays readable. */
+function formatCount(value: number): string {
+  const digits = '' + Math.max(0, Math.floor(value));
+  let out = '';
+  for (let i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 === 0) {
+      out += ',';
+    }
+    out += digits.charAt(i);
+  }
+  return out;
 }
 
 @ComponentV2
@@ -39,31 +65,104 @@ export struct UsageTab {
   @Local entries: HostStats[] = [];
   @Local selected: number = 0;
   @Local loading: boolean = true;
+  /** Pull gesture state, kept apart from `loading` so the header spinner and pull ring don't fight. */
+  @Local refreshing: boolean = false;
 
   aboutToAppear(): void {
-    this.load();
+    this.reload(false);
   }
 
-  private async load(): Promise<void> {
-    this.loading = true;
-    const keys = this.service.hostKeys();
-    const next: HostStats[] = [];
-    for (let i = 0; i < keys.length; i++) {
-      const entry = new HostStats();
-      entry.hostId = keys[i];
-      entry.label = this.service.hostLabel(keys[i]);
-      try {
-        entry.stats = await readStatsSummary(this.service, keys[i]);
-      } catch (err) {
-        entry.errorText = '读取使用情况失败：' + (err instanceof Error ? err.message : '未知错误');
+  private async loadOne(host: UsageHost): Promise<HostStats> {
+    const entry = new HostStats();
+    entry.hostId = host.key;
+    entry.label = host.label;
+    entry.relayed = host.relayed;
+    entry.stats = await readStatsSummary(this.service, host.key);
+    return entry;
+  }
+
+  /** Drop relayed copies of the desktop's own totals; leaving them would be a wrong attribution. */
+  private dropRelayedCopies(entries: HostStats[]): void {
+    let local: HostStats | undefined = undefined;
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].hostId.length === 0) {
+        local = entries[i];
       }
-      next.push(entry);
     }
+    if (local === undefined || !local.stats.answered) {
+      return;
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!entry.relayed || !entry.stats.answered || !sameTotals(entry.stats, local.stats)) {
+        continue;
+      }
+      entry.stats.answered = false;
+      entry.stats.problem = '桌面端暂不支持读取这台电脑的使用情况。';
+    }
+  }
+
+  /**
+   * Keep every computer we saw last time. `mobileRelay.hosts.list` is answered by the
+   * paired desktop, so a busy desktop can fail the discovery while the hosts are still
+   * reachable; dropping them from the chips would hide whole computers on a refresh.
+   */
+  private mergeKnownHosts(found: UsageHost[]): UsageHost[] {
+    const out: UsageHost[] = found.slice(0);
+    for (let i = 0; i < this.entries.length; i++) {
+      const old = this.entries[i];
+      let seen = false;
+      for (let j = 0; j < out.length; j++) {
+        if (out[j].key === old.hostId) {
+          seen = true;
+          break;
+        }
+      }
+      if (seen) {
+        continue;
+      }
+      const host = new UsageHost();
+      host.key = old.hostId;
+      host.label = old.label;
+      host.relayed = old.relayed;
+      out.push(host);
+    }
+    return out;
+  }
+
+  /** One refresh for every computer in parallel; each host carries its own failure. */
+  private async reload(byPull: boolean): Promise<void> {
+    this.loading = true;
+    if (byPull) {
+      this.refreshing = true;
+    }
+    const keep = this.currentKey();
+    const hosts = this.mergeKnownHosts(await listUsageHosts(this.service));
+    const jobs: Promise<HostStats>[] = [];
+    for (let i = 0; i < hosts.length; i++) {
+      jobs.push(this.loadOne(hosts[i]));
+    }
+    const next = await Promise.all(jobs);
+    this.dropRelayedCopies(next);
     this.entries = next;
+    let index = 0;
+    for (let i = 0; i < next.length; i++) {
+      if (next[i].hostId === keep) {
+        index = i;
+        break;
+      }
+    }
+    this.selected = index;
     if (this.selected >= this.entries.length) {
       this.selected = 0;
     }
     this.loading = false;
+    this.refreshing = false;
+  }
+
+  private currentKey(): string {
+    return this.selected >= 0 && this.selected < this.entries.length
+      ? this.entries[this.selected].hostId : '';
   }
 
   private current(): HostStats {
@@ -75,10 +174,6 @@ export struct UsageTab {
     return this.current().stats.answered;
   }
 
-  private currentError(): string {
-    return this.current().errorText;
-  }
-
   private subtitle(): string {
     if (this.entries.length === 0) {
       return '';
@@ -87,12 +182,26 @@ export struct UsageTab {
     return entry.stats.answered ? entry.label : entry.label + ' · 暂无数据';
   }
 
-  /** One number cell; the row divider is drawn by the caller. */
+  private emptyTitle(): string {
+    return this.entries.length === 0 ? '暂无已连接的电脑' : '暂无数据';
+  }
+
+  private emptyHint(): string {
+    const entry = this.current();
+    if (entry.stats.problem.length > 0) {
+      return entry.stats.problem;
+    }
+    return this.entries.length === 0
+      ? '还没有连接电脑，请先配对。'
+      : '这台电脑还没有账户使用数据，请在桌面端的设置 → 账户中添加账户。';
+  }
+
+  /** One number cell; the row divider is drawn by the caller. Time gets extra room. */
   @Builder
-  statCell(value: string, label: string) {
+  statCell(value: string, label: string, weight: number) {
     Column({ space: 2 }) {
       Text(value)
-        .fontSize(24)
+        .fontSize(value.length >= 8 ? 18 : 24)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.ink'))
         .maxLines(1)
@@ -102,7 +211,7 @@ export struct UsageTab {
         .fontColor($r('app.color.muted'))
         .maxLines(2)
     }
-    .layoutWeight(1)
+    .layoutWeight(weight)
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -117,43 +226,56 @@ export struct UsageTab {
   @Builder
   statsCard() {
     Row() {
-      this.statCell('' + this.current().stats.totalAgentsSpawned, '已启动智能体')
+      this.statCell(formatCount(this.current().stats.totalAgentsSpawned), '已启动智能体', 1)
       this.cellDivider()
-      this.statCell(formatAgentTime(this.current().stats.totalAgentTimeMs), '智能体时间')
+      this.statCell(formatAgentTime(this.current().stats.totalAgentTimeMs), '智能体时间', 1.6)
       this.cellDivider()
-      this.statCell('' + this.current().stats.totalPRsCreated, '已创建 PR')
+      this.statCell(formatCount(this.current().stats.totalPRsCreated), '已创建 PR', 0.9)
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 18, bottom: 16 })
+    .padding({ left: 12, right: 12, top: 18, bottom: 16 })
   }
 
+  /** Horizontal glass chips; the selection change settles on the shared soft spring. */
   @Builder
   hostChips() {
-    Flex({ wrap: FlexWrap.Wrap }) {
-      ForEach(this.entries, (entry: HostStats, index: number): void => {
-        Button(entry.label)
-          .height(32)
-          .padding({ left: 14, right: 14 })
-          .fontSize(12)
-          .fontColor(index === this.selected ? $r('app.color.on_primary_action') : $r('app.color.ink'))
-          .backgroundColor(index === this.selected ? $r('app.color.primary_action')
-            : $r('app.color.subtle'))
-          .borderRadius(16)
-          .margin({ right: 8, bottom: 8 })
-          .onClick((): void => { this.selected = index; })
-      }, (entry: HostStats): string => 'host|' + entry.hostId)
+    Scroll() {
+      Row({ space: 8 }) {
+        ForEach(this.entries, (entry: HostStats, index: number): void => {
+          Text(entry.label)
+            .fontSize(12)
+            .fontWeight(index === this.selected ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(index === this.selected
+              ? $r('app.color.on_primary_action') : $r('app.color.ink'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .borderRadius(17)
+            .backgroundBlurStyle(index === this.selected ? BlurStyle.NONE : GLASS_BLUR_THIN)
+            .systemMaterial(glassThin())
+            .backgroundColor(index === this.selected
+              ? $r('app.color.primary_action') : Color.Transparent)
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .animation({ curve: SPRING_SOFT })
+            .onClick((): void => { this.selected = index; })
+        }, (entry: HostStats): string => 'host|' + entry.hostId)
+      }
+      .padding({ left: 14, right: 14 })
     }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
     .width('100%')
   }
 
   @Builder
   emptyCard() {
     Column({ space: 6 }) {
-      Text('暂无使用情况')
+      Text(this.emptyTitle())
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.ink'))
-      Text('请在桌面端的设置 → 账户中添加账户。')
+      Text(this.emptyHint())
         .fontSize(12)
         .fontColor($r('app.color.muted'))
         .width('100%')
@@ -175,31 +297,22 @@ export struct UsageTab {
         subtitle: this.subtitle(),
         refreshing: this.loading,
         showRefresh: true,
-        onRefresh: (): void => { this.load(); }
+        onRefresh: (): void => { this.reload(false); }
       })
-      Scroll() {
-        Column({ space: 12 }) {
-          if (this.entries.length > 1) {
-            this.hostChips()
-          }
-          if (this.loading) {
-            Row({ space: 10 }) {
-              LoadingProgress().width(22).height(22).color($r('app.color.muted'))
-              Text('正在读取使用情况…').fontSize(13).fontColor($r('app.color.muted'))
+      Refresh({ refreshing: this.refreshing }) {
+        Scroll() {
+          Column({ space: 12 }) {
+            if (this.entries.length > 1) {
+              this.hostChips()
             }
-            .width('100%')
-            .padding(16)
-          } else {
-            if (this.currentError().length > 0) {
-              Text(this.currentError())
-                .fontSize(12)
-                .fontColor($r('app.color.error_text'))
-                .width('100%')
-                .padding(12)
-                .borderRadius(14)
-                .backgroundColor($r('app.color.error_surface'))
-            }
-            if (this.hasData()) {
+            if (this.loading) {
+              Row({ space: 10 }) {
+                LoadingProgress().width(22).height(22).color($r('app.color.muted'))
+                Text('正在读取使用情况…').fontSize(13).fontColor($r('app.color.muted'))
+              }
+              .width('100%')
+              .padding(16)
+            } else if (this.hasData()) {
               Column() {
                 this.statsCard()
               }
@@ -213,15 +326,17 @@ export struct UsageTab {
               this.emptyCard()
             }
           }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 4, bottom: 150 })
         }
+        .align(Alignment.Top)
         .width('100%')
-        .padding({ left: 14, right: 14, top: 4, bottom: 150 })
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
       }
-      .align(Alignment.Top)
-      .width('100%')
+      .onRefreshing((): void => { this.reload(true); })
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')
