@@ -129,13 +129,6 @@ export struct BotDetailPage {
     return this.config.launchModel.length > 0 ? this.config.launchModel : '聊天默认';
   }
 
-  private folderText(): string {
-    if (this.config !== undefined && this.config.folder.length > 0) {
-      return this.config.folder;
-    }
-    return this.bot.folder.length > 0 ? this.bot.folder : '未设置目录';
-  }
-
   private hostText(): string {
     return this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑';
   }
@@ -175,9 +168,6 @@ export struct BotDetailPage {
     }
     if (page === PAGE_TOOLS) {
       return '查看、添加、查看工具值和登录';
-    }
-    if (title === '导出目录') {
-      return this.folderText();
     }
     if (page === PAGE_COMPUTER) {
       return this.hostText();
@@ -385,8 +375,6 @@ export struct BotDetailPage {
             this.entry('🔌', '连接器', PAGE_CONNECTORS)
             this.divider()
             this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
-            this.divider()
-            this.entry('📁', '导出目录', PAGE_COMPUTER)
             this.divider()
             this.entry('💻', '电脑', PAGE_COMPUTER)
             this.divider()
