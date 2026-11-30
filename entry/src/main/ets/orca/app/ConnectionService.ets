@@ -175,6 +175,7 @@ interface BotSource {
   folderWorkspaceId?: string;
   chatSessionId?: string | null;
   sidebarOrder?: number;
+  createdAt?: number;
 }
 
 interface BotsListResult {
@@ -1129,6 +1130,8 @@ export class ConnectionService {
         bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
         // worktree.ps prefixes folder workspaces: the raw id never matches a ps row.
         bot.homeId = bot.folderWorkspaceId.length > 0 ? 'folder:' + bot.folderWorkspaceId : '';
+        bot.sidebarOrder = src.sidebarOrder !== undefined ? src.sidebarOrder : -1;
+        bot.createdAt = src.createdAt !== undefined ? src.createdAt : 0;
         if (needs !== undefined && needs[bot.id] !== undefined) {
           bot.needsYou = needs[bot.id];
         }
@@ -1287,6 +1290,8 @@ export class ConnectionService {
       bot.folder = textOf(src.folder);
       bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
       bot.homeId = bot.folderWorkspaceId.length > 0 ? 'folder:' + bot.folderWorkspaceId : '';
+      bot.sidebarOrder = src.sidebarOrder !== undefined ? src.sidebarOrder : -1;
+      bot.createdAt = src.createdAt !== undefined ? src.createdAt : 0;
       if (needsYou !== undefined && needsYou[bot.id] !== undefined) {
         bot.needsYou = needsYou[bot.id];
       }

@@ -1,9 +1,11 @@
 /** Bot tab: one 64pt row per bot — face, name, specialty line, needs-you count, relative age. */
 import { BotRow, botSubtitle, relativeTime } from '../../orca/app/WorkspaceModels';
+import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { BotReorderSheet } from '../bots/BotReorderSheet';
 
 /** needs-you first, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
@@ -49,6 +51,7 @@ function botsOf(bots: BotRow[], label: string): BotRow[] {
 export struct BotsTab {
   @Param bots: BotRow[] = [];
   @Param refreshing: boolean = false;
+  @Param service: ConnectionService = new ConnectionService();
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onNewBot: () => void = (): void => {};
@@ -59,6 +62,9 @@ export struct BotsTab {
 
   @Local pressedId: string = '';
   @Local fabPressed: boolean = false;
+  @Local showOrder: boolean = false;
+  /** Flipped by the header's long press; the sheet is bound only while a host is known. */
+  @Local orderHostId: string = '';
   /** Flips once after first layout so the card lifts into place instead of snapping. */
   @Local appear: boolean = false;
   @Local fabIn: boolean = false;
@@ -68,16 +74,33 @@ export struct BotsTab {
     setTimeout((): void => { this.fabIn = true; }, 220);
   }
 
+  /** Opens the order sheet for the computer a group of rows belongs to. */
+  private openOrder(rows: BotRow[]): void {
+    if (rows.length === 0) {
+      return;
+    }
+    this.orderHostId = rows[0].hostId;
+    this.showOrder = true;
+  }
+
   /** Segment head, drawn only when the list spans more than one computer. */
   @Builder
-  hostHeader(label: string, count: number) {
-    Row() {
+  hostHeader(label: string, count: number, rows: BotRow[]) {
+    Row({ space: 8 }) {
       Text(label)
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.muted'))
         .layoutWeight(1)
         .maxLines(1)
+      if (rows.length > 1) {
+        // Android keeps its reorder sheet behind the sidebar's Manual mode; this is its only door.
+        Text('排序')
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .padding({ left: 8, right: 2, top: 4, bottom: 4 })
+          .onClick((): void => { this.openOrder(rows); })
+      }
       Text('' + count)
         .fontSize(11)
         .fontColor($r('app.color.faint'))
@@ -189,8 +212,10 @@ export struct BotsTab {
           refreshing: this.refreshing,
           showRefresh: true,
           showSettings: true,
+          showFilter: hostLabels(this.bots).length <= 1 && this.bots.length > 1,
           onRefresh: this.onRefresh,
-          onSettings: this.onSettings
+          onSettings: this.onSettings,
+          onFilter: (): void => { this.openOrder(this.bots); }
         })
         if (this.bots.length === 0) {
           this.emptyState()
@@ -199,7 +224,7 @@ export struct BotsTab {
             if (hostLabels(this.bots).length > 1) {
               ForEach(hostLabels(this.bots), (label: string): void => {
                 ListItem() {
-                  this.hostHeader(label, botsOf(this.bots, label).length);
+                  this.hostHeader(label, botsOf(this.bots, label).length, botsOf(this.bots, label));
                 }
                 ForEach(sortBots(botsOf(this.bots, label)), (bot: BotRow): void => {
                   ListItem() {
@@ -243,5 +268,22 @@ export struct BotsTab {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.showOrder, this.orderSheet(), {
+      height: 560,
+      dragBar: true,
+      showClose: false,
+      backgroundColor: $r('app.color.dialog'),
+      onDisappear: (): void => { this.showOrder = false; }
+    })
+  }
+
+  @Builder
+  orderSheet() {
+    BotReorderSheet({
+      service: this.service,
+      hostId: this.orderHostId,
+      bots: this.bots,
+      onClose: (): void => { this.showOrder = false; }
+    })
   }
 }

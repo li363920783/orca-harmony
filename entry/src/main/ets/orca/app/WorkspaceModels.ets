@@ -109,6 +109,9 @@ export class BotRow {
   homeId: string = '';
   needsYou: number = 0;
   lastActivityAt: number = 0;
+  /** Place in the computer's Manual bot order; -1 when the host never placed this bot. */
+  sidebarOrder: number = -1;
+  createdAt: number = 0;
   preview: string = '';
   status: string = '';
   /** Base64 PNG for `upload:<revision>` avatars, fetched lazily. */

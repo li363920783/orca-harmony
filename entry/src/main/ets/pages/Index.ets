@@ -1147,6 +1147,7 @@ struct Index {
         BotsTab({
           topInset: this.topInset(),
           bots: this.bots,
+          service: this.service,
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
           onSettings: (): void => { this.openSettings(); },

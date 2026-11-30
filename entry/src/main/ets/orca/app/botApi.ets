@@ -524,6 +524,8 @@ export class BotUpdates {
   tidyUp?: BotTidyUpUpdate;
   /** 3 | 5 | 7 | 14, or 'never'. */
   itemsStale?: number | string;
+  /** Place in the computer's Manual bot order; the host has no RPC for reordering, only this field. */
+  sidebarOrder?: number;
 }
 
 class BotUpdateRequest {
