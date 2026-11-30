@@ -930,19 +930,22 @@ struct Index {
   tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
     Column({ space: 2 }) {
       SymbolGlyph(this.activeTab === index ? activeIcon : icon)
-        .fontSize(22)
-        .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
+        .fontSize(20)
+        .fontColor([this.activeTab === index ? $r('app.color.on_primary_action') : $r('app.color.muted')])
       Text(label)
         .fontSize(9)
         .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted'))
+        .fontColor(this.activeTab === index
+          ? $r('app.color.on_primary_action') : $r('app.color.muted'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .height(52)
+    .height(46)
     .justifyContent(FlexAlign.Center)
-    .scale({ x: this.activeTab === index ? 1.06 : 1, y: this.activeTab === index ? 1.06 : 1 })
+    .borderRadius(23)
+    .backgroundColor(this.activeTab === index ? $r('app.color.ink') : Color.Transparent)
+    .scale({ x: this.activeTab === index ? 1.02 : 1, y: this.activeTab === index ? 1.02 : 1 })
     .animation({ curve: SPRING_SOFT })
   }
 
