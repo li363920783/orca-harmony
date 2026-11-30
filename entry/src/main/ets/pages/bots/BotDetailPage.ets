@@ -159,8 +159,34 @@ export struct BotDetailPage {
     return collectSessions(this.botRows());
   }
 
+  /** Subtitle is computed inside the builder: ArkUI never re-runs it for a changed String param. */
+  private subtitleOf(page: string, title: string): string {
+    if (page === PAGE_IDENTITY) {
+      return this.bot.name + ' · ' + this.agentText();
+    }
+    if (page === PAGE_PERMISSIONS) {
+      return this.permissionText();
+    }
+    if (page === PAGE_WHO_CAN_ASK) {
+      return this.memberText();
+    }
+    if (page === PAGE_CONNECTORS) {
+      return this.connectorText();
+    }
+    if (page === PAGE_TOOLS) {
+      return '查看、添加、查看工具值和登录';
+    }
+    if (title === '导出目录') {
+      return this.folderText();
+    }
+    if (page === PAGE_COMPUTER) {
+      return this.hostText();
+    }
+    return this.agentText() + ' · ' + this.modelText();
+  }
+
   @Builder
-  entry(icon: string, title: string, subtitle: string, page: string) {
+  entry(icon: string, title: string, page: string) {
     Row({ space: 12 }) {
       Stack() {
         Text(icon)
@@ -176,7 +202,7 @@ export struct BotDetailPage {
           .fontSize(15)
           .fontColor($r('app.color.ink'))
           .maxLines(1)
-        Text(subtitle)
+        Text(this.subtitleOf(page, title))
           .fontSize(12)
           .fontColor($r('app.color.muted'))
           .maxLines(1)
@@ -350,21 +376,21 @@ export struct BotDetailPage {
           }
 
           Column({ space: 0 }) {
-            this.entry('🎭', '身份与头像', this.bot.name + ' · ' + this.agentText(), PAGE_IDENTITY)
+            this.entry('🎭', '身份与头像', PAGE_IDENTITY)
             this.divider()
-            this.entry('🛡️', '权限', this.permissionText(), PAGE_PERMISSIONS)
+            this.entry('🛡️', '权限', PAGE_PERMISSIONS)
             this.divider()
-            this.entry('👥', '谁可以问', this.memberText(), PAGE_WHO_CAN_ASK)
+            this.entry('👥', '谁可以问', PAGE_WHO_CAN_ASK)
             this.divider()
-            this.entry('🔌', '连接器', this.connectorText(), PAGE_CONNECTORS)
+            this.entry('🔌', '连接器', PAGE_CONNECTORS)
             this.divider()
-            this.entry('🧰', 'MCP 工具', '查看、添加、查看工具值和登录', PAGE_TOOLS)
+            this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
             this.divider()
-            this.entry('📁', '导出目录', this.folderText(), PAGE_COMPUTER)
+            this.entry('📁', '导出目录', PAGE_COMPUTER)
             this.divider()
-            this.entry('💻', '电脑', this.hostText(), PAGE_COMPUTER)
+            this.entry('💻', '电脑', PAGE_COMPUTER)
             this.divider()
-            this.entry('⚙️', 'Agent 配置', this.agentText() + ' · ' + this.modelText(), PAGE_AGENT)
+            this.entry('⚙️', 'Agent 配置', PAGE_AGENT)
           }
           .width('100%')
           .borderRadius(BOT_CARD_RADIUS)
@@ -394,6 +420,7 @@ export struct BotDetailPage {
         .width('100%')
         .padding({ left: 12, right: 12, bottom: 40 })
       }
+      .align(Alignment.Top)
       .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)

@@ -806,6 +806,7 @@ export struct SourceControlPage {
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 12 })
     }
+    .align(Alignment.Top)
     .layoutWeight(1)
     .width('100%')
     .scrollBar(BarState.Off)
@@ -908,6 +909,7 @@ export struct SourceControlPage {
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 12 })
     }
+    .align(Alignment.Top)
     .layoutWeight(1)
     .width('100%')
     .scrollBar(BarState.Off)
@@ -972,6 +974,7 @@ export struct SourceControlPage {
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 12 })
     }
+    .align(Alignment.Top)
     .layoutWeight(1)
     .width('100%')
     .scrollBar(BarState.Off)
@@ -1093,6 +1096,7 @@ export struct SourceControlPage {
           .scrollBar(BarState.Auto)
           .width('100%')
         }
+        .align(Alignment.Top)
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)

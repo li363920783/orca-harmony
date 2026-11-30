@@ -349,6 +349,7 @@ export struct AutomationDetailPage {
         .width('100%')
         .padding({ left: 12, right: 12, bottom: 40 })
       }
+      .align(Alignment.Top)
       .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)

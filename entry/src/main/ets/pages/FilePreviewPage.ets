@@ -577,6 +577,7 @@ export struct FilePreviewPage {
           .width('100%')
           .padding(16)
         }
+        .align(Alignment.Top)
         .layoutWeight(1)
         .width('100%')
         .padding({ left: 14, right: 14 })

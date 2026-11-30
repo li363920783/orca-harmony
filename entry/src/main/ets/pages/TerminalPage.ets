@@ -262,6 +262,7 @@ export struct TerminalPage {
           .textAlign(TextAlign.Start)
           .padding(14)
       }
+      .align(Alignment.Top)
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Auto)

@@ -44,10 +44,11 @@ export struct SettingsPage {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     loadAppearance(context);
     try {
-      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      const info = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
       this.versionName = info.versionName;
       this.versionCode = info.versionCode;
-      this.isDebug = info.appInfo.debug;
+      this.isDebug = info.appInfo !== undefined && info.appInfo !== null && info.appInfo.debug;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'bundle info unavailable: %{public}s',
         err instanceof Error ? err.message : 'unknown');
@@ -458,6 +459,7 @@ export struct SettingsPage {
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 40 })
       }
+      .align(Alignment.Top)
       .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)

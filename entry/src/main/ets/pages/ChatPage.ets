@@ -715,6 +715,7 @@ export struct ChatPage {
       .width('100%')
       .padding({ left: 14, right: 14, top: 10, bottom: 64 })
     }
+    .align(Alignment.Top)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)

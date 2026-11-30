@@ -463,6 +463,7 @@ export struct TasksPage {
           .width('100%')
           .padding({ left: 12, right: 12, top: 8, bottom: 40 })
         }
+        .align(Alignment.Top)
         .width('100%')
         .height('100%')
         .scrollBar(BarState.Off)

@@ -666,6 +666,7 @@ export struct WorkspaceDetail {
         .width('100%')
         .padding({ left: 16, right: 16, top: 12 })
       }
+      .align(Alignment.Top)
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
