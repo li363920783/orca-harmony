@@ -585,3 +585,115 @@ export async function commentBotItem(service: ConnectionService, hostId: string,
   }
   await itemsCall<Object>(service, hostId, 'bots.items.owner.comment', request);
 }
+
+class OwnerSnoozeEntry {
+  item: string = '';
+  othersLastEventId: string = '';
+}
+
+class OwnerSnoozeRequest {
+  items: OwnerSnoozeEntry[] = [];
+  until: number | null = null;
+}
+
+/** `until` is a Unix ms instant, or null to bring a snoozed item back now. */
+export async function snoozeBotItem(service: ConnectionService, hostId: string,
+  item: BotItemInfo, until: number | null): Promise<void> {
+  const entry = new OwnerSnoozeEntry();
+  entry.item = item.uid;
+  entry.othersLastEventId = item.othersLastEventId;
+  const request = new OwnerSnoozeRequest();
+  request.items = [entry];
+  request.until = until;
+  await itemsCall<Object>(service, hostId, 'bots.items.owner.snooze', request);
+}
+
+class OwnerOpenedRequest {
+  botId: string = '';
+  seenEventId?: string;
+}
+
+/** Marks the bot's items read up to `seenEventId`; a version before it would mark all read. */
+export async function markBotItemsOpened(service: ConnectionService, hostId: string,
+  botId: string, seenEventId: string): Promise<void> {
+  if (seenEventId.length === 0) {
+    return;
+  }
+  const request = new OwnerOpenedRequest();
+  request.botId = botId;
+  request.seenEventId = seenEventId;
+  await itemsCall<Object>(service, hostId, 'bots.items.owner.opened', request);
+}
+
+// ---- snooze presets (the desktop's own: Later today / Tomorrow / Monday) ----
+
+export const SNOOZE_LATER_TODAY: string = 'later';
+export const SNOOZE_TOMORROW: string = 'tomorrow';
+export const SNOOZE_MONDAY: string = 'monday';
+
+const SNOOZE_MAX_MS: number = 366 * DAY_MS;
+const SNOOZE_EVENING_HOUR: number = 17;
+const SNOOZE_LATER_HOUR: number = 18;
+const SNOOZE_MORNING_HOUR: number = 9;
+
+function atHour(day: Date, hour: number): number {
+  const copy = new Date(day.getTime());
+  copy.setHours(hour, 0, 0, 0);
+  return copy.getTime();
+}
+
+function addDays(day: Date, days: number): Date {
+  const copy = new Date(day.getTime());
+  copy.setDate(copy.getDate() + days);
+  return copy;
+}
+
+/** The instant a preset means, from now. Later today is 18:00, or three hours on past 17:00. */
+export function snoozeUntil(preset: string, now: number): number {
+  const today = new Date(now);
+  if (preset === SNOOZE_TOMORROW) {
+    return atHour(addDays(today, 1), SNOOZE_MORNING_HOUR);
+  }
+  if (preset === SNOOZE_MONDAY) {
+    // getDay: 0 Sunday … 6 Saturday; a Monday snooze on a Monday means next Monday.
+    const delta = ((8 - today.getDay()) % 7) || 7;
+    return atHour(addDays(today, delta), SNOOZE_MORNING_HOUR);
+  }
+  if (today.getHours() < SNOOZE_EVENING_HOUR) {
+    return atHour(today, SNOOZE_LATER_HOUR);
+  }
+  return Math.min(now + 3 * 60 * 60 * 1000, now + SNOOZE_MAX_MS);
+}
+
+const MONTHS: string[] = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月',
+  '11月', '12月'];
+const WEEKDAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function clockText(at: number): string {
+  const date = new Date(at);
+  const minutes = date.getMinutes();
+  const mm = minutes < 10 ? '0' + minutes : '' + minutes;
+  return date.getHours() + ':' + mm;
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate();
+}
+
+/** "18:00" today, "明天 9:00", "周四 9:00" within a week, "12月3日 9:00" after. */
+export function snoozeUntilLabel(at: number, now: number): string {
+  const date = new Date(at);
+  const today = new Date(now);
+  if (sameDay(date, today)) {
+    return clockText(at);
+  }
+  if (sameDay(date, addDays(today, 1))) {
+    return '明天 ' + clockText(at);
+  }
+  const days = Math.round((atHour(date, 0) - atHour(today, 0)) / DAY_MS);
+  if (days > 0 && days < 7) {
+    return WEEKDAYS[date.getDay()] + ' ' + clockText(at);
+  }
+  return MONTHS[date.getMonth()] + date.getDate() + '日 ' + clockText(at);
+}

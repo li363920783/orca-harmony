@@ -3,8 +3,9 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotItemDecisionInfo, BotItemDetailInfo, BotItemEventInfo, BotItemInfo, BotItemReplyInfo,
   ITEM_STATUS_CANCELED, ITEM_STATUS_DONE, ITEM_STATUS_NEEDS_YOU, ITEM_STATUS_PLANNED,
-  ITEM_STATUS_WAITING, ITEM_STATUS_WORKING, commentBotItem, readBotItem, setBotItemStatus,
-  statusLabel
+  ITEM_STATUS_WAITING, ITEM_STATUS_WORKING, commentBotItem, isOpenStatus, readBotItem,
+  setBotItemStatus, SNOOZE_LATER_TODAY, SNOOZE_MONDAY, SNOOZE_TOMORROW, snoozeBotItem, snoozeUntil,
+  snoozeUntilLabel, statusLabel
 } from '../../orca/app/botItemsApi';
 import { promptAction } from '@kit.ArkUI';
 import { formatClock } from '../../orca/app/automationApi';
@@ -28,6 +29,7 @@ export struct BotItemDetailPage {
   @Local draft: string = '';
   @Local phase: string = PHASE_IDLE;
   @Local statusOpen: boolean = false;
+  @Local snoozeOpen: boolean = false;
   @Local insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
@@ -89,6 +91,26 @@ export struct BotItemDetailPage {
     } catch (err) {
       this.errorText = '改状态失败：' + (err instanceof Error ? err.message : '未知错误');
     }
+  }
+
+  /** `until` null brings a snoozed item back now; the desktop's three presets mean their next hour. */
+  private async snooze(preset: string): Promise<void> {
+    this.snoozeOpen = false;
+    this.errorText = '';
+    const now = Date.now();
+    const until = preset.length === 0 ? null : snoozeUntil(preset, now);
+    try {
+      await snoozeBotItem(this.service, this.hostId, this.current(), until);
+      await this.load();
+      promptAction.showToast({ message: until === null ? '已取消延后'
+        : '延后到 ' + snoozeUntilLabel(until, now) });
+    } catch (err) {
+      this.errorText = '延后失败：' + (err instanceof Error ? err.message : '未知错误');
+    }
+  }
+
+  private snoozed(): boolean {
+    return isOpenStatus(this.current().status) && this.current().snoozedUntil > Date.now();
   }
 
   private eventLine(event: BotItemEventInfo): string {
@@ -201,6 +223,41 @@ export struct BotItemDetailPage {
   }
 
   @Builder
+  snoozeOption(label: string, preset: string) {
+    Text(label)
+      .fontSize(15)
+      .fontColor($r('app.color.ink'))
+      .width('100%')
+      .height(46)
+      .padding({ left: 4, right: 4 })
+      .onClick((): void => { this.snooze(preset); })
+  }
+
+  @Builder
+  snoozeSheet() {
+    Column({ space: 8 }) {
+      Text('延后到什么时候')
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.ink'))
+        .width('100%')
+        .margin({ bottom: 4 })
+      if (this.snoozed()) {
+        this.snoozeOption('取消延后，现在就处理', '')
+      }
+      this.snoozeOption('稍后（' + snoozeUntilLabel(snoozeUntil(SNOOZE_LATER_TODAY, Date.now()),
+        Date.now()) + '）', SNOOZE_LATER_TODAY)
+      this.snoozeOption('明天（' + snoozeUntilLabel(snoozeUntil(SNOOZE_TOMORROW, Date.now()),
+        Date.now()) + '）', SNOOZE_TOMORROW)
+      this.snoozeOption('周一（' + snoozeUntilLabel(snoozeUntil(SNOOZE_MONDAY, Date.now()),
+        Date.now()) + '）', SNOOZE_MONDAY)
+    }
+    .width('100%')
+    .padding({ left: 18, right: 18, top: 16, bottom: 24 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   bodyView() {
     Scroll() {
       Column({ space: 14 }) {
@@ -228,6 +285,23 @@ export struct BotItemDetailPage {
               .fontSize(12)
               .fontColor($r('app.color.faint'))
             Blank()
+            if (this.snoozed()) {
+              Text('延后到 ' + snoozeUntilLabel(this.current().snoozedUntil, Date.now()))
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(11)
+                .backgroundColor($r('app.color.subtle'))
+                .onClick((): void => { this.snoozeOpen = true; })
+            } else if (isOpenStatus(this.current().status)) {
+              Text('延后')
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(11)
+                .backgroundColor($r('app.color.subtle'))
+                .onClick((): void => { this.snoozeOpen = true; })
+            }
             Text(statusLabel(this.current().status))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
@@ -387,6 +461,11 @@ export struct BotItemDetailPage {
     .height('100%')
     .bindSheet($$this.statusOpen, this.statusSheet(), {
       height: 420,
+      dragBar: true,
+      backgroundColor: $r('app.color.dialog')
+    })
+    .bindSheet($$this.snoozeOpen, this.snoozeSheet(), {
+      height: 320,
       dragBar: true,
       backgroundColor: $r('app.color.dialog')
     })

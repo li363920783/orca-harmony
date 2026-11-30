@@ -4,7 +4,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotConfig, readBot } from '../../orca/app/botApi';
 import {
   BotItemGroupInfo, BotItemInfo, BotItemsOptions, BotItemsPageInfo, GROUP_NEEDS_YOU,
-  isItemUnseen, readBotItems, statusIcon, statusLabel
+  isItemUnseen, markBotItemsOpened, readBotItems, statusIcon, statusLabel
 } from '../../orca/app/botItemsApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -25,6 +25,8 @@ export struct BotItemsPage {
   @Local detail: BotItemInfo | undefined = undefined;
   @Local staleDays: number | null = 5;
   @Local insets: WindowInsets = windowInsets();
+  /** The inbox marks itself read once per visit; the dots stay until the next refresh. */
+  private markedOpened: boolean = false;
 
   aboutToAppear(): void {
     this.load();
@@ -64,6 +66,12 @@ export struct BotItemsPage {
         }
       }
       this.expanded = open;
+      if (!this.markedOpened && page.seenEventId.length > 0) {
+        this.markedOpened = true;
+        // Best effort, like the desktop: a failed mark only leaves the dots for next time.
+        markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId)
+          .catch((): void => {});
+      }
     } catch (err) {
       this.errorText = '读取待办失败：' + (err instanceof Error ? err.message : '未知错误');
     }
