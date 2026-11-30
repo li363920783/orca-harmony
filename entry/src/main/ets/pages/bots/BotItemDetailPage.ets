@@ -15,6 +15,8 @@ import { BotPageHeader, BOT_CARD_RADIUS } from './BotPageHeader';
 
 const PHASE_IDLE: string = 'idle';
 const PHASE_SENDING: string = 'sending';
+const SHEET_STATUS: string = 'status';
+const SHEET_SNOOZE: string = 'snooze';
 
 @ComponentV2
 export struct BotItemDetailPage {
@@ -28,8 +30,9 @@ export struct BotItemDetailPage {
   @Local errorText: string = '';
   @Local draft: string = '';
   @Local phase: string = PHASE_IDLE;
-  @Local statusOpen: boolean = false;
-  @Local snoozeOpen: boolean = false;
+  /** One sheet, two contents: ArkUI binds only the last bindSheet on a component. */
+  @Local sheetOpen: boolean = false;
+  @Local sheetMode: string = SHEET_STATUS;
   @Local insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
@@ -82,7 +85,7 @@ export struct BotItemDetailPage {
   }
 
   private async changeStatus(status: string): Promise<void> {
-    this.statusOpen = false;
+    this.sheetOpen = false;
     this.errorText = '';
     try {
       await setBotItemStatus(this.service, this.hostId, [this.item.uid], status, '');
@@ -95,7 +98,7 @@ export struct BotItemDetailPage {
 
   /** `until` null brings a snoozed item back now; the desktop's three presets mean their next hour. */
   private async snooze(preset: string): Promise<void> {
-    this.snoozeOpen = false;
+    this.sheetOpen = false;
     this.errorText = '';
     const now = Date.now();
     const until = preset.length === 0 ? null : snoozeUntil(preset, now);
@@ -107,6 +110,11 @@ export struct BotItemDetailPage {
     } catch (err) {
       this.errorText = '延后失败：' + (err instanceof Error ? err.message : '未知错误');
     }
+  }
+
+  private openSheet(mode: string): void {
+    this.sheetMode = mode;
+    this.sheetOpen = true;
   }
 
   private snoozed(): boolean {
@@ -202,6 +210,15 @@ export struct BotItemDetailPage {
   }
 
   @Builder
+  sheetBody() {
+    if (this.sheetMode === SHEET_SNOOZE) {
+      this.snoozeSheet()
+    } else {
+      this.statusSheet()
+    }
+  }
+
+  @Builder
   statusSheet() {
     Column({ space: 8 }) {
       Text('更改状态')
@@ -292,7 +309,7 @@ export struct BotItemDetailPage {
                 .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                 .borderRadius(11)
                 .backgroundColor($r('app.color.subtle'))
-                .onClick((): void => { this.snoozeOpen = true; })
+                .onClick((): void => { this.openSheet(SHEET_SNOOZE); })
             } else if (isOpenStatus(this.current().status)) {
               Text('延后')
                 .fontSize(12)
@@ -300,7 +317,7 @@ export struct BotItemDetailPage {
                 .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                 .borderRadius(11)
                 .backgroundColor($r('app.color.subtle'))
-                .onClick((): void => { this.snoozeOpen = true; })
+                .onClick((): void => { this.openSheet(SHEET_SNOOZE); })
             }
             Text(statusLabel(this.current().status))
               .fontSize(12)
@@ -309,7 +326,7 @@ export struct BotItemDetailPage {
               .padding({ left: 10, right: 10, top: 4, bottom: 4 })
               .borderRadius(11)
               .backgroundColor($r('app.color.subtle'))
-              .onClick((): void => { this.statusOpen = true; })
+              .onClick((): void => { this.openSheet(SHEET_STATUS); })
           }
           .width('100%')
           Text(this.current().title)
@@ -459,13 +476,8 @@ export struct BotItemDetailPage {
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.statusOpen, this.statusSheet(), {
-      height: 420,
-      dragBar: true,
-      backgroundColor: $r('app.color.dialog')
-    })
-    .bindSheet($$this.snoozeOpen, this.snoozeSheet(), {
-      height: 320,
+    .bindSheet($$this.sheetOpen, this.sheetBody(), {
+      height: this.sheetMode === SHEET_SNOOZE ? 320 : 420,
       dragBar: true,
       backgroundColor: $r('app.color.dialog')
     })
