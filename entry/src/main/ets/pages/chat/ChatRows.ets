@@ -71,30 +71,53 @@ export struct AgentRow {
   @Param agentLabel: string = 'Agent';
 
   build() {
-    Column({ space: 6 }) {
-      Row({ space: 6 }) {
+    Column({ space: 7 }) {
+      Row({ space: 7 }) {
+        // A small identity chip makes the agent side read as a speaker, not as page text.
+        Stack() {
+          Text(this.agentLabel.substring(0, 1))
+            .fontSize(10)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.on_primary_action'))
+        }
+        .width(18)
+        .height(18)
+        .borderRadius(6)
+        .backgroundColor($r('app.color.session_accent'))
         Text(this.agentLabel)
-          .fontSize(11)
+          .fontSize(11.5)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.session_accent_text'))
+          .layoutWeight(1)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(clockText(this.message.timeMs))
           .fontSize(META_SIZE)
           .fontColor($r('app.color.faint'))
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 2 })
 
-      MarkdownView({
-        text: this.message.text,
-        baseSize: BODY_SIZE,
-        lineHeightVp: 23,
-        ink: $r('app.color.ink')
-      })
+      Column() {
+        MarkdownView({
+          text: this.message.text,
+          baseSize: BODY_SIZE,
+          lineHeightVp: 24,
+          ink: $r('app.color.ink')
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .borderRadius({ topLeft: 4, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+      .backgroundColor($r('app.color.raised'))
+      .border({ width: 1, color: $r('app.color.card_border') })
+      .shadow({ radius: 12, color: $r('app.color.shadow'), offsetY: 2 })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding({ left: 12, top: 6, bottom: 6 })
-    .border({ width: { left: 2 }, color: $r('app.color.session_accent') })
+    .padding({ top: 2, bottom: 4 })
   }
 }
 

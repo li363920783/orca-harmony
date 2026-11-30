@@ -27,6 +27,16 @@ export class MdBlock {
   indent: number = 0;
 }
 
+/** ①–⑳ used by Chinese agents as section markers: a short line starting with one is a heading. */
+function sectionMarker(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length === 0 || trimmed.length > 48) {
+    return false;
+  }
+  const code = trimmed.charCodeAt(0);
+  return code >= 0x2460 && code <= 0x2473;
+}
+
 function headingLevel(line: string): number {
   const trimmed = line.trim();
   if (trimmed.length === 0 || trimmed.charAt(0) !== '#') {
@@ -160,6 +170,17 @@ export function parseMarkdown(source: string): MdBlock[] {
       block.kind = KIND_H;
       block.level = level;
       block.text = line.trim().substring(level).trim();
+      blocks.push(block);
+      i++;
+      continue;
+    }
+    // A bare circled-number heading (①…⑳) is its own section, not body text; keep the marker.
+    if (sectionMarker(line)) {
+      flushPara();
+      const block = new MdBlock();
+      block.kind = KIND_H;
+      block.level = 3;
+      block.text = line.trim();
       blocks.push(block);
       i++;
       continue;
@@ -358,25 +379,46 @@ export struct MarkdownView {
 
   @Builder
   heading(block: MdBlock) {
-    Text(block.text)
-      .fontSize(headingSize(block.level, this.baseSize))
-      .fontWeight(FontWeight.Bold)
-      .lineHeight(headingSize(block.level, this.baseSize) + 8)
-      .fontColor(this.ink)
-      .width('100%')
-      .copyOption(CopyOptions.LocalDevice)
-      .margin({ top: block.level <= 2 ? 6 : 3 })
+    Column({ space: 3 }) {
+      if (block.level <= 3) {
+        Row() {
+          Row()
+            .width(3)
+            .height(13)
+            .borderRadius(2)
+            .backgroundColor($r('app.color.session_accent'))
+          Text(block.text)
+            .fontSize(headingSize(block.level, this.baseSize))
+            .fontWeight(FontWeight.Bold)
+            .lineHeight(headingSize(block.level, this.baseSize) + 6)
+            .fontColor(this.ink)
+            .layoutWeight(1)
+            .copyOption(CopyOptions.LocalDevice)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ top: block.level <= 2 ? 10 : 6, bottom: 2 })
+      } else {
+        Text(block.text)
+          .fontSize(headingSize(block.level, this.baseSize))
+          .fontWeight(FontWeight.Bold)
+          .lineHeight(headingSize(block.level, this.baseSize) + 8)
+          .fontColor(this.ink)
+          .width('100%')
+          .copyOption(CopyOptions.LocalDevice)
+          .margin({ top: 4 })
+      }
+    }
+    .width('100%')
   }
 
   @Builder
   listItem(block: MdBlock) {
     Row({ space: 8 }) {
-      Text(block.marker)
-        .fontSize(this.baseSize)
-        .lineHeight(this.lineHeightVp)
-        .fontColor($r('app.color.session_accent_text'))
-        .width(block.marker.length > 1 ? 22 : 14)
-        .textAlign(TextAlign.End)
+      Circle({ width: 5, height: 5 })
+        .fill($r('app.color.session_accent'))
+        .margin({ top: 8 })
       Column() {
         this.inline(block.text, this.baseSize, this.lineHeightVp, this.ink)
       }
@@ -384,7 +426,7 @@ export struct MarkdownView {
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .padding({ left: block.indent * 14 })
+    .padding({ left: block.indent * 16 })
   }
 
   @Builder
@@ -399,7 +441,7 @@ export struct MarkdownView {
   }
 
   build() {
-    Column({ space: 6 }) {
+    Column({ space: 7 }) {
       ForEach(this.blocks(), (block: MdBlock): void => {
         if (block.kind === KIND_CODE) {
           this.codeBlock(block)
