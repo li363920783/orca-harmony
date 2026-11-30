@@ -32,6 +32,7 @@ import { TasksPage } from './tasks/TasksPage';
 import { TaskDetailPage } from './tasks/TaskDetailPage';
 import { LinearIssueInfo } from '../orca/app/tasksApi';
 import { AutomationsPage } from './automations/AutomationsPage';
+import { UsageTab } from './stats/UsageTab';
 import { McpServersPage } from './mcp/McpServersPage';
 import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
@@ -895,14 +896,16 @@ struct Index {
   /** Floating bar item: filled symbol + ink label when active, with a short spring pop. */
   @Builder
   tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
-    Column({ space: 3 }) {
+    Column({ space: 2 }) {
       SymbolGlyph(this.activeTab === index ? activeIcon : icon)
         .fontSize(22)
         .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
       Text(label)
-        .fontSize(10)
+        .fontSize(9)
         .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
     .height(52)
@@ -973,6 +976,24 @@ struct Index {
         })
       }
       .tabBar(this.tabItem(3, '工作区', $r('sys.symbol.folder'), $r('sys.symbol.folder_fill')))
+      TabContent() {
+        AutomationsPage({
+          service: this.service,
+          hostId: '',
+          embedded: true,
+          onBack: (): void => {}
+        })
+      }
+      .tabBar(this.tabItem(4, '自动化', $r('sys.symbol.calendar_badge_clock'),
+        $r('sys.symbol.calendar_badge_clock')))
+      TabContent() {
+        UsageTab({
+          service: this.service,
+          topInset: this.topInset()
+        })
+      }
+      .tabBar(this.tabItem(5, '使用情况', $r('sys.symbol.gauge_with_dots_needle_33percent'),
+        $r('sys.symbol.gauge_with_dots_needle_33percent')))
     }
     .vertical(false)
     .barOverlap(true)
