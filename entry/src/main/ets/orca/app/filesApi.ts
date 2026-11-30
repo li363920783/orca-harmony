@@ -10,6 +10,11 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 /** One stat round trip per row is expensive; stop enriching after this many files. */
 const STAT_ENRICH_LIMIT: number = 40;
+/** files.readChatImage's default mobile budget (LOCAL_PREVIEWABLE_BINARY_MAX_BYTES). */
+const CHAT_IMAGE_MAX_BYTES: number = 10 * 1024 * 1024;
+/** files.readChunk's per-request ceiling is 512KB; Android reads 384KB slices. */
+const CHUNK_BYTES: number = 384 * 1024;
+const CHAT_IMAGE_MAX_BASE64_CHARS: number = Math.floor(CHAT_IMAGE_MAX_BYTES / 3) * 4 + 4;
 
 export class FileEntry {
   name: string = '';
@@ -103,6 +108,24 @@ interface ImageReply {
   isBinary?: boolean;
   isImage?: boolean;
   mimeType?: string;
+}
+
+interface ChunkReply {
+  contentBase64?: string;
+  bytesRead?: number;
+  eof?: boolean;
+}
+
+class ChatImageParams {
+  worktree: string = '';
+  path: string = '';
+}
+
+class ChunkParams {
+  worktree: string = '';
+  relativePath: string = '';
+  offset: number = 0;
+  length: number = 0;
 }
 
 function joinPath(parent: string, name: string): string {
@@ -256,6 +279,102 @@ export async function readImagePreview(client: OrcaRpcClient, worktreeId: string
   image.base64 = content;
   image.mimeType = mime;
   return image;
+}
+
+/**
+ * A chat image re-read by its host path: `files.readChatImage` first (the path is absolute, as
+ * clipboard uploads return it), then `files.readChunk` for hosts that predate the chat method.
+ * Returns a data URI, or null so the caller keeps its text-only row without surfacing an error.
+ */
+export async function readChatImageDataUri(client: OrcaRpcClient, worktreeId: string,
+  path: string, executionHost?: string): Promise<string | null> {
+  if (worktreeId.length === 0 || path.length === 0) {
+    return null;
+  }
+  const params = new ChatImageParams();
+  params.worktree = 'id:' + worktreeId;
+  params.path = path;
+  try {
+    const reply = await client.call<ImageReply>('files.readChatImage', params, executionHost);
+    const content = reply.result.content;
+    const mime = reply.result.mimeType;
+    const isImage = reply.result.isImage === true ||
+      (mime !== undefined && mime.indexOf('image/') === 0);
+    if (isImage && content !== undefined && content.length > 0 &&
+      content.length <= CHAT_IMAGE_MAX_BASE64_CHARS) {
+      return dataUri(mime !== undefined && mime.length > 0 ? mime : imageMimeForPath(path), content);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'unknown';
+    hilog.info(DOMAIN, TAG, 'files.readChatImage failed %{public}s', message);
+  }
+  return readChunkImageDataUri(client, worktreeId, path, executionHost);
+}
+
+/** Older hosts: stat-free 384KB range reads concatenated into one base64 payload. */
+async function readChunkImageDataUri(client: OrcaRpcClient, worktreeId: string,
+  relativePath: string, executionHost?: string): Promise<string | null> {
+  const params = new ChunkParams();
+  params.worktree = 'id:' + worktreeId;
+  params.relativePath = relativePath;
+  let offset: number = 0;
+  let content: string = '';
+  try {
+    while (offset < CHAT_IMAGE_MAX_BYTES && content.length < CHAT_IMAGE_MAX_BASE64_CHARS) {
+      const length = Math.min(CHUNK_BYTES, CHAT_IMAGE_MAX_BYTES - offset);
+      params.offset = offset;
+      params.length = length;
+      const reply = await client.call<ChunkReply>('files.readChunk', params, executionHost);
+      const chunk = reply.result.contentBase64;
+      const bytes = reply.result.bytesRead;
+      if (chunk === undefined || bytes === undefined || bytes <= 0 || bytes > length) {
+        return null;
+      }
+      content += chunk;
+      offset += bytes;
+      if (reply.result.eof === true || bytes < length) {
+        break;
+      }
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'unknown';
+    hilog.info(DOMAIN, TAG, 'files.readChunk image fallback failed %{public}s', message);
+    return null;
+  }
+  if (content.length === 0 || content.length > CHAT_IMAGE_MAX_BASE64_CHARS) {
+    return null;
+  }
+  return dataUri(imageMimeForPath(relativePath), content);
+}
+
+function dataUri(mimeType: string, base64: string): string {
+  return 'data:' + mimeType + ';base64,' + base64;
+}
+
+function imageMimeForPath(path: string): string {
+  const slash = path.lastIndexOf('/');
+  const name = (slash >= 0 ? path.substring(slash + 1) : path).toLowerCase();
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.substring(dot + 1) : '';
+  if (ext === 'jpg' || ext === 'jpeg') {
+    return 'image/jpeg';
+  }
+  if (ext === 'gif') {
+    return 'image/gif';
+  }
+  if (ext === 'webp') {
+    return 'image/webp';
+  }
+  if (ext === 'bmp') {
+    return 'image/bmp';
+  }
+  if (ext === 'heic' || ext === 'heif') {
+    return 'image/heic';
+  }
+  if (ext === 'svg') {
+    return 'image/svg+xml';
+  }
+  return 'image/png';
 }
 
 /** Directories a file picker should never offer: build output, dependencies, VCS metadata. */

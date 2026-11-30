@@ -6,7 +6,7 @@ import {
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
-import { filterFilePaths, listWorkspaceFilePaths } from '../orca/app/filesApi';
+import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
 import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
 import {
   ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
@@ -40,6 +40,10 @@ import {
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 const BANNER_RETRY: string = '重试';
+/** Transcript images re-read from the host: keep at most this many base64 payloads in memory. */
+const HISTORY_IMAGE_LIMIT: number = 24;
+/** Android's image-preview semaphore: two reads in flight, older ones queued. */
+const HISTORY_IMAGE_PARALLEL: number = 2;
 const FADE_STOPS: Array<[ResourceColor, number]> = [
   [Color.Transparent, 0.0], [$r('app.color.canvas'), 1.0]
 ];
@@ -124,6 +128,13 @@ export struct ChatPage {
   private imageSeq: number = 0;
   /** Host image path → phone preview URI, so an echoed transcript image still renders locally. */
   private imagePreviews: Map<string, string> = new Map();
+  /** Host image path → data URI fetched back from the host after a restart; oldest evicted first. */
+  private historyImages: Map<string, string> = new Map();
+  private historyOrder: string[] = [];
+  /** loading | done | failed — one attempt per path, so failed rows stay plain text. */
+  private historyState: Map<string, string> = new Map();
+  private historyQueue: string[] = [];
+  private historyActive: number = 0;
 
   aboutToAppear(): void {
     this.load();
@@ -1136,7 +1147,11 @@ export struct ChatPage {
     this.images = kept;
   }
 
-  /** Maps host image paths on echoed rows to the phone's local previews. */
+  /**
+   * Maps host image paths on transcript rows to something Image can render. A just-sent image
+   * hits the in-memory preview first; after an app restart only the host path remains, so it is
+   * queued for a lazy re-read and the row keeps its text until (unless) that succeeds.
+   */
   private attachPreviews(rows: ChatMessageView[]): void {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -1145,12 +1160,68 @@ export struct ChatPage {
       }
       const uris: string[] = [];
       for (let j = 0; j < row.imagePaths.length; j++) {
-        const uri = this.imagePreviews.get(row.imagePaths[j]);
+        const path = row.imagePaths[j];
+        const local = this.imagePreviews.get(path);
+        const uri = local !== undefined ? local : this.historyImages.get(path);
         if (uri !== undefined) {
           uris.push(uri);
+        } else {
+          this.requestHistoryImage(path);
         }
       }
       row.images = uris;
+    }
+  }
+
+  private requestHistoryImage(path: string): void {
+    if (this.historyState.get(path) !== undefined) {
+      return;
+    }
+    this.historyState.set(path, 'loading');
+    this.historyQueue.push(path);
+    this.pumpHistoryImages();
+  }
+
+  private pumpHistoryImages(): void {
+    while (this.historyActive < HISTORY_IMAGE_PARALLEL && this.historyQueue.length > 0) {
+      const path = this.historyQueue.shift();
+      if (path === undefined) {
+        return;
+      }
+      this.historyActive++;
+      this.loadHistoryImage(path);
+    }
+  }
+
+  private async loadHistoryImage(path: string): Promise<void> {
+    const uri = await readChatImageDataUri(this.service.rpcClient(this.executionHost),
+      this.worktreeId, path, this.executionHost);
+    this.historyActive--;
+    if (uri === null) {
+      // Older host or a vanished temp file: keep the row's prose, just never ask again.
+      this.historyState.set(path, 'failed');
+      this.pumpHistoryImages();
+      return;
+    }
+    this.rememberHistoryImage(path, uri);
+    this.historyState.set(path, 'done');
+    this.attachPreviews(this.messages);
+    // Fresh URIs live on plain row fields; re-assigning the array makes ForEach see the new keys.
+    this.messages = this.messages.slice();
+    this.pumpHistoryImages();
+  }
+
+  private rememberHistoryImage(path: string, uri: string): void {
+    if (this.historyImages.get(path) === undefined) {
+      this.historyOrder.push(path);
+    }
+    this.historyImages.set(path, uri);
+    while (this.historyOrder.length > HISTORY_IMAGE_LIMIT) {
+      const oldest = this.historyOrder.shift();
+      if (oldest === undefined) {
+        return;
+      }
+      this.historyImages.delete(oldest);
     }
   }
 
