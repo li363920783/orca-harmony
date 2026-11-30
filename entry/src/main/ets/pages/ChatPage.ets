@@ -1,7 +1,12 @@
 import { curves, LengthMetrics } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { AgentSession, ChatLine, ChatSnapshot, ConnectionService } from '../orca/app/ConnectionService';
-import { ChatFrame, ChatMessageView, SendOutcome, sendAgentMessage, subscribeNativeChat, unsubscribeNativeChat } from '../orca/app/chatApi';
+import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, SessionTab } from '../orca/app/ConnectionService';
+import {
+  ChatFrame, ChatMessageView, ModelChoice, readModelCatalog, readModelOptions,
+  readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
+  SlashCommand, subscribeNativeChat, unsubscribeNativeChat
+} from '../orca/app/chatApi';
+import { searchFilePaths } from '../orca/app/filesApi';
 import {
   ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
   StructuredItem, subscribeStructuredSession
@@ -12,7 +17,9 @@ import {
 } from '../orca/app/approvalApi';
 import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
+import { ComposerSheet } from './chat/ComposerSheet';
+import { SessionTabsBar } from './chat/SessionTabsBar';
 import { IconButton } from '../orca/ui/HomeHeader';
 import { stateColor } from '../orca/ui/StatusDot';
 import { AgentRow, ReasoningRow, SystemRow, ToolGroupRow, ToolRow, UserRow } from './chat/ChatRows';
@@ -41,7 +48,14 @@ export struct ChatPage {
   @Param service: ConnectionService = new ConnectionService();
   /** Empty for the paired desktop; `runtime:…` routes every read and send to that server. */
   @Param executionHost: string = '';
+  /** The workspace whose tab strip sits under the header; empty hides the strip. */
+  @Param worktreeId: string = '';
   @Event onBack: () => void = (): void => {};
+  /** A terminal tab was picked: the host already activated it, so the phone opens its screen. */
+  @Event onOpenTerminal: (terminal: string, title: string, agent: string) => void =
+    (terminal: string, title: string, agent: string): void => {};
+  /** A chat tab was picked: the page is replaced with that session's chat. */
+  @Event onOpenChatTab: (tab: SessionTab) => void = (tab: SessionTab): void => {};
 
   @Local messages: ChatMessageView[] = [];
   /** Optimistic sends not yet echoed by the host; rendered after server rows. */
@@ -71,6 +85,23 @@ export struct ChatPage {
   @Local stopping: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
 
+  /** The workspace's tabs; a single tab keeps the header as quiet as before. */
+  @Local tabs: SessionTab[] = [];
+  @Local activeTabId: string = '';
+  @Local tabBusy: boolean = false;
+  /** files | commands | models; empty means no composer sheet. */
+  @Local menuMode: string = '';
+  @Local menuQuery: string = '';
+  @Local menuBusy: boolean = false;
+  @Local menuMessage: string = '';
+  @Local menuIds: string[] = [];
+  @Local menuTitles: string[] = [];
+  @Local menuSubtitles: string[] = [];
+  @Local models: ModelChoice[] = [];
+  @Local modelId: string = '';
+  @Local modelLabel: string = '';
+  @Local pressedAction: string = '';
+
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
   private subscriptionId: string = '';
@@ -79,14 +110,24 @@ export struct ChatPage {
   private fence: number = 0;
   private itemOrder: string[] = [];
   private items: Map<string, StructuredItem> = new Map();
+  private tabStreamId: string = '';
+  private fileSearchSeq: number = 0;
+  private fileSearchTimer: number = -1;
 
   aboutToAppear(): void {
     this.load();
+    this.loadTabs();
+    this.loadModel();
   }
 
   aboutToDisappear(): void {
     this.closeStream();
     this.closeApprovals();
+    this.closeTabs();
+    if (this.fileSearchTimer >= 0) {
+      clearTimeout(this.fileSearchTimer);
+      this.fileSearchTimer = -1;
+    }
   }
 
   private isStructured(): boolean {
@@ -205,6 +246,396 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.refreshing = false;
+  }
+
+  // ---- workspace tab strip ----
+
+  private applyTabs(tabs: SessionTab[], activeId: string = ''): void {
+    this.tabs = tabs;
+    let active = activeId;
+    if (active.length === 0) {
+      for (let i = 0; i < tabs.length; i++) {
+        if (tabs[i].isActive) {
+          active = tabs[i].id;
+          break;
+        }
+      }
+    }
+    this.activeTabId = active;
+  }
+
+  private async loadTabs(): Promise<void> {
+    if (this.worktreeId.length === 0 || !this.service.isConnected()) {
+      return;
+    }
+    try {
+      this.applyTabs(await this.service.listTabs(this.worktreeId, this.executionHost));
+      this.tabStreamId = this.service.subscribeTabs(this.worktreeId,
+        (tabs: SessionTab[], activeId: string): void => { this.applyTabs(tabs, activeId); },
+        this.executionHost);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'session.tabs unavailable: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  private closeTabs(): void {
+    if (this.tabStreamId.length === 0) {
+      return;
+    }
+    const id = this.tabStreamId;
+    this.tabStreamId = '';
+    if (!this.service.isConnected()) {
+      return;
+    }
+    this.service.unsubscribeTabs(this.worktreeId, id, this.executionHost);
+  }
+
+  private async pickTab(tab: SessionTab): Promise<void> {
+    if (this.tabBusy || tab.id === this.activeTabId) {
+      return;
+    }
+    this.tabBusy = true;
+    Haptics.soft();
+    try {
+      this.applyTabs(await this.service.activateTab(this.worktreeId, tab.id, this.executionHost));
+    } catch (err) {
+      this.tabBusy = false;
+      this.getUIContext().getPromptAction().showToast({
+        message: '切换标签失败：' + (err instanceof Error ? err.message : '未知错误')
+      });
+      return;
+    }
+    this.tabBusy = false;
+    if (tab.type === 'terminal' && tab.terminal.length > 0) {
+      this.onOpenTerminal(tab.terminal, tab.title, tab.agent);
+    } else if (tab.type === 'agent-session' && tab.sessionId.length > 0 &&
+      tab.sessionId !== this.session.sessionId) {
+      this.onOpenChatTab(tab);
+    }
+  }
+
+  private async closeTab(tab: SessionTab): Promise<void> {
+    if (this.tabBusy) {
+      return;
+    }
+    this.tabBusy = true;
+    try {
+      this.applyTabs(await this.service.closeTab(this.worktreeId, tab.id, tab.terminal, this.executionHost));
+      Haptics.soft();
+    } catch (err) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '关闭标签失败：' + (err instanceof Error ? err.message : '未知错误')
+      });
+    }
+    this.tabBusy = false;
+  }
+
+  private async createTab(): Promise<void> {
+    if (this.tabBusy) {
+      return;
+    }
+    this.tabBusy = true;
+    try {
+      const tabs = await this.service.createTerminalTab(this.worktreeId, this.executionHost);
+      this.applyTabs(tabs);
+      Haptics.success();
+    } catch (err) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '新建终端失败：' + (err instanceof Error ? err.message : '未知错误')
+      });
+    }
+    this.tabBusy = false;
+  }
+
+  // ---- composer sheet: @ files, / commands, model chip ----
+
+  private closeMenu(): void {
+    this.menuMode = '';
+    this.menuQuery = '';
+    this.menuMessage = '';
+    this.menuIds = [];
+    this.menuTitles = [];
+    this.menuSubtitles = [];
+    this.fileSearchSeq++;
+    if (this.fileSearchTimer >= 0) {
+      clearTimeout(this.fileSearchTimer);
+      this.fileSearchTimer = -1;
+    }
+  }
+
+  private menuTitle(): string {
+    if (this.menuMode === 'files') {
+      return '@ 引用工作区文件';
+    }
+    if (this.menuMode === 'commands') {
+      return '/ 斜杠命令';
+    }
+    return '选择模型';
+  }
+
+  private menuPlaceholder(): string {
+    return '搜索文件名或路径';
+  }
+
+  private pickMenu(id: string, label: string): void {
+    if (this.menuMode === 'files') {
+      this.insertToken(this.fileToken(id));
+      this.closeMenu();
+      return;
+    }
+    if (this.menuMode === 'commands') {
+      this.insertToken('/' + id);
+      this.closeMenu();
+      return;
+    }
+    this.pickModel(id, label);
+  }
+
+  /** Android's `formatNativeChatFileReference`: `@path`, quoted only when the path needs it. */
+  private fileToken(path: string): string {
+    if (path.indexOf(' ') < 0 && path.indexOf('@') < 0 && path.indexOf('\t') < 0) {
+      return '@' + path;
+    }
+    return '@"' + path.replace('"', '\\"') + '"';
+  }
+
+  /** No caret tracking in ArkUI TextInput; the pick appends at the end like Android's menu tap. */
+  private insertToken(token: string): void {
+    const base = this.input;
+    const lead = base.length === 0 || base.slice(-1) === ' ' || base.slice(-1) === '\n' ? '' : ' ';
+    this.input = base + lead + token + ' ';
+  }
+
+  private openFilesMenu(): void {
+    if (this.menuMode === 'files') {
+      this.closeMenu();
+      return;
+    }
+    this.menuMode = 'files';
+    this.menuQuery = '';
+    this.menuMessage = '';
+    this.menuIds = [];
+    this.menuTitles = [];
+    this.menuSubtitles = [];
+    if (this.worktreeId.length === 0) {
+      this.menuMessage = '这个会话没有可搜索的工作区';
+      return;
+    }
+    Haptics.soft();
+    this.loadFilePaths('');
+  }
+
+  private loadFilePaths(query: string): void {
+    const seq = ++this.fileSearchSeq;
+    this.menuBusy = true;
+    this.menuMessage = '';
+    searchFilePaths(this.service.rpcClient(this.executionHost), this.worktreeId, query, 20,
+      this.executionHost).then((paths: string[]): void => {
+      if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
+        return;
+      }
+      this.menuBusy = false;
+      this.menuIds = paths;
+      this.menuTitles = paths;
+      const subtitles: string[] = [];
+      for (let i = 0; i < paths.length; i++) {
+        subtitles.push('');
+      }
+      this.menuSubtitles = subtitles;
+      if (paths.length === 0) {
+        this.menuMessage = query.length > 0 ? '没有匹配的文件' : '工作区里没有可引用的文件';
+      }
+    }, (err: Error): void => {
+      if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
+        return;
+      }
+      this.menuBusy = false;
+      this.menuMessage = '搜索失败：' + err.message;
+    });
+  }
+
+  private onFileQuery(value: string): void {
+    this.menuQuery = value;
+    if (this.fileSearchTimer >= 0) {
+      clearTimeout(this.fileSearchTimer);
+    }
+    this.fileSearchTimer = setTimeout((): void => {
+      this.fileSearchTimer = -1;
+      this.loadFilePaths(value);
+    }, 180);
+  }
+
+  private async openCommandsMenu(): Promise<void> {
+    if (this.menuMode === 'commands') {
+      this.closeMenu();
+      return;
+    }
+    this.menuMode = 'commands';
+    this.menuQuery = '';
+    this.menuMessage = '';
+    this.menuIds = [];
+    this.menuTitles = [];
+    this.menuSubtitles = [];
+    if (this.session.sessionId.length === 0) {
+      this.menuMessage = '这个会话没有可用的命令';
+      return;
+    }
+    Haptics.soft();
+    this.menuBusy = true;
+    try {
+      const list = await readSlashCommands(this.service.rpcClient(this.executionHost),
+        this.session.sessionId, this.executionHost);
+      if (this.menuMode !== 'commands') {
+        return;
+      }
+      const ids: string[] = [];
+      const titles: string[] = [];
+      const subtitles: string[] = [];
+      for (let i = 0; i < list.commands.length; i++) {
+        const command: SlashCommand = list.commands[i];
+        ids.push(command.name);
+        titles.push('/' + command.name);
+        const hint = command.description.length > 0
+          ? command.description : command.argumentHint;
+        subtitles.push(hint);
+      }
+      this.menuIds = ids;
+      this.menuTitles = titles;
+      this.menuSubtitles = subtitles;
+      if (ids.length === 0) {
+        this.menuMessage = list.pending ? '桌面端正在整理命令，稍后重试' : '桌面端没有返回命令列表';
+      }
+    } catch (err) {
+      if (this.menuMode === 'commands') {
+        this.menuMessage = '这个会话读不到命令：' + (err instanceof Error ? err.message : '未知错误');
+      }
+    }
+    this.menuBusy = false;
+  }
+
+  private async openModelsMenu(): Promise<void> {
+    if (this.menuMode === 'models') {
+      this.closeMenu();
+      return;
+    }
+    this.menuMode = 'models';
+    this.menuQuery = '';
+    this.menuMessage = '';
+    this.menuIds = [];
+    this.menuTitles = [];
+    this.menuSubtitles = [];
+    Haptics.soft();
+    this.menuBusy = true;
+    try {
+      let choices: ModelChoice[] = [];
+      let current = this.modelId;
+      if (this.isStructured() && this.session.sessionId.length > 0) {
+        const options = await readModelOptions(this.service.rpcClient(this.executionHost),
+          this.session.sessionId, this.executionHost);
+        choices = options.models;
+        if (current.length === 0) {
+          current = options.currentId;
+        }
+      } else {
+        choices = await readModelCatalog(this.service.rpcClient(this.executionHost),
+          this.agentLabel().toLowerCase(), this.worktreeId, this.executionHost);
+      }
+      if (this.menuMode !== 'models') {
+        return;
+      }
+      this.models = choices;
+      if (this.modelId.length === 0 && current.length > 0) {
+        this.modelId = current;
+      }
+      const ids: string[] = [];
+      const titles: string[] = [];
+      const subtitles: string[] = [];
+      for (let i = 0; i < choices.length; i++) {
+        ids.push(choices[i].id);
+        titles.push(choices[i].label);
+        subtitles.push(choices[i].isDefault ? '默认模型' : '');
+      }
+      this.menuIds = ids;
+      this.menuTitles = titles;
+      this.menuSubtitles = subtitles;
+      if (ids.length === 0) {
+        this.menuMessage = '桌面端没有返回模型列表';
+      }
+    } catch (err) {
+      if (this.menuMode === 'models') {
+        this.menuMessage = '读取模型失败：' + (err instanceof Error ? err.message : '未知错误');
+      }
+    }
+    this.menuBusy = false;
+  }
+
+  private async pickModel(id: string, label: string): Promise<void> {
+    if (this.menuBusy || id === this.modelId) {
+      this.closeMenu();
+      return;
+    }
+    this.menuBusy = true;
+    const client = this.service.rpcClient(this.executionHost);
+    let changed = false;
+    let message = '';
+    if (this.isStructured() && this.session.sessionId.length > 0) {
+      // Android switches a structured chat's model now; the pick also rides the next send.
+      const outcome = await setSessionModel(client, this.session.sessionId, this.fence,
+        id, this.executionHost);
+      changed = outcome.ok;
+      message = outcome.ok ? '模型已切换' : '切换失败：' + outcome.message;
+    }
+    if (!changed) {
+      const saved = await saveModelPreference(client, this.agentLabel().toLowerCase(),
+        this.session.sessionId, id, this.executionHost);
+      changed = saved.ok;
+      message = saved.ok ? '已设为默认模型，下一次启动生效' : '保存模型失败：' + saved.message;
+    }
+    this.menuBusy = false;
+    if (changed) {
+      this.modelId = id;
+      this.modelLabel = label;
+      this.closeMenu();
+      Haptics.success();
+    }
+    this.getUIContext().getPromptAction().showToast({ message: message });
+  }
+
+  private hostTakesSelection(): boolean {
+    return this.service.hostCapabilities(this.executionHost)
+      .indexOf('agent-session.send-selection.v1') >= 0;
+  }
+
+  /** The model that rides this send; empty keeps the host's current model. */
+  private sendSelection(): string {
+    return this.modelId.length > 0 && this.hostTakesSelection() ? this.modelId : '';
+  }
+
+  private async loadModel(): Promise<void> {
+    if (!this.isStructured() || this.session.sessionId.length === 0 ||
+      !this.service.isConnected()) {
+      return;
+    }
+    try {
+      const options = await readModelOptions(this.service.rpcClient(this.executionHost),
+        this.session.sessionId, this.executionHost);
+      if (options.currentId.length === 0) {
+        return;
+      }
+      this.modelId = options.currentId;
+      for (let i = 0; i < options.models.length; i++) {
+        if (options.models[i].id === options.currentId) {
+          this.modelLabel = options.models[i].label;
+          break;
+        }
+      }
+      if (this.modelLabel.length === 0) {
+        this.modelLabel = options.currentId;
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'agentSession.options unavailable');
+    }
   }
 
   private async readHistory(): Promise<void> {
@@ -576,7 +1007,7 @@ export struct ChatPage {
     Haptics.soft();
 
     const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(this.executionHost),
-      this.session.sessionId, text, this.fence, this.executionHost);
+      this.session.sessionId, text, this.fence, this.executionHost, this.sendSelection());
     this.sending = false;
     if (outcome.ok) {
       const next: ChatMessageView[] = [];
@@ -1012,6 +1443,24 @@ export struct ChatPage {
         .border({ width: 1, color: $r('app.color.error_border') })
       }
 
+      if (this.menuMode.length > 0) {
+        ComposerSheet({
+          title: this.menuTitle(),
+          showQuery: this.menuMode === 'files',
+          query: this.menuQuery,
+          placeholder: this.menuPlaceholder(),
+          busy: this.menuBusy,
+          message: this.menuMessage,
+          ids: this.menuIds,
+          titles: this.menuTitles,
+          subtitles: this.menuSubtitles,
+          selectedId: this.menuMode === 'models' ? this.modelId : '',
+          onQuery: (value: string): void => { this.onFileQuery(value); },
+          onPick: (id: string, label: string): void => { this.pickMenu(id, label); },
+          onClose: (): void => { this.closeMenu(); }
+        })
+      }
+
       Row({ space: 10 }) {
         Column() {
           TextArea({ text: $$this.input, placeholder: this.placeholder() })
@@ -1021,10 +1470,86 @@ export struct ChatPage {
             .placeholderColor($r('app.color.faint'))
             .backgroundColor(Color.Transparent)
             .borderRadius(0)
-            .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+            .padding({ left: 14, right: 14, top: 9, bottom: 2 })
             .maxLines(5)
             .constraintSize({ minHeight: 42, maxHeight: 126 })
             .enabled(this.canType())
+
+          Row({ space: 6 }) {
+            Text('@')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.menuMode === 'files'
+                ? $r('app.color.on_primary_action') : $r('app.color.muted'))
+              .textAlign(TextAlign.Center)
+              .width(28)
+              .height(24)
+              .borderRadius(12)
+              .backgroundColor(this.menuMode === 'files'
+                ? $r('app.color.primary_action') : $r('app.color.subtle'))
+              .scale({ x: this.pressedAction === 'files' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'files' ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .enabled(this.canType())
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.pressedAction = 'files';
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedAction = '';
+                }
+              })
+              .onClick((): void => { this.openFilesMenu(); })
+            Text('/')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.menuMode === 'commands'
+                ? $r('app.color.on_primary_action') : $r('app.color.muted'))
+              .textAlign(TextAlign.Center)
+              .width(28)
+              .height(24)
+              .borderRadius(12)
+              .backgroundColor(this.menuMode === 'commands'
+                ? $r('app.color.primary_action') : $r('app.color.subtle'))
+              .scale({ x: this.pressedAction === 'commands' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'commands' ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .enabled(this.canType())
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.pressedAction = 'commands';
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedAction = '';
+                }
+              })
+              .onClick((): void => { this.openCommandsMenu(); })
+            Blank()
+            Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
+              .fontSize(11)
+              .fontColor(this.modelLabel.length > 0
+                ? $r('app.color.ink_soft') : $r('app.color.faint'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 120 })
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor(this.menuMode === 'models'
+                ? $r('app.color.subtle') : Color.Transparent)
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .scale({ x: this.pressedAction === 'models' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'models' ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.pressedAction = 'models';
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedAction = '';
+                }
+              })
+              .onClick((): void => { this.openModelsMenu(); })
+          }
+          .width('100%')
+          .padding({ left: 10, right: 10, bottom: 7 })
+          .alignItems(VerticalAlign.Center)
         }
         .layoutWeight(1)
         .backgroundColor($r('app.color.raised'))
@@ -1091,6 +1616,22 @@ export struct ChatPage {
   build() {
     Column() {
       this.header()
+
+      if (this.tabs.length > 1) {
+        Column() {
+          SessionTabsBar({
+            tabs: this.tabs,
+            activeId: this.activeTabId,
+            onPick: (tab: SessionTab): void => { this.pickTab(tab); },
+            onClose: (tab: SessionTab): void => { this.closeTab(tab); },
+            onCreate: (): void => { this.createTab(); }
+          })
+        }
+        .width('100%')
+        .backgroundBlurStyle(GLASS_BLUR)
+        .systemMaterial(glassThin())
+        .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
+      }
 
       if (this.errorText.length > 0 && this.displayMessages().length > 0) {
         Row({ space: 8 }) {

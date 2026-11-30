@@ -3,7 +3,7 @@ import { curves } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
-import { SessionRef } from '../orca/app/WorkspaceModels';
+import { SessionRef, SessionTab } from '../orca/app/WorkspaceModels';
 import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
@@ -94,6 +94,8 @@ struct Index {
   @Local selectedTerminal: TerminalInfo = new TerminalInfo();
   /** Which computer the open chat/terminal lives on; empty means the paired desktop. */
   @Local chatHost: string = '';
+  /** Workspace behind the chat page's tab strip; empty hides the strip. */
+  @Local chatWorktreeId: string = '';
   @Local terminalHost: string = '';
   @Local selectedChat: AgentSession = new AgentSession();
   @Local previewPath: string = '';
@@ -357,6 +359,7 @@ struct Index {
   private openSession(ref: SessionRef): void {
     this.selectedChat = ref.agent;
     this.chatHost = ref.hostId;
+    this.chatWorktreeId = ref.workspaceId;
     this.paths.pushPath({ name: 'chat' });
   }
 
@@ -371,7 +374,31 @@ struct Index {
     // Sessions come from the workspace's host; without this the chat reads the
     // paired desktop and a server session looks empty.
     this.chatHost = this.selected.hostId;
+    this.chatWorktreeId = this.selected.id;
     this.paths.pushPath({ name: 'chat' });
+  }
+
+  /** A tab strip tap lands on this workspace's pane, one level under the chat. */
+  private openChatTab(tab: SessionTab): void {
+    const session = new AgentSession();
+    session.agent = tab.agent;
+    session.sessionId = tab.sessionId;
+    session.title = tab.title;
+    session.state = 'structured';
+    session.structured = true;
+    this.selectedChat = session;
+    this.paths.replacePath({ name: 'chat' });
+  }
+
+  private openChatTerminal(terminal: string, title: string, agent: string): void {
+    const info = new TerminalInfo();
+    info.handle = terminal;
+    info.title = title;
+    info.agent = agent;
+    info.hostId = this.chatHost;
+    this.selectedTerminal = info;
+    this.terminalHost = this.chatHost;
+    this.paths.replacePath({ name: 'terminal' });
   }
 
   private openFiles(): void {
@@ -702,8 +729,13 @@ struct Index {
           ChatPage({
             session: this.selectedChat,
             executionHost: this.chatHost,
+            worktreeId: this.chatWorktreeId,
             service: this.service,
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.paths.pop(); },
+            onOpenChatTab: (tab: SessionTab): void => { this.openChatTab(tab); },
+            onOpenTerminal: (terminal: string, title: string, agent: string): void => {
+              this.openChatTerminal(terminal, title, agent);
+            }
           })
         }
         .width('100%')

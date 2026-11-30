@@ -257,3 +257,55 @@ export async function readImagePreview(client: OrcaRpcClient, worktreeId: string
   image.mimeType = mime;
   return image;
 }
+
+class PathSearchParams {
+  worktree: string = '';
+  query: string = '';
+  limit: number = 20;
+}
+
+interface PathSearchReply {
+  files?: LegacyFileRow[];
+}
+
+/**
+ * Workspace-relative paths for the composer's `@` menu. `files.searchPaths` ranks them on the
+ * host; an older host only answers the flat `files.list`, which this filters itself.
+ */
+export async function searchFilePaths(client: OrcaRpcClient, worktreeId: string,
+  query: string, limit: number, executionHost?: string): Promise<string[]> {
+  const params = new PathSearchParams();
+  params.worktree = 'id:' + worktreeId;
+  params.query = query;
+  params.limit = limit;
+  try {
+    const reply = await client.call<PathSearchReply>('files.searchPaths', params, executionHost);
+    const files = reply.result.files !== undefined ? reply.result.files : [];
+    const out: string[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const path = files[i].relativePath !== undefined ? files[i].relativePath : '';
+      if (path.length > 0) {
+        out.push(path);
+      }
+    }
+    return out;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'unknown';
+    if (!isMethodMissing(message)) {
+      throw new Error(message);
+    }
+  }
+  const legacy = new WorktreeOnlyParams();
+  legacy.worktree = 'id:' + worktreeId;
+  const reply = await client.call<LegacyListReply>('files.list', legacy, executionHost);
+  const files = reply.result.files !== undefined ? reply.result.files : [];
+  const needle = query.trim().toLowerCase();
+  const out: string[] = [];
+  for (let i = 0; i < files.length && out.length < limit; i++) {
+    const path = files[i].relativePath !== undefined ? files[i].relativePath : '';
+    if (path.length > 0 && (needle.length === 0 || path.toLowerCase().indexOf(needle) >= 0)) {
+      out.push(path);
+    }
+  }
+  return out;
+}

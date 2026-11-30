@@ -14,7 +14,7 @@ import {
   TERMINAL_OP_SNAPSHOT_START
 } from '../protocol/terminalStream';
 import { WsAdapter } from '../platform/WsAdapter';
-import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, foldBotStatus, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
+import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, foldBotStatus, LinkedPRInfo, SessionTab, WorkspaceRow } from './WorkspaceModels';
 import { runSelfTests } from '../core/selftest';
 
 const DOMAIN: number = 0x0000;
@@ -106,15 +106,19 @@ interface TabRecord {
   type?: string;
   id?: string;
   title?: string;
-  terminal?: string;
+  terminal?: string | null;
   agent?: string;
   sessionId?: string;
+  isActive?: boolean;
   launchAgent?: string;
   agentStatus?: AgentStatus;
   nativeChatIdentity?: NativeChatIdentity;
 }
 
 interface TabsResult {
+  type?: string;
+  removed?: boolean;
+  activeTabId?: string | null;
   tabs?: TabRecord[];
 }
 
@@ -303,6 +307,19 @@ class WorktreeSelector {
   worktree: string = '';
 }
 
+class TabActivateParams extends WorktreeSelector {
+  tabId: string = '';
+}
+
+class TabCloseParams extends WorktreeSelector {
+  tabId: string = '';
+  terminal: string | undefined = undefined;
+}
+
+class TabsUnsubscribeParams extends WorktreeSelector {
+  subscriptionId: string = '';
+}
+
 class ChatCapabilities {
   transcriptSourceOrder: number = 1;
 }
@@ -338,7 +355,7 @@ class WorktreeSetParams {
 }
 
 // Row models live in WorkspaceModels.ets; re-exported so existing pages keep importing them here.
-export { AgentSession, WorkspaceRow, BotRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo };
+export { AgentSession, WorkspaceRow, BotRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo, SessionTab };
 
 export class TerminalInfo {
   handle: string = '';
@@ -685,6 +702,73 @@ export class ConnectionService {
       }
     }
     return out;
+  }
+
+  /** Every tab of a workspace's session strip, in host order. */
+  async listTabs(id: string, executionHost?: string): Promise<SessionTab[]> {
+    const client = this.requireClient(executionHost);
+    const params = new WorktreeSelector();
+    params.worktree = 'id:' + id;
+    const reply = await client.call<TabsResult>('session.tabs.list', params, executionHost);
+    return parseTabs(reply.result);
+  }
+
+  /** Makes a tab the desktop's active one; the reply carries the full strip. */
+  async activateTab(id: string, tabId: string, executionHost?: string): Promise<SessionTab[]> {
+    const client = this.requireClient(executionHost);
+    const params = new TabActivateParams();
+    params.worktree = 'id:' + id;
+    params.tabId = tabId;
+    const reply = await client.call<TabsResult>('session.tabs.activate', params, executionHost);
+    return parseTabs(reply.result);
+  }
+
+  async closeTab(id: string, tabId: string, terminal: string, executionHost?: string): Promise<SessionTab[]> {
+    const client = this.requireClient(executionHost);
+    const params = new TabCloseParams();
+    params.worktree = 'id:' + id;
+    params.tabId = tabId;
+    if (terminal.length > 0) {
+      params.terminal = terminal;
+    }
+    const reply = await client.call<TabsResult>('session.tabs.close', params, executionHost);
+    return parseTabs(reply.result);
+  }
+
+  async createTerminalTab(id: string, executionHost?: string): Promise<SessionTab[]> {
+    const client = this.requireClient(executionHost);
+    const params = new WorktreeSelector();
+    params.worktree = 'id:' + id;
+    const reply = await client.call<TabsResult>('session.tabs.createTerminal', params, executionHost);
+    return parseTabs(reply.result);
+  }
+
+  /** Live tab strip; the host counts a held stream as this phone viewing the workspace. */
+  subscribeTabs(id: string, onTabs: (tabs: SessionTab[], activeId: string) => void,
+    executionHost?: string): string {
+    const client = this.requireClient(executionHost);
+    const params = new WorktreeSelector();
+    params.worktree = 'id:' + id;
+    return client.subscribe('session.tabs.subscribe', params, (envelope: RpcEnvelope): void => {
+      if (!envelope.ok) {
+        return;
+      }
+      const frame = envelope.result as TabsResult;
+      if (frame.type === 'end') {
+        return;
+      }
+      const activeId = frame.activeTabId !== undefined && frame.activeTabId !== null ? frame.activeTabId : '';
+      onTabs(parseTabs(frame), activeId);
+    }, executionHost);
+  }
+
+  unsubscribeTabs(id: string, subscriptionId: string, executionHost?: string): void {
+    const client = this.requireClient(executionHost);
+    client.unsubscribeStream(subscriptionId);
+    const params = new TabsUnsubscribeParams();
+    params.worktree = 'id:' + id;
+    params.subscriptionId = subscriptionId;
+    client.call<Object>('session.tabs.unsubscribe', params, executionHost).then((): void => {}, (): void => {});
   }
 
   async readChat(agent: string, sessionId: string, transcriptPath: string,
@@ -1253,4 +1337,28 @@ export class ConnectionService {
       return [];
     }
   }
+}
+
+/** Host tab rows drop null strings; a missing id is not a row the strip can act on. */
+function parseTabs(reply: TabsResult): SessionTab[] {
+  const out: SessionTab[] = [];
+  const rows = reply.tabs !== undefined ? reply.tabs : [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const id = row.id !== undefined && row.id !== null ? row.id : '';
+    if (id.length === 0) {
+      continue;
+    }
+    const tab = new SessionTab();
+    tab.id = id;
+    tab.type = row.type !== undefined && row.type !== null ? row.type : 'terminal';
+    tab.title = row.title !== undefined && row.title !== null && row.title.length > 0
+      ? row.title : tab.type;
+    tab.terminal = row.terminal !== undefined && row.terminal !== null ? row.terminal : '';
+    tab.agent = row.agent !== undefined && row.agent !== null ? row.agent : '';
+    tab.sessionId = row.sessionId !== undefined && row.sessionId !== null ? row.sessionId : '';
+    tab.isActive = row.isActive === true;
+    out.push(tab);
+  }
+  return out;
 }

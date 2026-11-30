@@ -116,6 +116,7 @@ class SendEnvelope {
 
 class SendParams {
   envelope: SendEnvelope = new SendEnvelope();
+  selection: SelectionPayload | undefined = undefined;
   body: SendBody = new SendBody();
 }
 
@@ -127,6 +128,12 @@ class FingerprintInput {
 
 class SendFields {
   body: SendBody = new SendBody();
+  selection: SelectionPayload | undefined = undefined;
+}
+
+/** Android holds a structured model pick and sends it with the next message (`agentSession.send#selection`). */
+class SelectionPayload {
+  model: string = '';
 }
 
 interface SendReply {
@@ -368,9 +375,14 @@ export function payloadFingerprint(sessionId: string, method: string, fields: Ob
   return hex;
 }
 
-function fingerprint(sessionId: string, body: SendBody): string {
+function fingerprint(sessionId: string, body: SendBody, selectionModel: string): string {
   const fields = new SendFields();
   fields.body = body;
+  if (selectionModel.length > 0) {
+    const selection = new SelectionPayload();
+    selection.model = selectionModel;
+    fields.selection = selection;
+  }
   return payloadFingerprint(sessionId, 'agentSession.send', fields);
 }
 
@@ -390,7 +402,8 @@ export function newOperationId(): string {
 
 /** Continue the session: reuse the read path's snapshot fence, else read one before the mutation. */
 export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
-  text: string, cachedFence: number = 0, executionHost?: string): Promise<SendOutcome> {
+  text: string, cachedFence: number = 0, executionHost?: string,
+  selectionModel: string = ''): Promise<SendOutcome> {
   const outcome = new SendOutcome();
   let fence: number = cachedFence;
   if (fence <= 0) {
@@ -410,7 +423,12 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   params.envelope.sessionId = sessionId;
   params.envelope.clientOperationId = newOperationId();
   params.envelope.expectedRuntimeFence = fence;
-  params.envelope.payloadFingerprint = fingerprint(sessionId, body);
+  params.envelope.payloadFingerprint = fingerprint(sessionId, body, selectionModel);
+  if (selectionModel.length > 0) {
+    const selection = new SelectionPayload();
+    selection.model = selectionModel;
+    params.selection = selection;
+  }
   params.body = body;
   try {
     const reply = await client.call<SendReply>('agentSession.send', params, executionHost);
@@ -436,4 +454,208 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
     hilog.error(DOMAIN, TAG, 'agentSession.send failed: %{public}s', outcome.message);
     return outcome;
   }
+}
+
+// ---- composer: model catalog, structured model switch, slash commands ----
+
+export class ModelChoice {
+  id: string = '';
+  label: string = '';
+  isDefault: boolean = false;
+}
+
+export class ModelOptions {
+  /** The running session's model; empty when the host has no live model report. */
+  currentId: string = '';
+  models: ModelChoice[] = [];
+}
+
+export class SlashCommand {
+  name: string = '';
+  kind: string = 'command';
+  description: string = '';
+  argumentHint: string = '';
+}
+
+class SessionOnlyParams {
+  sessionId: string = '';
+}
+
+class ModelCatalogParams {
+  agent: string = '';
+  worktree: string = '';
+}
+
+interface ModelSource {
+  id?: string;
+  label?: string;
+  description?: string;
+  isDefault?: boolean;
+}
+
+interface OptionsReply {
+  current?: { model?: string; reportedModel?: string };
+  models?: ModelSource[];
+}
+
+class SetOptionParams {
+  envelope: SendEnvelope = new SendEnvelope();
+  key: string = '';
+  value: string = '';
+}
+
+class SetOptionFields {
+  key: string = '';
+  value: string = '';
+}
+
+interface CommandSource {
+  name?: string;
+  kind?: string;
+  description?: string;
+  argumentHint?: string;
+}
+
+interface CommandsReply {
+  commands?: CommandSource[];
+  commandsPending?: boolean;
+}
+
+class PreferencePick {
+  modelId: string = '';
+  optionId: string = 'model';
+  value: string = '';
+}
+
+class PreferenceMutation {
+  type: string = 'apply-picks';
+  agent: string = '';
+  picks: PreferencePick[] = [];
+  sessionId: string = '';
+}
+
+export class CommandList {
+  commands: SlashCommand[] = [];
+  pending: boolean = false;
+}
+
+function toChoices(rows: ModelSource[] | undefined): ModelChoice[] {
+  const out: ModelChoice[] = [];
+  const list = rows !== undefined ? rows : [];
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i];
+    const id = row.id !== undefined && row.id !== null ? row.id : '';
+    if (id.length === 0) {
+      continue;
+    }
+    const choice = new ModelChoice();
+    choice.id = id;
+    choice.label = row.label !== undefined && row.label !== null && row.label.length > 0
+      ? row.label : id;
+    choice.isDefault = row.isDefault === true;
+    out.push(choice);
+  }
+  return out;
+}
+
+/** `agentSession.options`: the structured chat's live model and its picker catalog. */
+export async function readModelOptions(client: OrcaRpcClient, sessionId: string,
+  executionHost?: string): Promise<ModelOptions> {
+  const params = new SessionOnlyParams();
+  params.sessionId = sessionId;
+  const reply = await client.call<OptionsReply>('agentSession.options', params, executionHost);
+  const options = new ModelOptions();
+  const current = reply.result.current;
+  if (current !== undefined && current !== null) {
+    if (current.model !== undefined && current.model !== null && current.model.length > 0) {
+      options.currentId = current.model;
+    } else if (current.reportedModel !== undefined && current.reportedModel !== null) {
+      options.currentId = current.reportedModel;
+    }
+  }
+  options.models = toChoices(reply.result.models);
+  return options;
+}
+
+/** `agentSession.modelCatalog`: a host's models without a live session (native-chat tabs). */
+export async function readModelCatalog(client: OrcaRpcClient, agent: string, worktreeId: string,
+  executionHost?: string): Promise<ModelChoice[]> {
+  const params = new ModelCatalogParams();
+  params.agent = agent;
+  params.worktree = 'id:' + worktreeId;
+  const reply = await client.call<OptionsReply>('agentSession.modelCatalog', params, executionHost);
+  return toChoices(reply.result.models);
+}
+
+/** Per-session provider commands; older hosts answer method_not_found, callers keep an empty menu. */
+export async function readSlashCommands(client: OrcaRpcClient, sessionId: string,
+  executionHost?: string): Promise<CommandList> {
+  const params = new SessionOnlyParams();
+  params.sessionId = sessionId;
+  const reply = await client.call<CommandsReply>('agentSession.commands', params, executionHost);
+  const out = new CommandList();
+  out.pending = reply.result.commandsPending === true;
+  const rows = reply.result.commands !== undefined ? reply.result.commands : [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const name = row.name !== undefined && row.name !== null ? row.name : '';
+    if (name.length === 0) {
+      continue;
+    }
+    const command = new SlashCommand();
+    command.name = name;
+    command.kind = row.kind !== undefined && row.kind !== null ? row.kind : 'command';
+    command.description = row.description !== undefined && row.description !== null
+      ? row.description : '';
+    command.argumentHint = row.argumentHint !== undefined && row.argumentHint !== null
+      ? row.argumentHint : '';
+    out.commands.push(command);
+  }
+  return out;
+}
+
+/** Switch a structured chat's model now: `agentSession.setOption {key:'model', value}`. */
+export async function setSessionModel(client: OrcaRpcClient, sessionId: string, fence: number,
+  modelId: string, executionHost?: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  const params = new SetOptionParams();
+  params.envelope.sessionId = sessionId;
+  params.envelope.clientOperationId = newOperationId();
+  params.envelope.expectedRuntimeFence = fence;
+  const fields = new SetOptionFields();
+  fields.key = 'model';
+  fields.value = modelId;
+  params.envelope.payloadFingerprint = payloadFingerprint(sessionId, 'agentSession.setOption', fields);
+  params.key = fields.key;
+  params.value = fields.value;
+  try {
+    await client.call<Object>('agentSession.setOption', params, executionHost);
+    outcome.ok = true;
+    hilog.info(DOMAIN, TAG, 'agentSession.setOption model=%{public}s ok', modelId);
+  } catch (err) {
+    outcome.message = err instanceof Error ? err.message : '切换模型失败';
+    hilog.warn(DOMAIN, TAG, 'agentSession.setOption failed: %{public}s', outcome.message);
+  }
+  return outcome;
+}
+
+/** Save a pick as the agent's launch default, as Android's session-option persistence does. */
+export async function saveModelPreference(client: OrcaRpcClient, agent: string, sessionId: string,
+  modelId: string, executionHost?: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  const params = new PreferenceMutation();
+  params.agent = agent;
+  params.sessionId = sessionId;
+  const pick = new PreferencePick();
+  pick.modelId = modelId;
+  pick.value = modelId;
+  params.picks.push(pick);
+  try {
+    await client.call<Object>('settings.mutateNativeChatSessionOptions', params, executionHost);
+    outcome.ok = true;
+  } catch (err) {
+    outcome.message = err instanceof Error ? err.message : '保存模型默认值失败';
+    hilog.warn(DOMAIN, TAG, 'mutateNativeChatSessionOptions failed: %{public}s', outcome.message);
+  }
+  return outcome;
 }

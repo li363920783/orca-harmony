@@ -42,6 +42,19 @@ export class AgentSession {
   structured: boolean = false;
 }
 
+/** One row of the host's session tab strip (`session.tabs.list`). */
+export class SessionTab {
+  id: string = '';
+  /** terminal | agent-session | browser | file | markdown */
+  type: string = 'terminal';
+  title: string = '';
+  /** The terminal handle for terminal tabs; empty otherwise. */
+  terminal: string = '';
+  agent: string = '';
+  sessionId: string = '';
+  isActive: boolean = false;
+}
+
 /** RuntimeWorktreePsSummary, flattened with the facts a phone row draws. */
 export class WorkspaceRow {
   id: string = '';
