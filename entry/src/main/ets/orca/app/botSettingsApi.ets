@@ -520,7 +520,7 @@ async function readHomeFile(service: ConnectionService, hostId: string,
     throw new Error('未连接到电脑');
   }
   const request = new MemoryFileRequest();
-  request.worktree = 'id:' + folderWorkspaceId;
+  request.worktree = 'id:folder:' + folderWorkspaceId;
   request.relativePath = name;
   const reply = await client.call<MemoryTextReply>('files.read', request, rpc.executionHost);
   return textOf(reply.result.content);

@@ -854,7 +854,7 @@ export async function readModelCatalog(service: ConnectionService, hostId: strin
   const info = new ModelCatalogInfo();
   const request = new CatalogRequest();
   request.agent = agent;
-  request.worktree = 'id:' + folderWorkspaceId;
+  request.worktree = 'id:folder:' + folderWorkspaceId;
   try {
     const result = await botCall<CatalogSource>(service, hostId, 'agentSession.modelCatalog', request);
     const models = result.models !== undefined && result.models !== null ? result.models : [];
@@ -878,7 +878,7 @@ export async function readModelEfforts(service: ConnectionService, hostId: strin
   const info = new ModelCatalogInfo();
   const request = new CatalogRequest();
   request.agent = agent;
-  request.worktree = 'id:' + folderWorkspaceId;
+  request.worktree = 'id:folder:' + folderWorkspaceId;
   try {
     const result = await botCall<CatalogSource>(service, hostId, 'agentSession.modelCatalog', request);
     const models = result.models !== undefined && result.models !== null ? result.models : [];
