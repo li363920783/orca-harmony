@@ -7,10 +7,13 @@ export struct BotPageHeader {
   @Param title: string = '';
   @Param topInset: number = 0;
   @Param actionLabel: string = '';
+  /** A second, lighter action shown left of the primary one; hidden when empty. */
+  @Param secondaryActionLabel: string = '';
   @Param actionBusy: boolean = false;
   @Param actionEnabled: boolean = true;
   @Event onBack: () => void = (): void => {};
   @Event onAction: () => void = (): void => {};
+  @Event onSecondaryAction: () => void = (): void => {};
 
   build() {
     Row({ space: 8 }) {
@@ -22,6 +25,13 @@ export struct BotPageHeader {
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.secondaryActionLabel.length > 0) {
+        Text(this.secondaryActionLabel)
+          .fontSize(14)
+          .fontColor($r('app.color.primary_action'))
+          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+          .onClick((): void => { this.onSecondaryAction(); })
+      }
       if (this.actionBusy) {
         LoadingProgress()
           .width(24)

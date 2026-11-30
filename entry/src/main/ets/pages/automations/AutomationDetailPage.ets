@@ -32,6 +32,7 @@ export struct AutomationDetailPage {
   @Param service: ConnectionService = new ConnectionService();
   @Param hostId: string = '';
   @Event onBack: () => void = (): void => {};
+  @Event onEdit: (info: AutomationInfo) => void = (info: AutomationInfo): void => {};
 
   @Local info: AutomationInfo = new AutomationInfo();
   @Local runs: AutomationRunInfo[] = [];
@@ -311,10 +312,12 @@ export struct AutomationDetailPage {
         title: this.info.name.length > 0 ? this.info.name : '自动化',
         topInset: this.topInset(),
         actionLabel: '刷新',
+        secondaryActionLabel: '编辑',
         actionBusy: this.loading,
         actionEnabled: !this.loading,
         onBack: this.onBack,
-        onAction: (): void => { this.load(); }
+        onAction: (): void => { this.load(); },
+        onSecondaryAction: (): void => { this.onEdit(this.info); }
       })
       Scroll() {
         Column({ space: 12 }) {

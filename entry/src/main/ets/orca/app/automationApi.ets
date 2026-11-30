@@ -157,6 +157,7 @@ interface RunNowSource {
 interface BotNameSource {
   id?: string;
   name?: string;
+  agent?: string;
 }
 
 interface BotsListSource {
@@ -324,6 +325,13 @@ class AutomationIdRequest {
 
 class AutomationUpdateFields {
   enabled?: boolean;
+  name?: string;
+  prompt?: string;
+  agentId?: string;
+  rrule?: string;
+  dtstart?: number;
+  on?: AutomationEventTriggerParam[];
+  once?: AutomationOnceParam;
 }
 
 class AutomationUpdateRequest {
@@ -334,6 +342,66 @@ class AutomationUpdateRequest {
 class AutomationRunsRequest {
   automationId: string = '';
   limit: number = 20;
+}
+
+class AutomationBotTargetParam {
+  botId: string = '';
+  runsIn: string = 'new';
+  resultsTo: string = 'chat';
+}
+
+class AutomationEventTriggerParam {
+  id: string = '';
+  source: string = '';
+  event: string = '';
+}
+
+class AutomationOnceParam {
+  by: number = 0;
+}
+
+class AutomationCreateRequest {
+  name: string = '';
+  prompt: string = '';
+  agentId: string = '';
+  rrule: string = '';
+  dtstart: number = 0;
+  enabled: boolean = true;
+  bot: AutomationBotTargetParam = new AutomationBotTargetParam();
+  on?: AutomationEventTriggerParam[];
+  once?: AutomationOnceParam;
+}
+
+/** A bot a new automation can run as, with the agent it starts. */
+export class AutomationBotChoice {
+  id: string = '';
+  name: string = '';
+  agent: string = '';
+}
+
+/** What the editor collects for a new automation. */
+export class AutomationCreateInput {
+  name: string = '';
+  prompt: string = '';
+  agentId: string = '';
+  botId: string = '';
+  runsIn: string = 'new';
+  resultsTo: string = 'chat';
+  rrule: string = '';
+  /** Both set only for an event automation. */
+  eventSource: string = '';
+  eventName: string = '';
+  /** Above 0 only for a one-shot wait. */
+  onceBy: number = 0;
+}
+
+/** The fields an edit writes; untouched fields stay undefined and are never sent. */
+export class AutomationUpdateInput {
+  name?: string;
+  prompt?: string;
+  enabled?: boolean;
+  rrule?: string;
+  dtstart?: number;
 }
 
 // ---- reads ----
@@ -400,6 +468,28 @@ export async function readBotNames(service: ConnectionService,
 
 // ---- writes ----
 
+/** Bots a new automation may run as, with the agent each one starts. */
+export async function readBotChoices(service: ConnectionService,
+  hostId: string): Promise<AutomationBotChoice[]> {
+  const out: AutomationBotChoice[] = [];
+  try {
+    const result = await automationCall<BotsListSource>(service, hostId, 'bots.list');
+    const bots = result.bots !== undefined && result.bots !== null ? result.bots : [];
+    for (let i = 0; i < bots.length; i++) {
+      const choice = new AutomationBotChoice();
+      choice.id = textOf(bots[i].id);
+      choice.name = textOf(bots[i].name);
+      choice.agent = textOf(bots[i].agent);
+      if (choice.id.length > 0) {
+        out.push(choice);
+      }
+    }
+  } catch (err) {
+    // A host without bot support shows no choices; the editor asks the user to update.
+  }
+  return out;
+}
+
 export async function setAutomationEnabled(service: ConnectionService, hostId: string,
   id: string, enabled: boolean): Promise<AutomationInfo> {
   const request = new AutomationUpdateRequest();
@@ -423,6 +513,64 @@ export async function deleteAutomation(service: ConnectionService, hostId: strin
   const request = new AutomationIdRequest();
   request.id = id;
   await automationCall<Object>(service, hostId, 'automation.delete', request);
+}
+
+/** Creates a bot automation; only the fields the contract requires are sent. */
+export async function createAutomation(service: ConnectionService, hostId: string,
+  input: AutomationCreateInput): Promise<AutomationInfo> {
+  const request = new AutomationCreateRequest();
+  request.name = input.name;
+  request.prompt = input.prompt;
+  request.agentId = input.agentId;
+  request.rrule = input.rrule;
+  request.dtstart = Date.now();
+  request.enabled = true;
+  const bot = new AutomationBotTargetParam();
+  bot.botId = input.botId;
+  bot.runsIn = input.runsIn;
+  bot.resultsTo = input.resultsTo;
+  request.bot = bot;
+  if (input.onceBy > 0) {
+    const once = new AutomationOnceParam();
+    once.by = input.onceBy;
+    request.once = once;
+  } else if (input.eventSource.length > 0 && input.eventName.length > 0) {
+    const trigger = new AutomationEventTriggerParam();
+    trigger.id = 'rule-' + Date.now();
+    trigger.source = input.eventSource;
+    trigger.event = input.eventName;
+    request.on = [trigger];
+  }
+  const result = await automationCall<AutomationReplySource>(service, hostId,
+    'automation.create', request);
+  return parseAutomation(result.automation);
+}
+
+/** Writes only the fields `input` names; the rest keep their stored values. */
+export async function updateAutomation(service: ConnectionService, hostId: string, id: string,
+  input: AutomationUpdateInput): Promise<AutomationInfo> {
+  const request = new AutomationUpdateRequest();
+  request.id = id;
+  const fields = new AutomationUpdateFields();
+  if (input.name !== undefined) {
+    fields.name = input.name;
+  }
+  if (input.prompt !== undefined) {
+    fields.prompt = input.prompt;
+  }
+  if (input.enabled !== undefined) {
+    fields.enabled = input.enabled;
+  }
+  if (input.rrule !== undefined) {
+    fields.rrule = input.rrule;
+  }
+  if (input.dtstart !== undefined) {
+    fields.dtstart = input.dtstart;
+  }
+  request.updates = fields;
+  const result = await automationCall<AutomationReplySource>(service, hostId,
+    'automation.update', request);
+  return parseAutomation(result.automation);
 }
 
 // ---- display helpers ----

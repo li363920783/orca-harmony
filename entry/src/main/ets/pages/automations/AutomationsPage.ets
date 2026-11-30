@@ -14,6 +14,7 @@ import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 import { AutomationDetailPage } from './AutomationDetailPage';
+import { AutomationEditorPage } from './AutomationEditorPage';
 
 const RECENT_RUN_LIMIT: number = 5;
 const RUNS_PER_AUTOMATION: number = 3;
@@ -89,6 +90,8 @@ export struct AutomationsPage {
   @Local recent: RecentRun[] = [];
   @Local savingId: string = '';
   @Local detail: AutomationInfo | undefined = undefined;
+  @Local creating: boolean = false;
+  @Local editing: AutomationInfo | undefined = undefined;
   @Local insets: WindowInsets = windowInsets();
 
   aboutToAppear(): void {
@@ -215,6 +218,20 @@ export struct AutomationsPage {
       this.detail = undefined;
       this.load();
     });
+  }
+
+  private openCreate(): void {
+    this.creating = true;
+  }
+
+  private openEdit(info: AutomationInfo): void {
+    this.editing = info;
+  }
+
+  private closeEditor(): void {
+    this.creating = false;
+    this.editing = undefined;
+    this.load();
   }
 
   @Builder
@@ -363,14 +380,27 @@ export struct AutomationsPage {
           title: '自动化',
           topInset: this.topInset(),
           actionLabel: '刷新',
+          secondaryActionLabel: '＋ 新建',
           actionBusy: this.loading,
           actionEnabled: !this.loading,
           onBack: this.onBack,
-          onAction: (): void => { this.load(); }
+          onAction: (): void => { this.load(); },
+          onSecondaryAction: (): void => { this.openCreate(); }
         })
       }
       Scroll() {
         Column({ space: 12 }) {
+          if (this.embedded) {
+            Row() {
+              Blank()
+              Text('＋ 新建')
+                .fontSize(14)
+                .fontColor($r('app.color.primary_action'))
+                .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+                .onClick((): void => { this.openCreate(); })
+            }
+            .width('100%')
+          }
           if (this.errorText.length > 0) {
             Text(this.errorText)
               .fontSize(12)
@@ -397,6 +427,15 @@ export struct AutomationsPage {
                 .fontSize(12)
                 .fontColor($r('app.color.muted'))
                 .width('100%')
+              Button('新建自动化')
+                .height(38)
+                .margin({ top: 6 })
+                .padding({ left: 18, right: 18 })
+                .fontSize(14)
+                .fontColor($r('app.color.on_primary_action'))
+                .backgroundColor($r('app.color.primary_action'))
+                .borderRadius(19)
+                .onClick((): void => { this.openCreate(); })
             }
             .alignItems(HorizontalAlign.Start)
             .width('100%')
@@ -432,12 +471,32 @@ export struct AutomationsPage {
 
   build() {
     Stack() {
-      if (this.detail !== undefined) {
+      if (this.creating) {
+        AutomationEditorPage({
+          service: this.service,
+          hostId: this.hostId,
+          onBack: (): void => { this.closeEditor(); },
+          onSaved: (): void => { this.closeEditor(); },
+          onDeleted: (): void => { this.closeEditor(); }
+        })
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 40 })))
+      } else if (this.editing !== undefined) {
+        AutomationEditorPage({
+          editing: this.editing,
+          service: this.service,
+          hostId: this.hostId,
+          onBack: (): void => { this.closeEditor(); },
+          onSaved: (): void => { this.closeEditor(); },
+          onDeleted: (): void => { this.closeEditor(); }
+        })
+        .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 40 })))
+      } else if (this.detail !== undefined) {
         AutomationDetailPage({
           automation: this.detail,
           service: this.service,
           hostId: this.hostId,
-          onBack: (): void => { this.closeDetail(); }
+          onBack: (): void => { this.closeDetail(); },
+          onEdit: (info: AutomationInfo): void => { this.openEdit(info); }
         })
         .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 40 })))
       } else {
