@@ -123,6 +123,11 @@ export function dictationErrorText(err: Object): string {
   if (code === 'local_speech_unavailable') {
     return '电脑上的本地语音识别组件不可用，请在电脑上检查 Orca 的语音设置。';
   }
+  // The host crashed starting the recognizer (e.g. a missing native module); the raw
+  // `ERR_MODULE_NOT_FOUND` path is not something the user can act on.
+  if (code === 'runtime_error') {
+    return '电脑上的语音组件启动失败，请在电脑上重启 Orca 后再试。';
+  }
   if (code === 'dictation_already_active') {
     return '已有一台设备正在听写，请稍后再试。';
   }
