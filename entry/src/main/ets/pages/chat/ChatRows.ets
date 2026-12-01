@@ -181,7 +181,13 @@ export struct AgentRow {
 export struct ReasoningRow {
   @Param message: ChatMessageView = new ChatMessageView();
   @Param thinkMs: number = 0;
+  /** The newest group while the agent is still working stays open, like the desktop's live row. */
+  @Param live: boolean = false;
   @Local open: boolean = false;
+
+  aboutToAppear(): void {
+    this.open = this.live;
+  }
 
   private title(): string {
     if (this.thinkMs >= 1000) {
@@ -244,10 +250,23 @@ export struct ReasoningRow {
 @ComponentV2
 export struct ToolRow {
   @Param message: ChatMessageView = new ChatMessageView();
+  /** The newest group while the agent is still working stays open, like the desktop's live row. */
+  @Param live: boolean = false;
   @Local open: boolean = false;
+
+  aboutToAppear(): void {
+    this.open = this.live;
+  }
 
   private summary(): string {
     return flattenText(this.message.toolSummary);
+  }
+
+  /** One desktop line: `Bash {"command":…}` / `结果 …`, never a stacked name + summary. */
+  private title(): string {
+    const name = this.message.toolName.length > 0 ? this.message.toolName : '工具调用';
+    const summary = this.summary();
+    return summary.length > 0 ? name + ' ' + summary : name;
   }
 
   /** Anything the card can expand into: the one-line summary, or a diff/tool-output body. */
@@ -344,20 +363,13 @@ export struct ToolRow {
           ? $r('app.color.raised') : Color.Transparent)
 
         Column({ space: 1 }) {
-          Text(this.message.toolName.length > 0 ? this.message.toolName : '工具调用')
+          Text(this.title())
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.message.role === 'tool-error'
               ? $r('app.color.danger') : $r('app.color.muted'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.summary().length > 0) {
-            Text(this.summary())
-              .fontSize(11)
-              .fontColor($r('app.color.faint'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -427,7 +439,13 @@ export struct ToolRow {
 @ComponentV2
 export struct ToolGroupRow {
   @Param message: ChatMessageView = new ChatMessageView();
+  /** The newest group while the agent is still working stays open, like the desktop's live row. */
+  @Param live: boolean = false;
   @Local open: boolean = false;
+
+  aboutToAppear(): void {
+    this.open = this.live;
+  }
 
   private label(): string {
     return this.message.groupLabel.length > 0 ? this.message.groupLabel : '已运行工具';

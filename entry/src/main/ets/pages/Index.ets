@@ -208,13 +208,20 @@ struct Index {
     this.errorText = '';
   }
 
-  /** Bots draw their line and clock from their home workspace, when worktree.ps carries it. */
+  /**
+   * Bots draw their line and clock from their home workspace, when worktree.ps carries it.
+   * The desktop's row line is the newest agent's last assistant message, so read the same
+   * `lastAssistantMessage` off the ps rows before falling back to the row's own preview.
+   */
   private mergeBotFacts(snapshot: BotsSnapshot): BotRow[] {
     const out: BotRow[] = [];
     for (let i = 0; i < snapshot.bots.length; i++) {
       const bot = snapshot.bots[i];
       let best: WorkspaceRow = new WorkspaceRow();
       let bestAt: number = -1;
+      let homeLatest: string = '';
+      let latest: string = '';
+      let latestAt: number = -1;
       for (let j = 0; j < this.rows.length; j++) {
         const row = this.rows[j];
         // A bot's facts come from its own computer's rows; a same-named bot elsewhere is another bot.
@@ -223,14 +230,35 @@ struct Index {
         }
         const owned = (bot.name.length > 0 && row.bot === bot.name)
           || (bot.homeId.length > 0 && row.id === bot.homeId);
-        if (owned && row.lastActivityAt >= bestAt) {
+        if (!owned) {
+          continue;
+        }
+        if (row.lastActivityAt >= bestAt) {
           bestAt = row.lastActivityAt;
           best = row;
+        }
+        for (let k = 0; k < row.agents.length; k++) {
+          const agent = row.agents[k];
+          const said = agent.lastAssistantMessage.trim();
+          if (said.length === 0) {
+            continue;
+          }
+          // The Home Chat speaks for the bot; worker rows must not become its line.
+          if (bot.chatSessionId.length > 0 && homeLatest.length === 0
+            && (agent.orcaSessionId === bot.chatSessionId || agent.sessionId === bot.chatSessionId
+              || agent.paneKey.indexOf(bot.chatSessionId) >= 0)) {
+            homeLatest = said;
+          }
+          if (agent.updatedAt >= latestAt) {
+            latestAt = agent.updatedAt;
+            latest = said;
+          }
         }
       }
       if (bestAt >= 0) {
         bot.lastActivityAt = best.lastActivityAt;
-        bot.preview = best.preview;
+        bot.preview = homeLatest.length > 0 ? homeLatest
+          : (latest.length > 0 ? latest : best.preview);
       }
       out.push(bot);
     }

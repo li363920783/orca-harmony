@@ -1059,7 +1059,8 @@ export class ConnectionService {
     row.branch = textOf(src.branch);
     row.displayName = textOf(src.displayName);
     row.workspaceKind = textOf(src.workspaceKind);
-    row.hostId = hostId.length > 0 ? hostId : textOf(src.hostId);
+    // The service's own key, not the host-sent 'local': bots and pages join rows by it.
+    row.hostId = hostId;
     row.hostLabel = hostLabel;
     row.bot = textOf(src.bot);
     row.botHome = src.botHome === true;
@@ -1155,6 +1156,7 @@ export class ConnectionService {
         bot.folderWorkspaceId = textOf(src.folderWorkspaceId);
         // worktree.ps prefixes folder workspaces: the raw id never matches a ps row.
         bot.homeId = bot.folderWorkspaceId.length > 0 ? 'folder:' + bot.folderWorkspaceId : '';
+        bot.chatSessionId = textOf(src.chatSessionId);
         bot.sidebarOrder = src.sidebarOrder !== undefined ? src.sidebarOrder : -1;
         bot.createdAt = src.createdAt !== undefined ? src.createdAt : 0;
         if (needs !== undefined && needs[bot.id] !== undefined) {

@@ -1,4 +1,4 @@
-import { curves, LengthMetrics } from '@kit.ArkUI';
+import { curves, KeyboardAvoidMode, LengthMetrics } from '@kit.ArkUI';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, SessionTab } from '../orca/app/ConnectionService';
@@ -166,6 +166,13 @@ export struct ChatPage {
   private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    // The page resizes above the keyboard instead of the whole window sliding up (the old
+    // OFFSET mode clipped the composer). The transcript shrinks, the composer stays put.
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'setKeyboardAvoidMode failed: %{public}s', JSON.stringify(err));
+    }
     if (this.draft.length > 0) {
       this.input = this.draft;
     }
@@ -1362,6 +1369,25 @@ export struct ChatPage {
     return prepareChatRows(this.displayMessages());
   }
 
+  /** The agent is mid-turn: the newest reasoning/tool group reads as live and stays expanded. */
+  private isWorking(): boolean {
+    return this.sending || this.session.state === 'working' || this.session.state === 'active';
+  }
+
+  /** Index of the last tool/reasoning row, i.e. the group the running agent is writing into. */
+  private liveRowIndex(): number {
+    if (!this.isWorking()) {
+      return -1;
+    }
+    const rows = this.groupedMessages();
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].isTool || rows[i].role === 'reasoning') {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   /** The newest assistant prose row: retrying anything older would re-ask a stale prompt. */
   private retryRowId(): string {
     const rows = this.groupedMessages();
@@ -1797,13 +1823,13 @@ export struct ChatPage {
           .width('100%')
           .justifyContent(FlexAlign.Center)
         }
-        ForEach(this.groupedMessages(), (row: ChatMessageView): void => {
+        ForEach(this.groupedMessages(), (row: ChatMessageView, index: number): void => {
           if (row.role === TOOL_GROUP_ROLE) {
-            ToolGroupRow({ message: row })
+            ToolGroupRow({ message: row, live: index === this.liveRowIndex() })
           } else if (row.isTool) {
-            ToolRow({ message: row })
+            ToolRow({ message: row, live: index === this.liveRowIndex() })
           } else if (row.role === 'reasoning') {
-            ReasoningRow({ message: row, thinkMs: row.thinkMs })
+            ReasoningRow({ message: row, thinkMs: row.thinkMs, live: index === this.liveRowIndex() })
           } else if (row.role === 'user') {
             UserRow({
               message: row,
@@ -2322,30 +2348,35 @@ export struct ChatPage {
                 })
                 .onClick((): void => { this.toggleDictation(); })
             }
-            Blank()
-            Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
-              .fontSize(11)
-              .fontColor(this.modelLabel.length > 0
-                ? $r('app.color.ink_soft') : $r('app.color.faint'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 120 })
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .borderRadius(10)
-              .backgroundColor(this.menuMode === 'models'
-                ? $r('app.color.subtle') : Color.Transparent)
-              .border({ width: 1, color: $r('app.color.card_border') })
-              .scale({ x: this.pressedAction === 'models' ? PRESS_SCALE : 1,
-                y: this.pressedAction === 'models' ? PRESS_SCALE : 1 })
-              .animation({ curve: SPRING_SOFT })
-              .onTouch((event: TouchEvent): void => {
-                if (event.type === TouchType.Down) {
-                  this.pressedAction = 'models';
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.pressedAction = '';
-                }
-              })
-              .onClick((): void => { this.openModelsMenu(); })
+            // The chip takes whatever the row has left: a fixed-width chip spilled past the
+            // composer's rounded card on narrow screens.
+            Row() {
+              Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
+                .fontSize(11)
+                .fontColor(this.modelLabel.length > 0
+                  ? $r('app.color.ink_soft') : $r('app.color.faint'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 120 })
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(10)
+                .backgroundColor(this.menuMode === 'models'
+                  ? $r('app.color.subtle') : Color.Transparent)
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .scale({ x: this.pressedAction === 'models' ? PRESS_SCALE : 1,
+                  y: this.pressedAction === 'models' ? PRESS_SCALE : 1 })
+                .animation({ curve: SPRING_SOFT })
+                .onTouch((event: TouchEvent): void => {
+                  if (event.type === TouchType.Down) {
+                    this.pressedAction = 'models';
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.pressedAction = '';
+                  }
+                })
+                .onClick((): void => { this.openModelsMenu(); })
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.End)
           }
           .width('100%')
           .padding({ left: 10, right: 10, bottom: 7 })
@@ -2355,6 +2386,7 @@ export struct ChatPage {
         .backgroundColor($r('app.color.raised'))
         .borderRadius(20)
         .border({ width: 1, color: $r('app.color.input_border') })
+        .clip(true)
 
         if (this.isStructured() && this.session.sessionId.length > 0) {
           Stack() {

@@ -7,6 +7,9 @@ import {
 } from '../../orca/app/botApi';
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { lookAroundEveryLabel, staleDayLabel, tidyUpEveryLabel } from '../../orca/app/botSettingsApi';
+import {
+  BotItemInfo, BotItemsOptions, GROUP_NEEDS_YOU, readBotItems, statusLabel
+} from '../../orca/app/botItemsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { GLASS_BLUR, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
@@ -74,15 +77,38 @@ export struct BotDetailPage {
   /** Active switch and Delete, the two writes this hub does itself. */
   @Local savingPaused: boolean = false;
   @Local deleting: boolean = false;
+  /** Second level: every settings entry lives here, not on the bot's home screen. */
+  @Local settingsOpen: boolean = false;
+  /** The bot's Needs you items, shown on the home screen; the full inbox is one tap away. */
+  @Local items: BotItemInfo[] = [];
+  @Local itemsLoading: boolean = false;
+  @Local itemsError: string = '';
   @Local insets: WindowInsets = windowInsets();
   @Local pressedKey: string = '';
 
   aboutToAppear(): void {
     this.load();
+    this.loadItems();
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  private headerTitle(): string {
+    if (this.settingsOpen) {
+      return '设置';
+    }
+    return this.bot.name.length > 0 ? this.bot.name : '机器人';
+  }
+
+  /** The header's back arrow leaves settings first, then the page. */
+  private goBack(): void {
+    if (this.settingsOpen) {
+      this.settingsOpen = false;
+      return;
+    }
+    this.onBack();
   }
 
   private async load(): Promise<void> {
@@ -103,6 +129,34 @@ export struct BotDetailPage {
       this.errorText = '读取机器人失败：' + hostErrorText(err);
     }
     this.loading = false;
+  }
+
+  /** The bot's Needs you items for the home screen; a failed read leaves the section quiet. */
+  private async loadItems(): Promise<void> {
+    if (!this.service.isConnected()) {
+      this.itemsLoading = false;
+      return;
+    }
+    this.itemsLoading = true;
+    try {
+      const options = new BotItemsOptions();
+      options.now = Date.now();
+      const page = await readBotItems(this.service, this.hostId, this.bot.id, options);
+      const list: BotItemInfo[] = [];
+      for (let i = 0; i < page.groups.length; i++) {
+        if (page.groups[i].id !== GROUP_NEEDS_YOU) {
+          continue;
+        }
+        for (let k = 0; k < page.groups[i].items.length; k++) {
+          list.push(page.groups[i].items[k]);
+        }
+      }
+      this.items = list;
+      this.itemsError = '';
+    } catch (err) {
+      this.itemsError = '读取待办失败：' + hostErrorText(err);
+    }
+    this.itemsLoading = false;
   }
 
   private agentText(): string {
@@ -508,201 +562,385 @@ export struct BotDetailPage {
     .onClick((): void => { this.onOpenWorkspace(row); })
   }
 
-  build() {
-    Column({ space: 0 }) {
-      BotPageHeader({ title: '机器人', topInset: this.topInset(), onBack: this.onBack })
+  /** Face, name, run state, computer: the bot's identity, not a settings row. */
+  @Builder
+  heroCard() {
+    Row({ space: 14 }) {
+      BotAvatar({ bot: this.bot, diameter: 64, surface: $r('app.color.canvas'), showStatus: true })
+      Column({ space: 4 }) {
+        Text(this.bot.name.length > 0 ? this.bot.name : '未命名机器人')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.bot.specialty.length > 0 ? this.bot.specialty
+          : (this.bot.paused ? '已暂停' : '没有写 SOUL 简介'))
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 6 }) {
+          StateMark({ state: this.bot.paused ? 'inactive' : this.bot.status, diameter: 8 })
+          Text(runStateLabel(this.bot.status, this.bot.paused) + ' · ' + this.agentText())
+            .fontSize(11)
+            .fontColor($r('app.color.muted'))
+        }
+        Text('在 ' + this.hostText())
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(BOT_CARD_RADIUS)
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
+    .systemMaterial(glassThin())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .shadow({ radius: 22, color: $r('app.color.shadow'), offsetY: 9 })
+  }
 
-      Scroll() {
-        Column({ space: 12 }) {
-          Row({ space: 14 }) {
-            BotAvatar({ bot: this.bot, diameter: 64, surface: $r('app.color.canvas'), showStatus: true })
-            Column({ space: 4 }) {
-              Text(this.bot.name.length > 0 ? this.bot.name : '未命名机器人')
-                .fontSize(19)
-                .fontWeight(FontWeight.Bold)
+  @Builder
+  chatEntry() {
+    Row({ space: 12 }) {
+      Stack() {
+        Text('💬')
+          .fontSize(17)
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(11)
+      .backgroundColor(BOT_ROW_ICON_BG)
+
+      Column({ space: 2 }) {
+        Text('和它聊天')
+          .fontSize(15)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+        Text(this.bot.paused ? '已暂停：它不会回答，先在设置里「活跃」打开'
+          : '它的主页对话，直接说事')
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .maxLines(2)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.openingChat) {
+        LoadingProgress()
+          .width(22)
+          .height(22)
+          .color($r('app.color.muted'))
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([$r('app.color.faint')])
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .scale({
+      x: this.pressedKey === 'chat' ? PRESS_SCALE : 1,
+      y: this.pressedKey === 'chat' ? PRESS_SCALE : 1
+    })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedKey = 'chat';
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedKey = '';
+      }
+    })
+    .onClick((): void => { this.openChat(); })
+    .borderRadius(BOT_CARD_RADIUS)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
+  /** Its Needs you items, the first screen's second block; the inbox page keeps the rest. */
+  @Builder
+  needsYouCard() {
+    Column({ space: 0 }) {
+      Row({ space: 8 }) {
+        Text('📥')
+          .fontSize(15)
+        Text('待你处理')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.muted'))
+          .layoutWeight(1)
+        if (this.itemsLoading) {
+          LoadingProgress()
+            .width(14)
+            .height(14)
+            .color($r('app.color.muted'))
+        } else {
+          Text('' + this.items.length)
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12, bottom: 6 })
+
+      if (this.itemsError.length > 0) {
+        Text(this.itemsError)
+          .fontSize(11)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 10 })
+      } else if (!this.itemsLoading && this.items.length === 0) {
+        Text('没有待你处理的事')
+          .fontSize(12)
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 12 })
+      } else {
+        ForEach(this.items.slice(0, 3), (item: BotItemInfo): void => {
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text(item.title.length > 0 ? item.title : item.description)
+                .fontSize(14)
                 .fontColor($r('app.color.ink'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.bot.specialty.length > 0 ? this.bot.specialty
-                : (this.bot.paused ? '已暂停' : '没有写 SOUL 简介'))
-                .fontSize(12)
-                .fontColor($r('app.color.muted'))
-                .maxLines(3)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Row({ space: 6 }) {
-                StateMark({ state: this.bot.paused ? 'inactive' : this.bot.status, diameter: 8 })
-                Text(runStateLabel(this.bot.status, this.bot.paused) + ' · ' + this.agentText())
-                  .fontSize(11)
-                  .fontColor($r('app.color.muted'))
-              }
-              Text('在 ' + this.hostText())
+              Text(statusLabel(item.status)
+                + (item.lastActivityAt > 0 ? ' · ' + relativeTime(item.lastActivityAt) : ''))
                 .fontSize(11)
-                .fontColor($r('app.color.faint'))
+                .fontColor($r('app.color.muted'))
                 .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(13)
+              .fontColor([$r('app.color.faint')])
           }
           .width('100%')
-          .padding(16)
-          .borderRadius(BOT_CARD_RADIUS)
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
-          .systemMaterial(glassThin())
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .shadow({ radius: 22, color: $r('app.color.shadow'), offsetY: 9 })
+          .constraintSize({ minHeight: 52 })
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .onClick((): void => { this.onOpenPage(PAGE_ITEMS); })
+        }, (item: BotItemInfo): string => item.uid)
 
-          if (this.errorText.length > 0) {
-            Text(this.errorText)
-              .fontSize(12)
-              .fontColor($r('app.color.error_text'))
-              .width('100%')
-              .padding(12)
-              .borderRadius(14)
-              .backgroundColor($r('app.color.error_surface'))
-          }
-
-          Column({ space: 0 }) {
-            Row({ space: 12 }) {
-              Stack() {
-                Text('💬')
-                  .fontSize(17)
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(11)
-              .backgroundColor(BOT_ROW_ICON_BG)
-
-              Column({ space: 2 }) {
-                Text('和它聊天')
-                  .fontSize(15)
-                  .fontColor($r('app.color.ink'))
-                  .maxLines(1)
-                Text(this.bot.paused ? '已暂停：它不会回答，先在下面「活跃」里打开'
-                  : '它的主页对话，直接说事')
-                  .fontSize(12)
-                  .fontColor($r('app.color.muted'))
-                  .maxLines(2)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              if (this.openingChat) {
-                LoadingProgress()
-                  .width(22)
-                  .height(22)
-                  .color($r('app.color.muted'))
-              } else {
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(14)
-                  .fontColor([$r('app.color.faint')])
-              }
-            }
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-            .scale({
-              x: this.pressedKey === 'chat' ? PRESS_SCALE : 1,
-              y: this.pressedKey === 'chat' ? PRESS_SCALE : 1
-            })
-            .animation({ curve: SPRING_SOFT })
-            .onTouch((event: TouchEvent): void => {
-              if (event.type === TouchType.Down) {
-                this.pressedKey = 'chat';
-              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                this.pressedKey = '';
-              }
-            })
-            .onClick((): void => { this.openChat(); })
-          }
-          .width('100%')
-          .borderRadius(BOT_CARD_RADIUS)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .clip(true)
-
-          Column({ space: 0 }) {
-            this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
-              PAGE_ITEMS)
-            this.divider()
-            this.entry('📈', '活动', PAGE_ACTIVITY)
-            this.divider()
-            this.entry('🎭', '身份与头像', PAGE_IDENTITY)
-            this.divider()
-            this.entry('🛡️', '权限', PAGE_PERMISSIONS)
-            this.divider()
-            this.entry('👥', '谁可以问', PAGE_WHO_CAN_ASK)
-            this.divider()
-            this.entry('🔌', '连接器', PAGE_CONNECTORS)
-            this.divider()
-            this.entry('🪝', 'Webhooks', PAGE_WEBHOOKS)
-            this.divider()
-            this.entry('💬', '群聊', PAGE_GROUPS)
-            this.divider()
-            this.entry('🔗', '分享', PAGE_SHARE)
-            this.divider()
-            this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
-            this.divider()
-            this.entry('💻', '电脑', PAGE_COMPUTER)
-            this.divider()
-            this.entry('🌤️', '四处看看', PAGE_LOOK_AROUND)
-            this.divider()
-            this.entry('🧹', '整理记忆', PAGE_TIDY_UP)
-            this.divider()
-            this.entry('🧠', '记忆', PAGE_MEMORY)
-            this.divider()
-            this.entry('🫀', '灵魂', PAGE_SOUL)
-            this.divider()
-            this.entry('🔔', '通知', PAGE_NOTIFICATIONS)
-            this.divider()
-            this.entry('🧩', '技能', PAGE_SKILLS)
-            this.divider()
-            this.entry('🗓️', '陈旧天数', PAGE_STALE)
-            this.divider()
-            this.entry('⚙️', 'Agent 配置', PAGE_AGENT)
-          }
-          .width('100%')
-          .borderRadius(BOT_CARD_RADIUS)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .clip(true)
-
-          this.activeAndDanger()
-
-          BotChatsSection({
-            bot: this.bot,
-            service: this.service,
-            hostId: this.hostId,
-            folderWorkspaceId: this.folderId(),
-            agent: this.config !== undefined ? this.config.agent : this.bot.agent,
-            onOpenSession: (ref: SessionRef): void => { this.onOpenSession(ref); }
-          })
-
-          if (this.botRows().length > 0) {
-            Column({ space: 0 }) {
-              this.sectionTitle('它的工作区', this.botRows().length)
-              ForEach(this.botRows(), (row: WorkspaceRow): void => {
-                this.workspaceLine(row);
-              }, (row: WorkspaceRow): string => row.id)
-            }
-            .width('100%')
-            .padding({ bottom: 10 })
-            .borderRadius(BOT_CARD_RADIUS)
-            .backgroundBlurStyle(GLASS_BLUR)
-            .systemMaterial(glassSurface())
-            .border({ width: 1, color: $r('app.color.card_border') })
-            .clip(true)
-          }
+        Row() {
+          Text(this.items.length > 3 ? '查看全部 ' + this.items.length + ' 项' : '打开待办')
+            .fontSize(12)
+            .fontColor($r('app.color.primary_action'))
+            .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 12, right: 12, bottom: 40 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 10 })
+        .onClick((): void => { this.onOpenPage(PAGE_ITEMS); })
       }
-      .align(Alignment.Top)
-      .width('100%')
+    }
+    .width('100%')
+    .borderRadius(BOT_CARD_RADIUS)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .clip(true)
+  }
+
+  /** The only door to the settings second level. */
+  @Builder
+  moreSettingsRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        Text('⚙️')
+          .fontSize(17)
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(11)
+      .backgroundColor(BOT_ROW_ICON_BG)
+
+      Column({ space: 2 }) {
+        Text('更多设置')
+          .fontSize(15)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+        Text('身份、权限、连接器、记忆、通知…')
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([$r('app.color.faint')])
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .scale({
+      x: this.pressedKey === 'more' ? PRESS_SCALE : 1,
+      y: this.pressedKey === 'more' ? PRESS_SCALE : 1
+    })
+    .animation({ curve: SPRING_SOFT })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.pressedKey = 'more';
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressedKey = '';
+      }
+    })
+    .onClick((): void => { this.settingsOpen = true; })
+    .borderRadius(BOT_CARD_RADIUS)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
+  @Builder
+  homeScreen() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.heroCard()
+
+        if (this.errorText.length > 0) {
+          Text(this.errorText)
+            .fontSize(12)
+            .fontColor($r('app.color.error_text'))
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.error_surface'))
+        }
+
+        this.chatEntry()
+        this.needsYouCard()
+
+        BotChatsSection({
+          bot: this.bot,
+          service: this.service,
+          hostId: this.hostId,
+          folderWorkspaceId: this.folderId(),
+          agent: this.config !== undefined ? this.config.agent : this.bot.agent,
+          onOpenSession: (ref: SessionRef): void => { this.onOpenSession(ref); }
+        })
+
+        this.moreSettingsRow()
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 40 })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .layoutWeight(1)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  /** Second level: every settings row, the active switch, and the bot's workspaces. */
+  @Builder
+  settingsScreen() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.errorText.length > 0) {
+          Text(this.errorText)
+            .fontSize(12)
+            .fontColor($r('app.color.error_text'))
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.error_surface'))
+        }
+
+        Column({ space: 0 }) {
+          this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
+            PAGE_ITEMS)
+          this.divider()
+          this.entry('📈', '活动', PAGE_ACTIVITY)
+          this.divider()
+          this.entry('🎭', '身份与头像', PAGE_IDENTITY)
+          this.divider()
+          this.entry('🛡️', '权限', PAGE_PERMISSIONS)
+          this.divider()
+          this.entry('👥', '谁可以问', PAGE_WHO_CAN_ASK)
+          this.divider()
+          this.entry('🔌', '连接器', PAGE_CONNECTORS)
+          this.divider()
+          this.entry('🪝', 'Webhooks', PAGE_WEBHOOKS)
+          this.divider()
+          this.entry('💬', '群聊', PAGE_GROUPS)
+          this.divider()
+          this.entry('🔗', '分享', PAGE_SHARE)
+          this.divider()
+          this.entry('🧰', 'MCP 工具', PAGE_TOOLS)
+          this.divider()
+          this.entry('💻', '电脑', PAGE_COMPUTER)
+          this.divider()
+          this.entry('🌤️', '四处看看', PAGE_LOOK_AROUND)
+          this.divider()
+          this.entry('🧹', '整理记忆', PAGE_TIDY_UP)
+          this.divider()
+          this.entry('🧠', '记忆', PAGE_MEMORY)
+          this.divider()
+          this.entry('🫀', '灵魂', PAGE_SOUL)
+          this.divider()
+          this.entry('🔔', '通知', PAGE_NOTIFICATIONS)
+          this.divider()
+          this.entry('🧩', '技能', PAGE_SKILLS)
+          this.divider()
+          this.entry('🗓️', '陈旧天数', PAGE_STALE)
+          this.divider()
+          this.entry('⚙️', 'Agent 配置', PAGE_AGENT)
+        }
+        .width('100%')
+        .borderRadius(BOT_CARD_RADIUS)
+        .backgroundBlurStyle(GLASS_BLUR)
+        .systemMaterial(glassSurface())
+        .border({ width: 1, color: $r('app.color.card_border') })
+        .clip(true)
+
+        this.activeAndDanger()
+
+        if (this.botRows().length > 0) {
+          Column({ space: 0 }) {
+            this.sectionTitle('它的工作区', this.botRows().length)
+            ForEach(this.botRows(), (row: WorkspaceRow): void => {
+              this.workspaceLine(row);
+            }, (row: WorkspaceRow): string => row.id)
+          }
+          .width('100%')
+          .padding({ bottom: 10 })
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .clip(true)
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 40 })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .layoutWeight(1)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      BotPageHeader({
+        title: this.headerTitle(),
+        topInset: this.topInset(),
+        onBack: (): void => { this.goBack(); }
+      })
+
+      if (this.settingsOpen) {
+        this.settingsScreen()
+      } else {
+        this.homeScreen()
+      }
     }
     .width('100%')
     .height('100%')

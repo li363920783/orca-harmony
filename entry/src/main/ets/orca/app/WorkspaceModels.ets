@@ -113,6 +113,8 @@ export class BotRow {
   sidebarOrder: number = -1;
   createdAt: number = 0;
   preview: string = '';
+  /** Its Home Chat's session id: the row whose last message is the bot's own line. */
+  chatSessionId: string = '';
   status: string = '';
   /** Base64 PNG for `upload:<revision>` avatars, fetched lazily. */
   png: string = '';
@@ -291,12 +293,15 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
 }
 
 /** Row subtitle: never fall back to the agent name, it reads as a summary it is not. */
+/** The row's second line: the latest session excerpt, and only without one its persona. */
 export function botSubtitle(bot: BotRow): string {
+  // A preview is the bot's last message: newlines would break the one-line row.
+  const latest = bot.preview.replace(/\s+/g, ' ').trim();
+  if (latest.length > 0) {
+    return latest;
+  }
   if (bot.specialty.length > 0) {
     return bot.specialty;
-  }
-  if (bot.preview.length > 0) {
-    return bot.preview;
   }
   if (bot.paused) {
     return '已暂停';
