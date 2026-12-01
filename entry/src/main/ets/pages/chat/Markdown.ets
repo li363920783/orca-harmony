@@ -523,6 +523,8 @@ export struct MarkdownView {
   @Param baseSize: number = BODY_SIZE;
   @Param lineHeightVp: number = BODY_LINE;
   @Param ink: ResourceColor = $r('app.color.ink');
+  /** Off inside chat bubbles: text selection would swallow long-press and the row menu would never open. */
+  @Param selectable: boolean = true;
 
   private lastText: string = '';
   private cached: MdBlock[] = [];
@@ -563,7 +565,7 @@ export struct MarkdownView {
     .fontColor(color)
     .width('100%')
     .textAlign(TextAlign.Start)
-    .copyOption(CopyOptions.LocalDevice)
+    .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
   }
 
   @Builder
@@ -582,7 +584,7 @@ export struct MarkdownView {
           .lineHeight(CODE_LINE)
           .fontFamily('monospace')
           .fontColor($r('app.color.ink'))
-          .copyOption(CopyOptions.LocalDevice)
+          .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
@@ -612,7 +614,7 @@ export struct MarkdownView {
             .lineHeight(headingSize(block.level, this.baseSize) + 6)
             .fontColor(this.ink)
             .layoutWeight(1)
-            .copyOption(CopyOptions.LocalDevice)
+            .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
             .margin({ left: 8 })
         }
         .width('100%')
@@ -625,7 +627,7 @@ export struct MarkdownView {
           .lineHeight(headingSize(block.level, this.baseSize) + 8)
           .fontColor(this.ink)
           .width('100%')
-          .copyOption(CopyOptions.LocalDevice)
+          .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
           .margin({ top: 4 })
       }
     }

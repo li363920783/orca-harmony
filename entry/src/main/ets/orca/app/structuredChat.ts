@@ -41,6 +41,33 @@ export class StructuredItem {
   approvalTitle: string = '';
   approvalDetail: string = '';
   approvalOptions: ApprovalOption[] = [];
+  /** The pending question this item asks; empty once answered or for every other kind. */
+  questions: QuestionPrompt[] = [];
+  /** The question arrived as a `questions[]` batch: answers must be sent as a batch too. */
+  questionGrouped: boolean = false;
+}
+
+/** One question of a question item: a lone ask has one, providers like Claude batch up to four. */
+export class QuestionPrompt {
+  /** The id this answer is keyed by in `answers` (Codex ids are untrimmed model text). */
+  id: string = '';
+  header: string = '';
+  question: string = '';
+  multiSelect: boolean = false;
+  options: ApprovalOption[] = [];
+  /** Present when the provider takes an answer outside the offered options. */
+  freeTextId: string = '';
+  freePlaceholder: string = '';
+  freeAllowEmpty: boolean = false;
+  /** The provider accepts leaving this question blank. */
+  skippable: boolean = false;
+}
+
+export class QuestionAnswer {
+  questionId: string = '';
+  optionIds: string[] = [];
+  /** Typed answer; empty means the entry has none. */
+  other: string = '';
 }
 
 export class StructuredEvent {
@@ -73,6 +100,30 @@ interface WireOption {
   intent?: string;
 }
 
+interface WireFreeText {
+  allowEmpty?: boolean;
+  multiline?: boolean;
+  initialValue?: string;
+  placeholder?: string;
+}
+
+interface WireQuestion {
+  id?: string;
+  question?: string;
+  header?: string;
+  multiSelect?: boolean;
+  options?: WireOption[];
+  freeTextQuestionId?: string;
+  freeTextInput?: WireFreeText;
+  skippable?: boolean;
+}
+
+interface WirePatch {
+  head?: string;
+  byteLength?: number;
+  truncated?: boolean;
+}
+
 interface WireJournalBody {
   kind?: string;
   role?: string;
@@ -82,11 +133,16 @@ interface WireJournalBody {
   state?: string;
   output?: WireBounded;
   path?: string;
+  paths?: string[];
+  patch?: WirePatch;
   title?: string;
   question?: string;
   description?: string;
   detail?: string | null;
   options?: WireOption[];
+  questions?: WireQuestion[];
+  freeTextQuestionId?: string;
+  freeTextInput?: WireFreeText;
   resolution?: WireResolution;
   /** status body: the one line the host wants said (errors, retries, memory notes). */
   text?: string;
@@ -169,7 +225,19 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
   if (body.kind === 'diff') {
     line.role = 'tool-result';
     line.toolName = '改动';
-    line.toolSummary = body.path !== undefined ? body.path : '';
+    let label = body.path !== undefined ? body.path : '';
+    if (body.paths !== undefined && body.paths.length > 1) {
+      label = label + ' 等 ' + body.paths.length + ' 个文件';
+    }
+    line.toolSummary = label;
+    line.isDiff = true;
+    // The patch head is the first N bytes of a unified diff; +/- lines are enough to review it.
+    if (body.patch !== undefined && body.patch.head !== undefined) {
+      line.detail = body.patch.head;
+      if (body.patch.truncated === true) {
+        line.detail = line.detail + '\n… 改动较大，后面部分未下载';
+      }
+    }
   } else if (body.kind === 'approval') {
     line.role = 'tool-call';
     line.toolName = '等待审批';
@@ -241,6 +309,82 @@ function pendingApprovalOf(body: WireJournalBody | undefined): PendingApproval {
   return out;
 }
 
+function optionOf(wire: WireOption): ApprovalOption {
+  const target = new ApprovalOption();
+  target.id = wire.id !== undefined ? wire.id : '';
+  target.label = wire.label !== undefined && wire.label.length > 0 ? wire.label : target.id;
+  target.description = wire.description !== undefined ? wire.description : '';
+  target.preview = wire.preview !== undefined ? wire.preview : '';
+  target.intent = wire.intent !== undefined ? wire.intent : '';
+  return target;
+}
+
+/** A single-question item has no question list; clients and host agree on this id. */
+const SINGLE_QUESTION_ID: string = 'q1';
+
+/** The pending question's asks; empty for every other body and once resolved. */
+function pendingQuestionsOf(body: WireJournalBody | undefined): QuestionPrompt[] {
+  const out: QuestionPrompt[] = [];
+  if (body === undefined || body.kind !== 'question') {
+    return out;
+  }
+  if (body.resolution === undefined || body.resolution.state !== 'pending') {
+    return out;
+  }
+  const wire = body.questions;
+  if (wire !== undefined && wire.length > 0) {
+    for (let i = 0; i < wire.length; i++) {
+      const prompt = questionOf(wire[i]);
+      if (prompt.id.length > 0) {
+        out.push(prompt);
+      }
+    }
+    return out;
+  }
+  const single = new QuestionPrompt();
+  single.question = body.question !== undefined ? body.question : '';
+  single.id = body.freeTextQuestionId !== undefined && body.freeTextQuestionId.length > 0
+    ? body.freeTextQuestionId : SINGLE_QUESTION_ID;
+  const options = body.options !== undefined ? body.options : [];
+  for (let i = 0; i < options.length; i++) {
+    const option = optionOf(options[i]);
+    if (option.id.length > 0) {
+      single.options.push(option);
+    }
+  }
+  single.freeTextId = body.freeTextQuestionId !== undefined ? body.freeTextQuestionId : '';
+  if (body.freeTextInput !== undefined) {
+    single.freePlaceholder = body.freeTextInput.placeholder !== undefined
+      ? body.freeTextInput.placeholder : '';
+    single.freeAllowEmpty = body.freeTextInput.allowEmpty === true;
+  }
+  out.push(single);
+  return out;
+}
+
+function questionOf(wire: WireQuestion): QuestionPrompt {
+  const prompt = new QuestionPrompt();
+  prompt.id = wire.id !== undefined ? wire.id : '';
+  prompt.header = wire.header !== undefined ? wire.header : '';
+  prompt.question = wire.question !== undefined ? wire.question : '';
+  prompt.multiSelect = wire.multiSelect === true;
+  prompt.skippable = wire.skippable === true;
+  prompt.freeTextId = wire.freeTextQuestionId !== undefined ? wire.freeTextQuestionId : '';
+  if (wire.freeTextInput !== undefined) {
+    prompt.freePlaceholder = wire.freeTextInput.placeholder !== undefined
+      ? wire.freeTextInput.placeholder : '';
+    prompt.freeAllowEmpty = wire.freeTextInput.allowEmpty === true;
+  }
+  const options = wire.options !== undefined ? wire.options : [];
+  for (let i = 0; i < options.length; i++) {
+    const option = optionOf(options[i]);
+    if (option.id.length > 0) {
+      prompt.options.push(option);
+    }
+  }
+  return prompt;
+}
+
 function toStructuredEvent(payload: Object | undefined): StructuredEvent {
   const event = new StructuredEvent();
   if (payload === undefined) {
@@ -271,6 +415,8 @@ function toStructuredEvent(payload: Object | undefined): StructuredEvent {
     entry.approvalTitle = pending.title;
     entry.approvalDetail = pending.detail;
     entry.approvalOptions = pending.options;
+    entry.questions = pendingQuestionsOf(source.body);
+    entry.questionGrouped = source.body !== undefined && source.body.questions !== undefined;
     event.items.push(entry);
   }
   if (event.type === 'error' && wire.message !== undefined) {
@@ -472,6 +618,121 @@ export async function cancelSession(client: OrcaRpcClient, sessionId: string, fe
     // Never claim it did not run; the caller re-reads the transcript to find out.
     outcome.message = hostErrorText(err);
     hilog.error(DOMAIN, TAG, 'agentSession.cancel failed: %{public}s', outcome.message);
+    return outcome;
+  }
+}
+
+/** Host's strict answer entry: `other` must be absent, not empty (RespondToQuestionParams). */
+class QuestionAnswerWire {
+  questionId: string = '';
+  optionIds: string[] = [];
+  other?: string = undefined;
+}
+
+class QuestionFields {
+  itemId: string = '';
+  expectedRevision: number = 0;
+  optionId?: string = undefined;
+  answers?: QuestionAnswerWire[] = undefined;
+}
+
+class QuestionParams {
+  envelope: MutationEnvelope = new MutationEnvelope();
+  itemId: string = '';
+  expectedRevision: number = 0;
+  optionId?: string = undefined;
+  answers?: QuestionAnswerWire[] = undefined;
+}
+
+/** Longest option id the host takes; an answer packed into one must fit it. */
+const RESPONSE_OPTION_ID_MAX_LENGTH: number = 1024;
+const GROUP_ANSWER_PREFIX: string = 'question-group:';
+
+function wireAnswers(answers: QuestionAnswer[]): QuestionAnswerWire[] {
+  const out: QuestionAnswerWire[] = [];
+  for (let i = 0; i < answers.length; i++) {
+    const wire = new QuestionAnswerWire();
+    wire.questionId = answers[i].questionId;
+    wire.optionIds = answers[i].optionIds.slice();
+    if (answers[i].other.length > 0) {
+      wire.other = answers[i].other;
+    }
+    out.push(wire);
+  }
+  return out;
+}
+
+/** Pack answers into one option id for hosts that predate `answers` (agent-session-question-answer.ts). */
+function legacyOptionId(answers: QuestionAnswer[], grouped: boolean): string {
+  if (grouped) {
+    return GROUP_ANSWER_PREFIX + JSON.stringify(wireAnswers(answers)).split('%').join('%25');
+  }
+  if (answers.length !== 1) {
+    return '';
+  }
+  const answer = answers[0];
+  if (answer.optionIds.length > 0) {
+    return answer.optionIds[0];
+  }
+  if (answer.other.length > 0) {
+    return encodeURIComponent(answer.questionId) + ':' + encodeURIComponent(answer.other);
+  }
+  return '';
+}
+
+/**
+ * Answer this chat's own agent's question. `answersSupported` is the host's
+ * agent-session.question-answers.v1: without it the answers are packed into one option id,
+ * which only works while it fits the host's 1024-character option ceiling.
+ */
+export async function respondToQuestion(client: OrcaRpcClient, sessionId: string, fence: number,
+  itemId: string, expectedRevision: number, answers: QuestionAnswer[], grouped: boolean,
+  answersSupported: boolean, executionHost?: string): Promise<SendOutcome> {
+  const outcome = new SendOutcome();
+  let usableFence: number = fence;
+  if (usableFence <= 0) {
+    try {
+      usableFence = await readFence(client, sessionId, executionHost);
+    } catch (err) {
+      outcome.message = hostErrorText(err);
+      return outcome;
+    }
+  }
+  const packed = answersSupported ? '' : legacyOptionId(answers, grouped);
+  if (!answersSupported && packed.length === 0) {
+    outcome.message = '还有问题没有回答';
+    return outcome;
+  }
+  const fields = new QuestionFields();
+  fields.itemId = itemId;
+  fields.expectedRevision = expectedRevision;
+  if (answersSupported || packed.length > RESPONSE_OPTION_ID_MAX_LENGTH) {
+    fields.answers = wireAnswers(answers);
+  } else {
+    fields.optionId = packed;
+  }
+  const params = new QuestionParams();
+  params.envelope = envelopeOf(sessionId, usableFence, 'agentSession.respondTo:question', fields);
+  params.itemId = fields.itemId;
+  params.expectedRevision = fields.expectedRevision;
+  if (fields.answers !== undefined) {
+    params.answers = fields.answers;
+  } else if (fields.optionId !== undefined) {
+    params.optionId = fields.optionId;
+  }
+  try {
+    const reply = await client.call<MutationReply>('agentSession.respondToQuestion', params, executionHost);
+    if (reply.result.ok === true) {
+      outcome.ok = true;
+      hilog.info(DOMAIN, TAG, 'respondToQuestion ok item=%{public}s', itemId);
+      return outcome;
+    }
+    outcome.message = refusalText(reply.result.refusal, '应答被拒绝');
+    hilog.warn(DOMAIN, TAG, 'respondToQuestion refused: %{public}s', outcome.message);
+    return outcome;
+  } catch (err) {
+    outcome.message = hostErrorText(err);
+    hilog.error(DOMAIN, TAG, 'respondToQuestion failed: %{public}s', outcome.message);
     return outcome;
   }
 }

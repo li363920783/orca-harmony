@@ -37,6 +37,10 @@ export class ChatMessageView {
   imagePaths: string[] = [];
   /** Display-only: local URIs for those images, resolved by ChatPage from sent previews. */
   images: string[] = [];
+  /** Display-only: the full text behind an expandable card (diff patch or tool output). */
+  detail: string = '';
+  /** Display-only: detail is a unified diff, drawn with additions/deletions coloured. */
+  isDiff: boolean = false;
 }
 
 export class ChatFrame {

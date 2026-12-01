@@ -430,6 +430,31 @@ export class ConnectionService {
   private linking: boolean = false;
   /** Fired once when a live socket drops; the page owns the retry policy. */
   onDrop: (() => void) | undefined = undefined;
+  /** Streams that survive the drop re-read their fence and resubscribe when this fires. */
+  private restoredListeners: Array<() => void> = [];
+
+  /** Register a page that streams from the host; it must call offRestored when it leaves. */
+  onRestored(listener: () => void): void {
+    this.restoredListeners.push(listener);
+  }
+
+  offRestored(listener: () => void): void {
+    const kept: Array<() => void> = [];
+    for (let i = 0; i < this.restoredListeners.length; i++) {
+      if (this.restoredListeners[i] !== listener) {
+        kept.push(this.restoredListeners[i]);
+      }
+    }
+    this.restoredListeners = kept;
+  }
+
+  /** Called by the page that owns the retry policy once the socket is back. */
+  notifyRestored(): void {
+    const listeners = this.restoredListeners.slice();
+    for (let i = 0; i < listeners.length; i++) {
+      listeners[i]();
+    }
+  }
 
   isConnected(): boolean {
     return this.client !== undefined;

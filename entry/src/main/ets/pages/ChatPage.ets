@@ -1,4 +1,5 @@
 import { curves, LengthMetrics } from '@kit.ArkUI';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, SessionTab } from '../orca/app/ConnectionService';
 import {
@@ -7,11 +8,13 @@ import {
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
 import { hostErrorText } from '../orca/app/hostErrors';
+import { DictationOutcome, DictationRunner, DictationSupport, dictationErrorText, readDictationSupport } from '../orca/app/dictationApi';
+import { AudioCapture } from '../orca/platform/AudioCapture';
 import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
 import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
 import {
-  ApprovalOption, cancelSession, closeStructuredSession, respondToApproval, StructuredEvent,
-  StructuredItem, subscribeStructuredSession
+  ApprovalOption, cancelSession, closeStructuredSession, QuestionAnswer, QuestionPrompt,
+  respondToApproval, respondToQuestion, StructuredEvent, StructuredItem, subscribeStructuredSession
 } from '../orca/app/structuredChat';
 import {
   answerWorkerApproval, closeWorkerApprovals, DECISION_ALLOW, DECISION_DENY,
@@ -33,7 +36,8 @@ import {
   rowKey,
   sameMessageText,
   stateLabel,
-  TOOL_GROUP_ROLE
+  TOOL_GROUP_ROLE,
+  withQuote
 } from './chat/ChatTheme';
 
 // Imported by Index.ets (destination 'chat'). History: nativeChat.readSession one-shot fast paint;
@@ -89,8 +93,17 @@ export struct ChatPage {
   @Local structuredApprovalItemId: string = '';
   @Local structuredApprovalRevision: number = 0;
   @Local structuredApprovalOptions: ApprovalOption[] = [];
+  @Local structuredApprovalExpanded: boolean = false;
   @Local structuredBusy: boolean = false;
   @Local structuredError: string = '';
+  /** The pending question card: prompts, the picks (`index|optionId`) and typed answers. */
+  @Local structuredQuestions: QuestionPrompt[] = [];
+  @Local structuredQuestionItemId: string = '';
+  @Local structuredQuestionRevision: number = 0;
+  @Local structuredQuestionGrouped: boolean = false;
+  @Local questionPicks: string[] = [];
+  @Local questionTexts: string[] = [];
+  @Local questionBusy: boolean = false;
   @Local stopping: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
 
@@ -117,6 +130,10 @@ export struct ChatPage {
   @Local imageBusy: boolean = false;
   /** agentSession.options verified image blocks; false makes sends fall back to path text. */
   @Local acceptsImages: boolean = false;
+  /** The host answered speech.models.list: show the mic at all. */
+  @Local dictationSupported: boolean = false;
+  @Local dictating: boolean = false;
+  @Local dictationBusy: boolean = false;
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
@@ -138,6 +155,15 @@ export struct ChatPage {
   private historyState: Map<string, string> = new Map();
   private historyQueue: string[] = [];
   private historyActive: number = 0;
+  /** Live dictation: runner owns the host session, capture owns the microphone. */
+  private dictation: DictationRunner | null = null;
+  private capture: AudioCapture | null = null;
+  /** The input text before dictation, so host partials replace each other instead of appending. */
+  private dictationBase: string = '';
+  /** The question item the drafts belong to; a new prompt starts with empty picks. */
+  private questionDraftItemId: string = '';
+  /** ConnectionService's restore hook; kept so the page can unregister on leave. */
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
     if (this.draft.length > 0) {
@@ -146,12 +172,27 @@ export struct ChatPage {
     this.load();
     this.loadTabs();
     this.loadModel();
+    this.probeDictation();
+    this.restoredListener = (): void => { this.handleRestored(); };
+    this.service.onRestored(this.restoredListener);
   }
 
   aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
     this.closeStream();
     this.closeApprovals();
     this.closeTabs();
+    this.abortDictation();
+  }
+
+  /** The socket is back: the old stream and its fence died with it, so re-read and resubscribe. */
+  private handleRestored(): void {
+    if (this.loading || this.refreshing || !this.service.isConnected()) {
+      return;
+    }
+    hilog.info(DOMAIN, TAG, 'chat reconnected, refetching fence and resubscribing');
+    this.toast('已重新连接，正在同步会话');
+    this.refresh();
   }
 
   private isStructured(): boolean {
@@ -203,13 +244,16 @@ export struct ChatPage {
   }
 
   private canSend(): boolean {
-    return (this.input.trim().length > 0 || this.images.length > 0) &&
+    return !this.dictating && (this.input.trim().length > 0 || this.images.length > 0) &&
       !this.sending && !this.imageBusy && this.canType();
   }
 
   private placeholder(): string {
     if (!this.connected()) {
       return '连接已断开';
+    }
+    if (this.dictating) {
+      return '正在听写，点「停」结束…';
     }
     if (this.session.sessionId.length === 0) {
       return '该会话不可发送';
@@ -271,6 +315,166 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.refreshing = false;
+    this.probeDictation();
+  }
+
+  // ---- voice dictation (host speech.dictation.*) ----
+
+  /** speech.models.list decides whether the mic pill exists at all; failures leave it hidden. */
+  private async probeDictation(): Promise<void> {
+    if (!this.service.isConnected() || this.session.sessionId.length === 0) {
+      this.dictationSupported = false;
+      return;
+    }
+    const support: DictationSupport = await readDictationSupport(
+      this.service.rpcClient(this.executionHost), this.worktreeId, this.executionHost);
+    hilog.info(DOMAIN, TAG, 'dictation probe reachable=%{public}s supported=%{public}s usable=%{public}s hint=%{public}s',
+      String(support.reachable), String(support.supported), String(support.usable), support.hint);
+    // A timeout says nothing about the host's speech support; keep the pill as it was.
+    if (support.reachable) {
+      this.dictationSupported = support.supported;
+    }
+  }
+
+  private async ensureMicPermission(): Promise<boolean> {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const result = await abilityAccessCtrl.createAtManager()
+        .requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+      return result.authResults.length > 0 && result.authResults[0] === 0;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'microphone permission failed: %{public}s', JSON.stringify(err));
+      return false;
+    }
+  }
+
+  private toggleDictation(): void {
+    if (this.dictating) {
+      this.finishDictation(true);
+      return;
+    }
+    this.startDictation();
+  }
+
+  private async startDictation(): Promise<void> {
+    if (this.dictationBusy || this.dictating || !this.canType()) {
+      return;
+    }
+    this.dictationBusy = true;
+    this.sendError = '';
+    try {
+      const granted: boolean = await this.ensureMicPermission();
+      if (!granted) {
+        this.sendError = '没有麦克风权限，请在系统设置里允许 Orca 使用麦克风。';
+        return;
+      }
+      // Fresh probe: the model may have finished downloading since the page opened.
+      const support: DictationSupport = await readDictationSupport(
+        this.service.rpcClient(this.executionHost), this.worktreeId, this.executionHost);
+      if (!support.reachable) {
+        this.sendError = '连不上电脑的语音服务，请稍后再试。';
+        return;
+      }
+      this.dictationSupported = support.supported;
+      if (!support.supported) {
+        this.toast('这台电脑还不支持语音听写，可能需要更新电脑上的 Orca。');
+        return;
+      }
+      if (!support.usable) {
+        this.toast(support.hint);
+        return;
+      }
+      const runner = new DictationRunner(this.service.rpcClient(this.executionHost),
+        this.executionHost, this.worktreeId, support.modelId);
+      const started: DictationOutcome = await runner.start();
+      if (!started.ok) {
+        this.sendError = started.message;
+        return;
+      }
+      const capture = new AudioCapture();
+      capture.onAudio = (pcm: Uint8Array): void => { runner.push(pcm); };
+      capture.onError = (message: string): void => { this.sendError = message; };
+      const live: boolean = await capture.start();
+      if (!live) {
+        runner.abort();
+        return;
+      }
+      this.dictationBase = this.input;
+      runner.onText = (text: string): void => {
+        if (this.dictation === runner) {
+          this.input = this.dictationBase + text;
+        }
+      };
+      runner.onLimit = (): void => {
+        this.toast('这次录音已达到听写上限，已自动结束。');
+        this.finishDictation(true);
+      };
+      runner.onError = (message: string): void => {
+        this.sendError = message;
+        this.finishDictation(false);
+      };
+      this.dictation = runner;
+      this.capture = capture;
+      this.dictating = true;
+      Haptics.soft();
+    } finally {
+      this.dictationBusy = false;
+    }
+  }
+
+  /** Stop capture, then either keep the host's final text or discard the session. */
+  private async finishDictation(commit: boolean): Promise<void> {
+    const runner = this.dictation;
+    const capture = this.capture;
+    if (runner === null) {
+      return;
+    }
+    this.dictation = null;
+    this.capture = null;
+    this.dictating = false;
+    this.dictationBusy = true;
+    if (capture !== null) {
+      await capture.stop();
+    }
+    if (!commit || runner.failed()) {
+      runner.abort();
+      this.dictationBusy = false;
+      return;
+    }
+    const outcome: DictationOutcome = await runner.finish();
+    if (outcome.ok) {
+      if (outcome.text.trim().length > 0) {
+        this.input = this.dictationBase + outcome.text;
+      } else {
+        this.input = this.dictationBase;
+        this.toast('没有听到语音内容');
+      }
+    } else {
+      this.sendError = outcome.message;
+    }
+    this.dictationBusy = false;
+  }
+
+  /** Leaving the page or losing the host: the session is discarded, never finished. */
+  private abortDictation(): void {
+    const runner = this.dictation;
+    const capture = this.capture;
+    this.dictation = null;
+    this.capture = null;
+    this.dictating = false;
+    if (runner !== null) {
+      runner.abort();
+    }
+    if (capture !== null) {
+      capture.stop().then((): void => {}, (): void => {});
+    }
+  }
+
+  private toast(message: string): void {
+    if (message.length === 0) {
+      return;
+    }
+    this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
   }
 
   // ---- workspace tab strip ----
@@ -885,6 +1089,10 @@ export struct ChatPage {
     let approvalItemId: string = '';
     let approvalRevision: number = 0;
     let approvalOptions: ApprovalOption[] = [];
+    let questions: QuestionPrompt[] = [];
+    let questionItemId: string = '';
+    let questionRevision: number = 0;
+    let questionGrouped: boolean = false;
     for (let i = 0; i < this.itemOrder.length; i++) {
       const item = this.items.get(this.itemOrder[i]);
       if (item !== undefined) {
@@ -897,6 +1105,12 @@ export struct ChatPage {
           approvalRevision = item.revision;
           approvalOptions = item.approvalOptions;
         }
+        if (item.questions.length > 0) {
+          questions = item.questions;
+          questionItemId = item.id;
+          questionRevision = item.revision;
+          questionGrouped = item.questionGrouped;
+        }
       }
     }
     this.messages = merged;
@@ -906,6 +1120,16 @@ export struct ChatPage {
     this.structuredApprovalItemId = approvalItemId;
     this.structuredApprovalRevision = approvalRevision;
     this.structuredApprovalOptions = approvalOptions;
+    this.structuredQuestions = questions;
+    this.structuredQuestionItemId = questionItemId;
+    this.structuredQuestionRevision = questionRevision;
+    this.structuredQuestionGrouped = questionGrouped;
+    if (questionItemId !== this.questionDraftItemId) {
+      this.questionDraftItemId = questionItemId;
+      this.questionPicks = [];
+      this.questionTexts = [];
+      this.structuredError = '';
+    }
   }
 
   private approvalMuteKey(): string {
@@ -922,6 +1146,109 @@ export struct ChatPage {
       this.session.sessionId, this.fence, this.structuredApprovalItemId,
       this.structuredApprovalRevision, option.id, this.executionHost);
     this.structuredBusy = false;
+    if (!outcome.ok) {
+      this.structuredError = outcome.message;
+      Haptics.soft();
+      return;
+    }
+    Haptics.success();
+    this.refresh();
+  }
+
+  // ---- question card: pick options (and optionally type), then answer the host ----
+
+  private pickedOptions(index: number): string[] {
+    const prefix = index + '|';
+    const out: string[] = [];
+    for (let i = 0; i < this.questionPicks.length; i++) {
+      const pick = this.questionPicks[i];
+      if (pick.indexOf(prefix) === 0) {
+        out.push(pick.substring(prefix.length));
+      }
+    }
+    return out;
+  }
+
+  private questionPicked(index: number, optionId: string): boolean {
+    return this.questionPicks.indexOf(index + '|' + optionId) >= 0;
+  }
+
+  private toggleQuestionOption(index: number, optionId: string, multi: boolean): void {
+    const key = index + '|' + optionId;
+    if (this.questionPicks.indexOf(key) >= 0) {
+      this.questionPicks = this.questionPicks.filter((pick: string): boolean => pick !== key);
+    } else if (multi) {
+      this.questionPicks = this.questionPicks.concat([key]);
+    } else {
+      this.questionPicks = this.questionPicks
+        .filter((pick: string): boolean => pick.indexOf(index + '|') !== 0)
+        .concat([key]);
+    }
+    Haptics.soft();
+  }
+
+  private questionText(index: number): string {
+    return index < this.questionTexts.length ? this.questionTexts[index] : '';
+  }
+
+  private setQuestionText(index: number, value: string): void {
+    const next: string[] = this.questionTexts.slice();
+    while (next.length <= index) {
+      next.push('');
+    }
+    next[index] = value;
+    this.questionTexts = next;
+  }
+
+  private groupedAnswersSupported(): boolean {
+    return this.service.hostCapabilities(this.executionHost)
+      .indexOf('agent-session.question-answers.v1') >= 0;
+  }
+
+  private async answerQuestion(): Promise<void> {
+    if (this.questionBusy || this.structuredQuestionItemId.length === 0) {
+      return;
+    }
+    this.structuredError = '';
+    const answers: QuestionAnswer[] = [];
+    let answered = 0;
+    for (let i = 0; i < this.structuredQuestions.length; i++) {
+      const prompt = this.structuredQuestions[i];
+      const answer = new QuestionAnswer();
+      answer.questionId = prompt.id;
+      answer.optionIds = this.pickedOptions(i);
+      const typed = this.questionText(i).trim();
+      if (typed.length > 0) {
+        if (prompt.freeTextId.length === 0) {
+          this.structuredError = '这个问题只能从选项里选';
+          return;
+        }
+        answer.other = typed;
+      }
+      const count = answer.optionIds.length + (answer.other.length > 0 ? 1 : 0);
+      if (count === 0) {
+        if (!prompt.skippable) {
+          this.structuredError = '还有问题没有回答';
+          return;
+        }
+      } else if (!prompt.multiSelect && count > 1) {
+        this.structuredError = '这个问题只能选一个答案';
+        return;
+      } else {
+        answered++;
+      }
+      answers.push(answer);
+    }
+    if (answered === 0) {
+      this.structuredError = '先选一个答案';
+      return;
+    }
+    this.questionBusy = true;
+    const outcome = await respondToQuestion(this.service.rpcClient(this.executionHost),
+      this.session.sessionId, this.fence, this.structuredQuestionItemId,
+      this.structuredQuestionRevision, answers, this.structuredQuestionGrouped,
+      this.groupedAnswersSupported(), this.executionHost);
+    this.questionBusy = false;
     if (!outcome.ok) {
       this.structuredError = outcome.message;
       Haptics.soft();
@@ -1035,6 +1362,27 @@ export struct ChatPage {
     return prepareChatRows(this.displayMessages());
   }
 
+  /** The newest assistant prose row: retrying anything older would re-ask a stale prompt. */
+  private retryRowId(): string {
+    const rows = this.groupedMessages();
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.isTool || row.role === 'user' || row.role === 'system' || row.role === 'reasoning') {
+        continue;
+      }
+      return row.text.length > 0 ? row.id : '';
+    }
+    return '';
+  }
+
+  private quoteInto(text: string): void {
+    if (text.trim().length === 0) {
+      return;
+    }
+    this.input = withQuote(this.input, text);
+    Haptics.soft();
+  }
+
   private scrollToBottom(): void {
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
@@ -1053,6 +1401,45 @@ export struct ChatPage {
       paths.push(attached[i].path);
       previews.push(attached[i].previewUri);
     }
+    this.input = '';
+    this.images = [];
+    await this.emit(text, paths, previews, text, attached);
+  }
+
+  /** Resend a prompt (retry): the draft stays put and comes back untouched if the host refuses. */
+  private async retryFrom(row: ChatMessageView): Promise<void> {
+    if (this.sending || this.imageBusy || this.dictating || !this.canType()) {
+      return;
+    }
+    const rows = this.displayMessages();
+    let index = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].id === row.id) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      return;
+    }
+    let prompt: string = '';
+    for (let i = index - 1; i >= 0; i--) {
+      const prev = rows[i];
+      if (prev.role === 'user' && !prev.isTool) {
+        prompt = prev.text;
+        break;
+      }
+    }
+    if (prompt.trim().length === 0) {
+      this.toast('找不到可重发的提问');
+      return;
+    }
+    await this.emit(prompt, [], [], this.input, this.images);
+  }
+
+  /** The one send path: optimistic row, fenced send, rollback on refusal. */
+  private async emit(text: string, paths: string[], previews: string[],
+    failText: string, failImages: PendingChatImage[]): Promise<void> {
     // Older/incapable hosts take no image blocks; the path still reaches the agent as text.
     const usesBlocks = this.acceptsImages || paths.length === 0;
     const wireText = usesBlocks ? text : this.withImagePaths(text, paths);
@@ -1064,8 +1451,6 @@ export struct ChatPage {
     local.images = previews;
     local.timeMs = Date.now();
     this.pending = this.pending.concat([local]);
-    this.input = '';
-    this.images = [];
     this.sending = true;
     this.sendError = '';
     this.scrollToBottom();
@@ -1100,8 +1485,8 @@ export struct ChatPage {
       }
     }
     this.pending = kept;
-    this.input = text;
-    this.images = attached;
+    this.input = failText;
+    this.images = failImages;
     this.sendError = '发送失败：' + outcome.message;
   }
 
@@ -1420,11 +1805,20 @@ export struct ChatPage {
           } else if (row.role === 'reasoning') {
             ReasoningRow({ message: row, thinkMs: row.thinkMs })
           } else if (row.role === 'user') {
-            UserRow({ message: row })
+            UserRow({
+              message: row,
+              onQuote: (text: string): void => { this.quoteInto(text); }
+            })
           } else if (row.role === 'system') {
             SystemRow({ message: row })
           } else {
-            AgentRow({ message: row, agentLabel: this.agentLabel() })
+            AgentRow({
+              message: row,
+              agentLabel: this.agentLabel(),
+              canRetry: row.id === this.retryRowId(),
+              onQuote: (text: string): void => { this.quoteInto(text); },
+              onRetry: (): void => { this.retryFrom(row); }
+            })
           }
         }, (row: ChatMessageView): string => rowKey(row))
         Row().height(4)
@@ -1543,6 +1937,125 @@ export struct ChatPage {
     .border({ width: 1, color: $r('app.color.notice_warning') })
   }
 
+  /** The agent's question: options and, when offered, a typed answer, answered in place. */
+  @Builder
+  questionCard() {
+    if (this.structuredQuestions.length > 0) {
+      Column({ space: 8 }) {
+        Row({ space: 7 }) {
+          Text('?')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.on_primary_action'))
+            .textAlign(TextAlign.Center)
+            .width(18)
+            .height(18)
+            .borderRadius(6)
+            .backgroundColor($r('app.color.active_dot'))
+          Text(this.structuredQuestions.length > 1
+            ? 'Agent 问了 ' + this.structuredQuestions.length + ' 个问题'
+            : 'Agent 在等你回答')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.muted'))
+          Blank()
+          if (this.questionBusy) {
+            LoadingProgress()
+              .width(14)
+              .height(14)
+              .color($r('app.color.muted'))
+          }
+        }
+        .width('100%')
+
+        ForEach(this.structuredQuestions, (prompt: QuestionPrompt, index: number): void => {
+          Column({ space: 5 }) {
+            if (prompt.header.length > 0) {
+              Text(prompt.header)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.faint'))
+                .width('100%')
+            }
+            Text(prompt.question)
+              .fontSize(13.5)
+              .lineHeight(19)
+              .fontColor($r('app.color.ink'))
+              .width('100%')
+            if (prompt.options.length > 0) {
+              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+                ForEach(prompt.options, (option: ApprovalOption): void => {
+                  Text(option.label)
+                    .fontSize(12)
+                    .fontWeight(this.questionPicked(index, option.id) ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(this.questionPicked(index, option.id)
+                      ? $r('app.color.on_primary_action') : $r('app.color.ink_soft'))
+                    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                    .borderRadius(13)
+                    .backgroundColor(this.questionPicked(index, option.id)
+                      ? $r('app.color.primary_action') : $r('app.color.subtle'))
+                    .border({ width: this.questionPicked(index, option.id) ? 0 : 1,
+                      color: $r('app.color.card_border') })
+                    .onClick((): void => {
+                      this.toggleQuestionOption(index, option.id, prompt.multiSelect);
+                    })
+                }, (option: ApprovalOption): string => option.id)
+              }
+              .width('100%')
+            }
+            if (prompt.freeTextId.length > 0) {
+              TextInput({
+                text: this.questionText(index),
+                placeholder: prompt.freePlaceholder.length > 0 ? prompt.freePlaceholder : '也可以直接输入回答'
+              })
+                .fontSize(12)
+                .fontColor($r('app.color.ink'))
+                .placeholderColor($r('app.color.faint'))
+                .backgroundColor($r('app.color.subtle'))
+                .borderRadius(10)
+                .padding({ left: 10, right: 10 })
+                .height(34)
+                .width('100%')
+                .enabled(!this.questionBusy)
+                .onChange((value: string): void => { this.setQuestionText(index, value); })
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }, (prompt: QuestionPrompt, index: number): string => index + '|' + prompt.id)
+
+        if (this.structuredError.length > 0) {
+          Text(this.structuredError)
+            .fontSize(11)
+            .fontColor($r('app.color.error_text'))
+            .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          Blank()
+          Text(this.questionBusy ? '提交中…' : '提交回答')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.on_primary_action'))
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+            .borderRadius(12)
+            .backgroundColor($r('app.color.primary_action'))
+            .opacity(this.questionBusy ? 0.5 : 1)
+            .enabled(!this.questionBusy)
+            .onClick((): void => { this.answerQuestion(); })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .margin({ left: 14, right: 14, top: 6, bottom: 2 })
+      .borderRadius(16)
+      .backgroundColor($r('app.color.raised'))
+      .border({ width: 1, color: $r('app.color.active_dot') })
+      .shadow({ radius: 14, color: $r('app.color.shadow'), offsetY: 3 })
+    }
+  }
+
   /** This chat's own agent prompt: one button per answer the host offers. */
   @Builder
   structuredApprovalCard() {
@@ -1559,8 +2072,22 @@ export struct ChatPage {
         Text('待应答')
           .fontSize(10)
           .fontColor($r('app.color.faint'))
+        if (this.structuredApprovalDetail.length > 0) {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(11)
+            .fontColor([$r('app.color.faint')])
+            .rotate({ angle: this.structuredApprovalExpanded ? 90 : 0 })
+            .animation({ curve: SPRING_SOFT })
+        }
       }
       .width('100%')
+      .onClick((): void => {
+        if (this.structuredApprovalDetail.length === 0) {
+          return;
+        }
+        Haptics.soft();
+        this.structuredApprovalExpanded = !this.structuredApprovalExpanded;
+      })
 
       Text(this.structuredApprovalTitle)
         .fontSize(14)
@@ -1571,13 +2098,15 @@ export struct ChatPage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       if (this.structuredApprovalDetail.length > 0) {
-        Text(previewLine(this.structuredApprovalDetail, 200))
+        Text(this.structuredApprovalExpanded
+          ? this.structuredApprovalDetail : previewLine(this.structuredApprovalDetail, 200))
           .fontSize(11.5)
           .lineHeight(17)
           .fontColor($r('app.color.muted'))
           .width('100%')
-          .maxLines(3)
+          .maxLines(this.structuredApprovalExpanded ? 200 : 3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .copyOption(CopyOptions.LocalDevice)
       }
 
       if (this.structuredError.length > 0) {
@@ -1767,6 +2296,32 @@ export struct ChatPage {
                 }
               })
               .onClick((): void => { this.pickImages(); })
+            if (this.dictationSupported) {
+              // Hidden when the host has no speech RPCs; host-side refusals land in the hint bar.
+              Text(this.dictating ? '停' : '麦')
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.dictating
+                  ? $r('app.color.on_primary_action') : $r('app.color.muted'))
+                .textAlign(TextAlign.Center)
+                .width(28)
+                .height(24)
+                .borderRadius(12)
+                .backgroundColor(this.dictating
+                  ? $r('app.color.primary_action') : $r('app.color.subtle'))
+                .scale({ x: this.pressedAction === 'dictation' ? PRESS_SCALE : 1,
+                  y: this.pressedAction === 'dictation' ? PRESS_SCALE : 1 })
+                .animation({ curve: SPRING_SOFT })
+                .enabled(this.canType() && !this.dictationBusy)
+                .onTouch((event: TouchEvent): void => {
+                  if (event.type === TouchType.Down) {
+                    this.pressedAction = 'dictation';
+                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    this.pressedAction = '';
+                  }
+                })
+                .onClick((): void => { this.toggleDictation(); })
+            }
             Blank()
             Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
               .fontSize(11)
@@ -1923,6 +2478,7 @@ export struct ChatPage {
       .width('100%')
       .layoutWeight(1)
 
+      this.questionCard()
       this.approvalCard()
       this.composer()
     }

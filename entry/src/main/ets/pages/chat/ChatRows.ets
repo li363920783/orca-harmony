@@ -25,9 +25,24 @@ const SPRING: ICurve = curves.springMotion(0.5, 0.85);
 @ComponentV2
 export struct UserRow {
   @Param message: ChatMessageView = new ChatMessageView();
+  /** Quote this row's text into the composer. */
+  @Event onQuote: (text: string) => void = (text: string): void => {};
 
   private isPending(): boolean {
     return this.message.id.indexOf('local-') === 0;
+  }
+
+  @Builder
+  actions() {
+    Menu() {
+      MenuItem({ content: '复制' })
+        .onClick((): void => { copyText(this.message.text, this.getUIContext()); })
+      MenuItem({ content: '引用' })
+        .onClick((): void => {
+          Haptics.soft();
+          this.onQuote(this.message.text);
+        })
+    }
   }
 
   build() {
@@ -45,11 +60,11 @@ export struct UserRow {
               .interpolation(ImageInterpolation.High)
           }, (uri: string): string => uri)
           if (this.message.text.length > 0) {
+            // No copyOption: text selection would swallow long-press and the row menu would never open.
             Text(this.message.text)
               .fontSize(BODY_SIZE)
               .lineHeight(22)
               .fontColor($r('app.color.on_primary_action'))
-              .copyOption(CopyOptions.LocalDevice)
           }
         }
         .alignItems(HorizontalAlign.End)
@@ -76,6 +91,7 @@ export struct UserRow {
     }
     .width('100%')
     .padding({ top: 4, bottom: 2 })
+    .bindContextMenu(this.actions(), ResponseType.LongPress)
   }
 }
 
@@ -83,6 +99,30 @@ export struct UserRow {
 export struct AgentRow {
   @Param message: ChatMessageView = new ChatMessageView();
   @Param agentLabel: string = 'Agent';
+  /** True only for the newest assistant reply: the one row whose retry re-asks the last prompt. */
+  @Param canRetry: boolean = false;
+  @Event onQuote: (text: string) => void = (text: string): void => {};
+  @Event onRetry: () => void = (): void => {};
+
+  @Builder
+  actions() {
+    Menu() {
+      MenuItem({ content: '复制' })
+        .onClick((): void => { copyText(this.message.text, this.getUIContext()); })
+      MenuItem({ content: '引用' })
+        .onClick((): void => {
+          Haptics.soft();
+          this.onQuote(this.message.text);
+        })
+      if (this.canRetry) {
+        MenuItem({ content: '重试' })
+          .onClick((): void => {
+            Haptics.soft();
+            this.onRetry();
+          })
+      }
+    }
+  }
 
   build() {
     Column({ space: 7 }) {
@@ -118,7 +158,8 @@ export struct AgentRow {
           text: this.message.text,
           baseSize: BODY_SIZE,
           lineHeightVp: 24,
-          ink: $r('app.color.ink')
+          ink: $r('app.color.ink'),
+          selectable: false
         })
       }
       .width('100%')
@@ -132,6 +173,7 @@ export struct AgentRow {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding({ top: 2, bottom: 4 })
+    .bindContextMenu(this.actions(), ResponseType.LongPress)
   }
 }
 
@@ -183,7 +225,8 @@ export struct ReasoningRow {
             text: this.message.text,
             baseSize: REASON_SIZE,
             lineHeightVp: REASON_LINE,
-            ink: $r('app.color.muted')
+            ink: $r('app.color.muted'),
+            selectable: false
           })
         }
         .width('100%')
@@ -207,8 +250,55 @@ export struct ToolRow {
     return flattenText(this.message.toolSummary);
   }
 
-  private hasSummary(): boolean {
-    return this.summary().length > 0;
+  /** Anything the card can expand into: the one-line summary, or a diff/tool-output body. */
+  private hasBody(): boolean {
+    return this.summary().length > 0 || this.message.detail.length > 0;
+  }
+
+  private diffColor(line: string): ResourceColor {
+    if (line.indexOf('+++') === 0 || line.indexOf('---') === 0) {
+      return $r('app.color.muted');
+    }
+    if (line.indexOf('@@') === 0) {
+      return $r('app.color.faint');
+    }
+    if (line.indexOf('+') === 0) {
+      return $r('app.color.session_accent_text');
+    }
+    if (line.indexOf('-') === 0) {
+      return $r('app.color.danger');
+    }
+    return $r('app.color.ink_soft');
+  }
+
+  /** A diff head can be tens of KB; draw a readable slice instead of a mountain of text. */
+  private diffLines(): string[] {
+    const lines = this.message.detail.split('\n');
+    return lines.length > 400 ? lines.slice(0, 400) : lines;
+  }
+
+  @Builder
+  diffBody() {
+    Column() {
+      ForEach(this.diffLines(), (line: string, index: number): void => {
+        Text(line.length > 0 ? line : ' ')
+          .fontSize(11.5)
+          .lineHeight(16)
+          .fontFamily('monospace')
+          .fontColor(this.diffColor(line))
+          .copyOption(CopyOptions.LocalDevice)
+          .width('100%')
+          .padding({ left: 6, right: 6 })
+          .backgroundColor(line.indexOf('+') === 0 || line.indexOf('-') === 0
+            ? $r('app.color.code_surface') : Color.Transparent)
+      }, (line: string, index: number): string => index + '|' + line.length)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: 6, bottom: 6 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.code_surface'))
+    .border({ width: 1, color: $r('app.color.code_border') })
   }
 
   private isAttention(): boolean {
@@ -261,7 +351,7 @@ export struct ToolRow {
               ? $r('app.color.danger') : $r('app.color.muted'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.hasSummary()) {
+          if (this.summary().length > 0) {
             Text(this.summary())
               .fontSize(11)
               .fontColor($r('app.color.faint'))
@@ -279,13 +369,13 @@ export struct ToolRow {
           .fontSize(11)
           .fontColor([$r('app.color.faint')])
           .rotate({ angle: this.open ? 90 : 0 })
-          .opacity(this.hasSummary() ? 1 : 0)
+          .opacity(this.hasBody() ? 1 : 0)
           .animation({ curve: SPRING })
       }
       .width('100%')
       .padding({ left: 8, right: 4, top: 5, bottom: 5 })
       .onClick((): void => {
-        if (!this.hasSummary()) {
+        if (!this.hasBody()) {
           return;
         }
         Haptics.soft();
@@ -296,10 +386,17 @@ export struct ToolRow {
         copyText(this.message.toolName + '\n' + this.message.toolSummary, this.getUIContext());
       }))
 
-      if (this.open && this.hasSummary()) {
+      if (this.open && this.hasBody() && this.message.isDiff && this.message.detail.length > 0) {
+        Column() {
+          this.diffBody()
+        }
+        .width('100%')
+        .padding({ left: 26, right: 4, bottom: 8 })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+      } else if (this.open && this.hasBody()) {
         Column() {
           Scroll() {
-            Text(this.summary())
+            Text(this.message.detail.length > 0 ? this.message.detail : this.summary())
               .fontSize(11.5)
               .lineHeight(17)
               .fontFamily('monospace')

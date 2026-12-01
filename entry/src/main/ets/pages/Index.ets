@@ -180,6 +180,8 @@ struct Index {
         this.applyResult(result);
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
+        // Pages that streamed before the drop re-read their fence and resubscribe.
+        this.service.notifyRestored();
         Haptics.success();
         startNotifications(this.service, this.getUIContext().getHostContext() as common.UIAbilityContext);
         hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots',
@@ -267,7 +269,8 @@ struct Index {
     }
     this.dropCount++;
     hilog.warn(DOMAIN, TAG, 'connection dropped, reconnecting (%{public}d)', this.dropCount);
-    this.paths.clear();
+    // Open pages stay put: their streams die with the socket, and the restore notification
+    // makes the chat re-read its fence and resubscribe once the retry succeeds.
     this.status = STATUS_CONNECTING;
     this.retryNote = '连接中断，正在自动重连…';
     this.detailLoading = false;

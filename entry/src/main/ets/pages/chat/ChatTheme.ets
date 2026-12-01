@@ -221,6 +221,23 @@ export function sameMessageText(a: string, b: string): boolean {
   return a.trim() === b.trim();
 }
 
+/** Android's native quote: every non-empty line prefixed `> `, blank lines `>`, block ends `\n\n`. */
+export function quoteBlock(text: string): string {
+  const lines = text.split('\n');
+  let out: string = '';
+  for (let i = 0; i < lines.length; i++) {
+    out += (lines[i].length > 0 ? '> ' + lines[i] : '>') + '\n';
+  }
+  return out + '\n';
+}
+
+/** Append a quote under whatever the draft already holds. */
+export function withQuote(draft: string, text: string): string {
+  const kept = draft.trimEnd();
+  const quote = quoteBlock(text);
+  return kept.length > 0 ? kept + '\n\n' + quote : quote;
+}
+
 /**
  * ForEach key. Non-tool rows carry the text length so a streamed reply rebuilds
  * its row; tool rows are final, so a stable key keeps their expand state.
