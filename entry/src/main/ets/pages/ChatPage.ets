@@ -1,5 +1,4 @@
 import { curves, KeyboardAvoidMode, LengthMetrics } from '@kit.ArkUI';
-import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, SessionTab } from '../orca/app/ConnectionService';
 import {
@@ -8,8 +7,6 @@ import {
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
 import { hostErrorText } from '../orca/app/hostErrors';
-import { DictationOutcome, DictationRunner, DictationSupport, dictationErrorText, readDictationSupport } from '../orca/app/dictationApi';
-import { AudioCapture } from '../orca/platform/AudioCapture';
 import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
 import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
 import {
@@ -145,10 +142,6 @@ export struct ChatPage {
   @Local imageBusy: boolean = false;
   /** agentSession.options verified image blocks; false makes sends fall back to path text. */
   @Local acceptsImages: boolean = false;
-  /** The host answered speech.models.list: show the mic at all. */
-  @Local dictationSupported: boolean = false;
-  @Local dictating: boolean = false;
-  @Local dictationBusy: boolean = false;
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
@@ -170,11 +163,6 @@ export struct ChatPage {
   private historyState: Map<string, string> = new Map();
   private historyQueue: string[] = [];
   private historyActive: number = 0;
-  /** Live dictation: runner owns the host session, capture owns the microphone. */
-  private dictation: DictationRunner | null = null;
-  private capture: AudioCapture | null = null;
-  /** The input text before dictation, so host partials replace each other instead of appending. */
-  private dictationBase: string = '';
   /** The question item the drafts belong to; a new prompt starts with empty picks. */
   private questionDraftItemId: string = '';
   /** ConnectionService's restore hook; kept so the page can unregister on leave. */
@@ -194,7 +182,6 @@ export struct ChatPage {
     this.load();
     this.loadTabs();
     this.loadModel();
-    this.probeDictation();
     this.restoredListener = (): void => { this.handleRestored(); };
     this.service.onRestored(this.restoredListener);
   }
@@ -204,7 +191,6 @@ export struct ChatPage {
     this.closeStream();
     this.closeApprovals();
     this.closeTabs();
-    this.abortDictation();
   }
 
   /** The socket is back: the old stream and its fence died with it, so re-read and resubscribe. */
@@ -266,16 +252,13 @@ export struct ChatPage {
   }
 
   private canSend(): boolean {
-    return !this.dictating && (this.input.trim().length > 0 || this.images.length > 0) &&
+    return (this.input.trim().length > 0 || this.images.length > 0) &&
       !this.sending && !this.imageBusy && this.canType();
   }
 
   private placeholder(): string {
     if (!this.connected()) {
       return '连接已断开';
-    }
-    if (this.dictating) {
-      return '正在听写，点「停」结束…';
     }
     if (this.session.sessionId.length === 0) {
       return '该会话不可发送';
@@ -337,159 +320,6 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.refreshing = false;
-    this.probeDictation();
-  }
-
-  // ---- voice dictation (host speech.dictation.*) ----
-
-  /** speech.models.list decides whether the mic pill exists at all; failures leave it hidden. */
-  private async probeDictation(): Promise<void> {
-    if (!this.service.isConnected() || this.session.sessionId.length === 0) {
-      this.dictationSupported = false;
-      return;
-    }
-    const support: DictationSupport = await readDictationSupport(
-      this.service.rpcClient(this.executionHost), this.worktreeId, this.executionHost);
-    hilog.info(DOMAIN, TAG, 'dictation probe reachable=%{public}s supported=%{public}s usable=%{public}s hint=%{public}s',
-      String(support.reachable), String(support.supported), String(support.usable), support.hint);
-    // A timeout says nothing about the host's speech support; keep the pill as it was.
-    if (support.reachable) {
-      this.dictationSupported = support.supported;
-    }
-  }
-
-  private async ensureMicPermission(): Promise<boolean> {
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const result = await abilityAccessCtrl.createAtManager()
-        .requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
-      return result.authResults.length > 0 && result.authResults[0] === 0;
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'microphone permission failed: %{public}s', JSON.stringify(err));
-      return false;
-    }
-  }
-
-  private toggleDictation(): void {
-    if (this.dictating) {
-      this.finishDictation(true);
-      return;
-    }
-    this.startDictation();
-  }
-
-  private async startDictation(): Promise<void> {
-    if (this.dictationBusy || this.dictating || !this.canType()) {
-      return;
-    }
-    this.dictationBusy = true;
-    this.sendError = '';
-    try {
-      const granted: boolean = await this.ensureMicPermission();
-      if (!granted) {
-        this.sendError = '没有麦克风权限，请在系统设置里允许 Orca 使用麦克风。';
-        return;
-      }
-      // Fresh probe: the model may have finished downloading since the page opened.
-      const support: DictationSupport = await readDictationSupport(
-        this.service.rpcClient(this.executionHost), this.worktreeId, this.executionHost);
-      if (!support.reachable) {
-        this.sendError = '连不上电脑的语音服务，请稍后再试。';
-        return;
-      }
-      this.dictationSupported = support.supported;
-      if (!support.supported) {
-        this.toast('这台电脑还不支持语音听写，可能需要更新电脑上的 Orca。');
-        return;
-      }
-      if (!support.usable) {
-        this.toast(support.hint);
-        return;
-      }
-      const runner = new DictationRunner(this.service.rpcClient(this.executionHost),
-        this.executionHost, this.worktreeId, support.modelId);
-      const started: DictationOutcome = await runner.start();
-      if (!started.ok) {
-        this.sendError = started.message;
-        return;
-      }
-      const capture = new AudioCapture();
-      capture.onAudio = (pcm: Uint8Array): void => { runner.push(pcm); };
-      capture.onError = (message: string): void => { this.sendError = message; };
-      const live: boolean = await capture.start();
-      if (!live) {
-        runner.abort();
-        return;
-      }
-      this.dictationBase = this.input;
-      runner.onText = (text: string): void => {
-        if (this.dictation === runner) {
-          this.input = this.dictationBase + text;
-        }
-      };
-      runner.onLimit = (): void => {
-        this.toast('这次录音已达到听写上限，已自动结束。');
-        this.finishDictation(true);
-      };
-      runner.onError = (message: string): void => {
-        this.sendError = message;
-        this.finishDictation(false);
-      };
-      this.dictation = runner;
-      this.capture = capture;
-      this.dictating = true;
-      Haptics.soft();
-    } finally {
-      this.dictationBusy = false;
-    }
-  }
-
-  /** Stop capture, then either keep the host's final text or discard the session. */
-  private async finishDictation(commit: boolean): Promise<void> {
-    const runner = this.dictation;
-    const capture = this.capture;
-    if (runner === null) {
-      return;
-    }
-    this.dictation = null;
-    this.capture = null;
-    this.dictating = false;
-    this.dictationBusy = true;
-    if (capture !== null) {
-      await capture.stop();
-    }
-    if (!commit || runner.failed()) {
-      runner.abort();
-      this.dictationBusy = false;
-      return;
-    }
-    const outcome: DictationOutcome = await runner.finish();
-    if (outcome.ok) {
-      if (outcome.text.trim().length > 0) {
-        this.input = this.dictationBase + outcome.text;
-      } else {
-        this.input = this.dictationBase;
-        this.toast('没有听到语音内容');
-      }
-    } else {
-      this.sendError = outcome.message;
-    }
-    this.dictationBusy = false;
-  }
-
-  /** Leaving the page or losing the host: the session is discarded, never finished. */
-  private abortDictation(): void {
-    const runner = this.dictation;
-    const capture = this.capture;
-    this.dictation = null;
-    this.capture = null;
-    this.dictating = false;
-    if (runner !== null) {
-      runner.abort();
-    }
-    if (capture !== null) {
-      capture.stop().then((): void => {}, (): void => {});
-    }
   }
 
   private toast(message: string): void {
@@ -1449,7 +1279,7 @@ export struct ChatPage {
 
   /** Resend a prompt (retry): the draft stays put and comes back untouched if the host refuses. */
   private async retryFrom(row: ChatMessageView): Promise<void> {
-    if (this.sending || this.imageBusy || this.dictating || !this.canType()) {
+    if (this.sending || this.imageBusy || !this.canType()) {
       return;
     }
     const rows = this.displayMessages();
@@ -2338,32 +2168,6 @@ export struct ChatPage {
                 }
               })
               .onClick((): void => { this.pickImages(); })
-            if (this.dictationSupported) {
-              // Hidden when the host has no speech RPCs; host-side refusals land in the hint bar.
-              Text(this.dictating ? '停' : '麦')
-                .fontSize(11.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.dictating
-                  ? $r('app.color.on_primary_action') : $r('app.color.muted'))
-                .textAlign(TextAlign.Center)
-                .width(28)
-                .height(24)
-                .borderRadius(12)
-                .backgroundColor(this.dictating
-                  ? $r('app.color.primary_action') : $r('app.color.subtle'))
-                .scale({ x: this.pressedAction === 'dictation' ? PRESS_SCALE : 1,
-                  y: this.pressedAction === 'dictation' ? PRESS_SCALE : 1 })
-                .animation({ curve: SPRING_SOFT })
-                .enabled(this.canType() && !this.dictationBusy)
-                .onTouch((event: TouchEvent): void => {
-                  if (event.type === TouchType.Down) {
-                    this.pressedAction = 'dictation';
-                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                    this.pressedAction = '';
-                  }
-                })
-                .onClick((): void => { this.toggleDictation(); })
-            }
             // The chip takes whatever the row has left: a fixed-width chip spilled past the
             // composer's rounded card on narrow screens.
             Row() {

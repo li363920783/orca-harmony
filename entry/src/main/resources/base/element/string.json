@@ -25,10 +25,6 @@
       "value": "发送指令、审批操作等关键时刻提供轻微的触觉反馈"
     },
     {
-      "name": "microphone_permission_reason",
-      "value": "语音听写需要录音，音频只发送到已配对的电脑转写成文字"
-    },
-    {
       "name": "app_title",
       "value": "工作台"
     },
