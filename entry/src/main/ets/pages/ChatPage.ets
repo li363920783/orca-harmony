@@ -52,6 +52,21 @@ const HISTORY_IMAGE_PARALLEL: number = 2;
 const FADE_STOPS: Array<[ResourceColor, number]> = [
   [Color.Transparent, 0.0], [$r('app.color.canvas'), 1.0]
 ];
+/** Collapsed approval detail: wide enough for one shell command, short enough for three lines. */
+const APPROVAL_PREVIEW_MAX: number = 220;
+
+/**
+ * An approval detail is usually a JSON object, so its first line is just `{` and a
+ * line-based preview shows nothing useful. Flatten it and drop the outer braces
+ * so the command the agent wants to run stays readable.
+ */
+function approvalDetailPreview(detail: string): string {
+  const compact = detail.replace(/\s+/g, ' ').trim();
+  const inner = compact.length > 1 && compact.charAt(0) === '{' && compact.endsWith('}')
+    ? compact.substring(1, compact.length - 1).trim()
+    : compact;
+  return inner.length > APPROVAL_PREVIEW_MAX ? inner.substring(0, APPROVAL_PREVIEW_MAX) + '…' : inner;
+}
 
 @ComponentV2
 export struct ChatPage {
@@ -2125,10 +2140,11 @@ export struct ChatPage {
 
       if (this.structuredApprovalDetail.length > 0) {
         Text(this.structuredApprovalExpanded
-          ? this.structuredApprovalDetail : previewLine(this.structuredApprovalDetail, 200))
+          ? this.structuredApprovalDetail : approvalDetailPreview(this.structuredApprovalDetail))
           .fontSize(11.5)
           .lineHeight(17)
           .fontColor($r('app.color.muted'))
+          .fontFamily(this.structuredApprovalExpanded ? 'monospace' : '')
           .width('100%')
           .maxLines(this.structuredApprovalExpanded ? 200 : 3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
