@@ -117,6 +117,8 @@ export struct ChatPage {
   @Local questionTexts: string[] = [];
   @Local questionBusy: boolean = false;
   @Local stopping: boolean = false;
+  /** The host says a turn is running; structured sessions never move session.state off 'structured'. */
+  @Local turnActive: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
 
   /** The workspace's tabs; a single tab keeps the header as quiet as before. */
@@ -923,6 +925,9 @@ export struct ChatPage {
     if (event.fence > 0) {
       this.fence = event.fence;
     }
+    if (event.hasWorking) {
+      this.turnActive = event.working;
+    }
     const replacing = event.type === 'snapshot' || event.type === 'reset';
     if (replacing) {
       this.itemOrder = [];
@@ -1226,7 +1231,8 @@ export struct ChatPage {
 
   /** The agent is mid-turn: the newest reasoning/tool group reads as live and stays expanded. */
   private isWorking(): boolean {
-    return this.sending || this.session.state === 'working' || this.session.state === 'active';
+    return this.sending || this.turnActive ||
+      this.session.state === 'working' || this.session.state === 'active';
   }
 
   /** Index of the last tool/reasoning row, i.e. the group the running agent is writing into. */

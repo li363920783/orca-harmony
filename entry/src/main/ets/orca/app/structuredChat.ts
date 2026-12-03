@@ -75,6 +75,9 @@ export class StructuredEvent {
   fence: number = 0;
   items: StructuredItem[] = [];
   error: string = '';
+  /** Host-projected "a turn is running"; absent frames (older hosts) leave the caller's value alone. */
+  working: boolean = false;
+  hasWorking: boolean = false;
 }
 
 export class StructuredRead {
@@ -160,6 +163,8 @@ interface WireJournalItem {
 
 interface WirePage {
   items?: WireJournalItem[];
+  /** Host-projected work; rides the page on snapshot/reset. */
+  working?: boolean;
 }
 
 interface WireBatch {
@@ -172,6 +177,8 @@ interface WireEvent {
   page?: WirePage;
   batch?: WireBatch;
   message?: string;
+  /** Host-projected work; rides the batch frame itself. */
+  working?: boolean;
 }
 
 class HoldParams {
@@ -400,6 +407,14 @@ function toStructuredEvent(payload: Object | undefined): StructuredEvent {
     items = wire.page.items;
   } else if (wire.batch !== undefined && wire.batch.items !== undefined) {
     items = wire.batch.items;
+  }
+  // `working` rides the page on snapshot/reset and the frame itself on batch; either way a
+  // frame without it is an older host, so the caller keeps whatever it already had.
+  const working = wire.page !== undefined && wire.page.working !== undefined
+    ? wire.page.working : wire.working;
+  if (working !== undefined) {
+    event.working = working;
+    event.hasWorking = true;
   }
   for (let i = 0; i < items.length; i++) {
     const source = items[i];
