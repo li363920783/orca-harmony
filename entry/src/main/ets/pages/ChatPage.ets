@@ -256,6 +256,16 @@ export struct ChatPage {
       !this.sending && !this.imageBusy && this.canType();
   }
 
+  /** Send button state: the agent is mid-turn, so the same button stops instead. */
+  private showStop(): boolean {
+    return this.isStructured() && this.session.sessionId.length > 0 && this.isWorking();
+  }
+
+  /** Send button state: idle with something to send. */
+  private sendReady(): boolean {
+    return this.canSend();
+  }
+
   private placeholder(): string {
     if (!this.connected()) {
       return '连接已断开';
@@ -2085,22 +2095,21 @@ export struct ChatPage {
         .padding({ left: 14, right: 14, bottom: 8 })
       }
 
-      Row({ space: 10 }) {
-        Column() {
-          TextArea({ text: $$this.input, placeholder: this.placeholder() })
-            .fontSize(15)
-            .lineHeight(21)
-            .fontColor($r('app.color.ink'))
-            .placeholderColor($r('app.color.faint'))
-            .backgroundColor(Color.Transparent)
-            .borderRadius(0)
-            .padding({ left: 14, right: 14, top: 9, bottom: 2 })
-            .maxLines(5)
-            .constraintSize({ minHeight: 42, maxHeight: 126 })
-            .enabled(this.canType())
+      Column() {
+        TextArea({ text: $$this.input, placeholder: this.placeholder() })
+          .fontSize(15)
+          .lineHeight(21)
+          .fontColor($r('app.color.ink'))
+          .placeholderColor($r('app.color.faint'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(0)
+          .padding({ left: 14, right: 14, top: 9, bottom: 2 })
+          .maxLines(5)
+          .constraintSize({ minHeight: 40, maxHeight: 126 })
+          .enabled(this.canType())
 
-          Row({ space: 6 }) {
-            Text('@')
+        Row({ space: 6 }) {
+          Text('@')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.menuMode === 'files'
@@ -2168,98 +2177,86 @@ export struct ChatPage {
                 }
               })
               .onClick((): void => { this.pickImages(); })
-            // The chip takes whatever the row has left: a fixed-width chip spilled past the
-            // composer's rounded card on narrow screens.
-            Row() {
-              Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
-                .fontSize(11)
-                .fontColor(this.modelLabel.length > 0
-                  ? $r('app.color.ink_soft') : $r('app.color.faint'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 120 })
-                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .borderRadius(10)
-                .backgroundColor(this.menuMode === 'models'
-                  ? $r('app.color.subtle') : Color.Transparent)
-                .border({ width: 1, color: $r('app.color.card_border') })
-                .scale({ x: this.pressedAction === 'models' ? PRESS_SCALE : 1,
-                  y: this.pressedAction === 'models' ? PRESS_SCALE : 1 })
-                .animation({ curve: SPRING_SOFT })
-                .onTouch((event: TouchEvent): void => {
-                  if (event.type === TouchType.Down) {
-                    this.pressedAction = 'models';
-                  } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                    this.pressedAction = '';
-                  }
-                })
-                .onClick((): void => { this.openModelsMenu(); })
+            // The chip keeps to the tool row; the send/stop button owns the right edge.
+            Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
+              .fontSize(11)
+              .fontColor(this.modelLabel.length > 0
+                ? $r('app.color.ink_soft') : $r('app.color.faint'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 132 })
+              .height(32)
+              .padding({ left: 8, right: 8 })
+              .borderRadius(10)
+              .backgroundColor(this.menuMode === 'models'
+                ? $r('app.color.subtle') : Color.Transparent)
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .scale({ x: this.pressedAction === 'models' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'models' ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.pressedAction = 'models';
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.pressedAction = '';
+                }
+              })
+              .onClick((): void => { this.openModelsMenu(); })
+
+            Blank()
+
+            // One button, two states: send while idle, stop while the agent is mid-turn.
+            Stack() {
+              if (this.showStop() && this.stopping) {
+                LoadingProgress()
+                  .width(20)
+                  .height(20)
+                  .color($r('app.color.on_primary_action'))
+              } else if (this.showStop()) {
+                Text('■')
+                  .fontSize(14)
+                  .fontColor($r('app.color.on_primary_action'))
+              } else if (this.sending) {
+                LoadingProgress()
+                  .width(20)
+                  .height(20)
+                  .color($r('app.color.primary_action'))
+              } else {
+                Text('↑')
+                  .fontSize(20)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+              }
             }
-            .layoutWeight(1)
-            .justifyContent(FlexAlign.End)
+            .width(44)
+            .height(44)
+            .borderRadius(22)
+            .backgroundColor(this.showStop() || this.sendReady()
+              ? $r('app.color.primary_action') : $r('app.color.subtle'))
+            .border({ width: this.showStop() || this.sendReady() ? 0 : 1, color: $r('app.color.input_border') })
+            .scale({ x: this.stopping ? 0.94 : 1, y: this.stopping ? 0.94 : 1 })
+            .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
+            .enabled(this.showStop() ? !this.stopping && this.canType() : this.sendReady())
+            .onClick((): void => {
+              if (this.showStop()) {
+                this.stopSession();
+              } else {
+                this.send();
+              }
+            })
           }
           .width('100%')
-          .padding({ left: 10, right: 10, bottom: 7 })
+          .padding({ left: 10, right: 8, bottom: 7 })
           .alignItems(VerticalAlign.Center)
-        }
-        .layoutWeight(1)
-        .backgroundColor($r('app.color.raised'))
-        .borderRadius(20)
-        .border({ width: 1, color: $r('app.color.input_border') })
-        .clip(true)
-
-        if (this.isStructured() && this.session.sessionId.length > 0) {
-          Stack() {
-            if (this.stopping) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color($r('app.color.error_text'))
-            } else {
-              Text('■')
-                .fontSize(15)
-                .fontColor($r('app.color.error_text'))
-            }
-          }
-          .width(42)
-          .height(42)
-          .borderRadius(21)
-          .backgroundColor($r('app.color.subtle'))
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .scale({ x: this.stopping ? 0.94 : 1, y: this.stopping ? 0.94 : 1 })
-          .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
-          .enabled(!this.stopping && this.canType())
-          .onClick((): void => { this.stopSession(); })
-        }
-
-        Stack() {
-          if (this.sending) {
-            LoadingProgress()
-              .width(20)
-              .height(20)
-              .color($r('app.color.primary_action'))
-          } else {
-            Text('↑')
-              .fontSize(20)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.canSend() ? $r('app.color.on_primary_action') : $r('app.color.faint'))
-          }
-        }
-        .width(42)
-        .height(42)
-        .borderRadius(21)
-        .backgroundColor(this.canSend() ? $r('app.color.primary_action') : $r('app.color.subtle'))
-        .border({ width: this.canSend() ? 0 : 1, color: $r('app.color.input_border') })
-        .scale({ x: this.sending ? 0.94 : 1, y: this.sending ? 0.94 : 1 })
-        .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
-        .enabled(this.canType())
-        .onClick((): void => { this.send(); })
       }
       .width('100%')
-      .alignItems(VerticalAlign.Bottom)
+      .backgroundColor($r('app.color.raised'))
+      .borderRadius(20)
+      .border({ width: 1, color: $r('app.color.input_border') })
+      .clip(true)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 8, bottom: this.bottomInset() + 10 })
+    .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 10 })
     .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassSurface())
     .border({ width: { top: 1 }, color: $r('app.color.card_border') })
