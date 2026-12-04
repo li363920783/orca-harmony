@@ -19,7 +19,7 @@ import {
 } from '../orca/app/approvalApi';
 import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
 import { ComposerSheet } from './chat/ComposerSheet';
 import { ImageChips } from './chat/ImageChips';
 import { SessionTabsBar } from './chat/SessionTabsBar';
@@ -55,8 +55,12 @@ const APPROVAL_PREVIEW_MAX: number = 220;
 const SKELETON_PULSE_MS: number = 1200;
 const SKELETON_ALPHA_LOW: number = 0.45;
 const SKELETON_ALPHA_HIGH: number = 0.8;
-/** Placeholder rows while the transcript is in flight; alternating so it reads as a conversation. */
-const SKELETON_ROWS: number[] = [0, 1, 2, 3, 4, 5, 6];
+/** Shims under the real rows until the rest lands; [width%, rightAligned, heightVp]. */
+const SKELETON_SHIMS: number[][] = [
+  [64, 1, 42], [78, 0, 58], [52, 1, 34], [84, 0, 66], [70, 1, 46], [58, 0, 40]
+];
+/** Shims drift up from below by this much as they fade in. */
+const SKELETON_SHIM_LIFT: number = 8;
 /**
  * A warm host answers the snapshot in ~120ms — faster than the page-slide-in finishes, which
  * made the rows pop in mid-flight. Hold the skeleton until the transition has landed instead.
@@ -107,6 +111,8 @@ export struct ChatPage {
   @Local skeletonVisible: boolean = true;
   /** Skeleton breathing alpha; the pulse loop reads it and stops once the transcript lands. */
   @Local skeletonAlpha: number = SKELETON_ALPHA_LOW;
+  /** The composer is focused: it grows and rounds under SPRING_SOFT. */
+  @Local composerFocused: boolean = false;
   @Local refreshing: boolean = false;
   /** The coordinator's open worker prompts, oldest first; the card answers the first. */
   @Local workerApprovals: WorkerApprovalInfo[] = [];
@@ -1611,6 +1617,8 @@ export struct ChatPage {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      // 与会话列表行共用 id：推入时标题块从行位置长上来，返回时收回。
+      .geometryTransition(this.session.paneKey.length > 0 ? 'chat-head-' + this.session.paneKey : '')
 
       if (this.tabs.length > 0 && !this.showsTabs()) {
         Text('终端')
@@ -1657,68 +1665,43 @@ export struct ChatPage {
   }
 
   /**
-   * Placeholder transcript: the snapshot takes about a second, so the page paints these grey
-   * bubbles at once — title and composer are already real. Fades out when the rows land.
+   * Real rows paint the moment they land; these shims only fill the gap under them and drop
+   * away one per arrived row. Each fades in and drifts up 8vp — no whole-screen grey flash.
+   * [width%, isRightAligned, heightVp]
    */
+  private shims(): number[][] {
+    const want: number = Math.max(0, SKELETON_SHIMS.length - this.groupedMessages().length);
+    const out: number[][] = [];
+    for (let i = 0; i < want; i++) {
+      out.push(SKELETON_SHIMS[i]);
+    }
+    return out;
+  }
+
   @Builder
   skeletonState() {
     Column({ space: ROW_GAP }) {
-      ForEach(SKELETON_ROWS, (index: number): void => {
+      ForEach(this.shims(), (shim: number[], index: number): void => {
         Row() {
-          if (index % 2 === 0) {
-            Blank()
-            Column({ space: 6 }) {
-              Column()
-                .width('100%')
-                .height(11)
-                .borderRadius(5)
-                .backgroundColor($r('app.color.card_border'))
-              Column()
-                .width('62%')
-                .height(11)
-                .borderRadius(5)
-                .backgroundColor($r('app.color.card_border'))
-            }
-            .width('64%')
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .borderRadius(16)
-            .backgroundColor($r('app.color.subtle'))
-            .border({ width: 1, color: $r('app.color.card_border') })
-          } else {
-            Column({ space: 6 }) {
-              Column()
-                .width('100%')
-                .height(11)
-                .borderRadius(5)
-                .backgroundColor($r('app.color.card_border'))
-              Column()
-                .width('84%')
-                .height(11)
-                .borderRadius(5)
-                .backgroundColor($r('app.color.card_border'))
-              Column()
-                .width('48%')
-                .height(11)
-                .borderRadius(5)
-                .backgroundColor($r('app.color.card_border'))
-            }
-            .width('78%')
-            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-            .borderRadius(16)
-            .backgroundColor($r('app.color.subtle'))
-            .border({ width: 1, color: $r('app.color.card_border') })
+          if (shim[1] === 1) {
             Blank()
           }
+          Column()
+            .width(shim[0] + '%')
+            .height(shim[2])
+            .borderRadius(16)
+            .backgroundColor($r('app.color.subtle'))
+            .border({ width: 1, color: $r('app.color.card_border') })
         }
         .width('100%')
-      }, (index: number): string => 'skeleton-' + index)
+        .opacity(this.skeletonAlpha)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: SPRING_SOFT })
+          .combine(TransitionEffect.translate({ y: SKELETON_SHIM_LIFT })
+            .animation({ duration: 220, curve: SPRING_SOFT })))
+      }, (shim: number[], index: number): string => 'shim-' + index + '-' + shim[0])
     }
     .width('100%')
-    .height('100%')
-    .padding({ left: 14, right: 14, top: 10 })
-    .opacity(this.skeletonAlpha)
     .hitTestBehavior(HitTestMode.None)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
   }
 
   @Builder
@@ -1851,6 +1834,10 @@ export struct ChatPage {
             })
           }
         }, (row: ChatMessageView): string => rowKey(row))
+        // 真实行先画，未到的部分在下方留会呼吸的占位，逐行被顶掉。
+        if (this.skeletonVisible) {
+          this.skeletonState()
+        }
         Row().height(4)
       }
       .width('100%')
@@ -2254,8 +2241,11 @@ export struct ChatPage {
           .borderRadius(0)
           .padding({ left: 14, right: 14, top: 9, bottom: 2 })
           .maxLines(5)
-          .constraintSize({ minHeight: 40, maxHeight: 126 })
+          .constraintSize({ minHeight: this.composerFocused ? 54 : 40, maxHeight: 126 })
           .enabled(this.canType())
+          .animation({ curve: SPRING_SOFT })
+          .onFocus((): void => { this.composerFocused = true; })
+          .onBlur((): void => { this.composerFocused = false; })
 
         Row({ space: 6 }) {
           Text('@')
@@ -2384,11 +2374,13 @@ export struct ChatPage {
             .width(44)
             .height(44)
             .borderRadius(this.showStop() ? 15 : 22)
+            // 空心圆 → 实心发送：只靠底色和描边交接，形状本身在 SPRING 里保持连续。
             .backgroundColor(this.showStop() || this.sendReady()
-              ? $r('app.color.primary_action') : $r('app.color.subtle'))
-            .border({ width: this.showStop() || this.sendReady() ? 0 : 1, color: $r('app.color.input_border') })
-            .scale({ x: this.stopping ? 0.94 : 1, y: this.stopping ? 0.94 : 1 })
-            .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
+              ? $r('app.color.primary_action') : Color.Transparent)
+            .border({ width: this.showStop() || this.sendReady() ? 0 : 1.5, color: $r('app.color.input_border') })
+            .scale({ x: this.stopping ? 0.94 : (this.sendReady() ? 1.04 : 1),
+              y: this.stopping ? 0.94 : (this.sendReady() ? 1.04 : 1) })
+            .animation({ curve: SPRING })
             .enabled(this.showStop() ? !this.stopping && this.canType() : this.sendReady())
             .onClick((): void => {
               if (this.showStop()) {
@@ -2404,9 +2396,14 @@ export struct ChatPage {
       }
       .width('100%')
       .backgroundColor($r('app.color.raised'))
-      .borderRadius(20)
-      .border({ width: 1, color: $r('app.color.input_border') })
+      // 空态是细边横条；聚焦时弹性变圆，并换上半透明玻璃边。
+      .borderRadius(this.composerFocused ? 24 : 20)
+      .border({ width: 1, color: this.composerFocused
+        ? $r('app.color.secondary_border') : $r('app.color.input_border') })
+      .shadow(this.composerFocused
+        ? { radius: 18, color: $r('app.color.shadow'), offsetY: 4 } : { radius: 0, color: Color.Transparent })
       .clip(true)
+      .animation({ curve: SPRING_SOFT })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 10 })
@@ -2462,10 +2459,10 @@ export struct ChatPage {
       }
 
       Stack({ alignContent: Alignment.Bottom }) {
-        if (this.skeletonVisible) {
-          this.skeletonState()
-        } else if (this.errorText.length > 0 && this.displayMessages().length === 0) {
+        if (this.errorText.length > 0 && this.displayMessages().length === 0) {
           this.errorState()
+        } else if (this.displayMessages().length === 0 && this.skeletonVisible) {
+          this.skeletonState()
         } else if (this.displayMessages().length === 0) {
           this.emptyState()
         } else {

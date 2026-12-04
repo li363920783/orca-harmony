@@ -6,6 +6,7 @@
 import { curves } from '@kit.ArkUI';
 import { ChatMessageView } from '../../orca/app/chatApi';
 import { Haptics } from '../../orca/platform/Haptics';
+import { GLASS_BLUR_THIN, glassThin } from '../../orca/ui/Chrome';
 import { MarkdownView } from './Markdown';
 import {
   BODY_SIZE,
@@ -21,6 +22,14 @@ import {
 } from './ChatTheme';
 
 const SPRING: ICurve = curves.springMotion(0.5, 0.85);
+/** 思考块展开/收起：容器用更软的弹簧，内容像被撑开而不是硬跳高度。 */
+const SPRING_FLUID: ICurve = curves.springMotion(0.35, 0.85);
+/** 前段行程内容带模糊 + 低不透明度，随撑开过程淡掉。 */
+const FLUID_BLUR_MAX: number = 10;
+const FLUID_FADE_MS: number = 180;
+const FLUID_SETTLE_MS: number = 320;
+/** 工具分组展开时内部行的错峰间隔。 */
+const TOOL_STAGGER_MS: number = 12;
 
 @ComponentV2
 export struct UserRow {
@@ -184,9 +193,49 @@ export struct ReasoningRow {
   /** The newest group while the agent is still working stays open, like the desktop's live row. */
   @Param live: boolean = false;
   @Local open: boolean = false;
+  /** 0 = 完全清晰；撑开瞬间先给一个模糊量，再随高度落位淡掉。 */
+  @Local fluidBlur: number = 0;
+  @Local fluidAlpha: number = 1;
+  private collapseTimer: number = -1;
 
   aboutToAppear(): void {
     this.open = this.live;
+  }
+
+  aboutToDisappear(): void {
+    if (this.collapseTimer !== -1) {
+      clearTimeout(this.collapseTimer);
+      this.collapseTimer = -1;
+    }
+  }
+
+  /** 撑开：先模糊+半透，再在弹簧节奏里落成清晰；收起：反过来，落完才摘掉内容。 */
+  private toggle(): void {
+    Haptics.soft();
+    if (this.collapseTimer !== -1) {
+      clearTimeout(this.collapseTimer);
+      this.collapseTimer = -1;
+    }
+    if (!this.open) {
+      this.fluidBlur = FLUID_BLUR_MAX;
+      this.fluidAlpha = 0.45;
+      this.open = true;
+      this.getUIContext().animateTo({ curve: SPRING_FLUID }, (): void => {
+        this.fluidBlur = 0;
+        this.fluidAlpha = 1;
+      });
+      return;
+    }
+    this.getUIContext().animateTo({ duration: FLUID_FADE_MS, curve: Curve.EaseOut }, (): void => {
+      this.fluidBlur = FLUID_BLUR_MAX;
+      this.fluidAlpha = 0.35;
+    });
+    this.collapseTimer = setTimeout((): void => {
+      this.collapseTimer = -1;
+      this.open = false;
+      this.fluidBlur = 0;
+      this.fluidAlpha = 1;
+    }, FLUID_FADE_MS);
   }
 
   private title(): string {
@@ -220,10 +269,7 @@ export struct ReasoningRow {
       }
       .width('100%')
       .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-      .onClick((): void => {
-        Haptics.soft();
-        this.open = !this.open;
-      })
+      .onClick((): void => { this.toggle(); })
 
       if (this.open) {
         Column() {
@@ -237,13 +283,21 @@ export struct ReasoningRow {
         }
         .width('100%')
         .padding({ left: 12, right: 10, bottom: 10 })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+        .blur(this.fluidBlur)
+        .opacity(this.fluidAlpha)
+        .transition(TransitionEffect
+          .asymmetric(
+            TransitionEffect.OPACITY.animation({ duration: FLUID_FADE_MS, curve: SPRING_FLUID }),
+            TransitionEffect.OPACITY.animation({ duration: FLUID_FADE_MS, curve: Curve.EaseOut }))
+          .combine(TransitionEffect.translate({ y: 6 })
+            .animation({ duration: FLUID_SETTLE_MS, curve: SPRING_FLUID })))
       }
     }
     .width('100%')
     .backgroundColor($r('app.color.tool_surface'))
     .borderRadius(10)
     .margin({ top: 2, bottom: 2 })
+    .animation({ curve: SPRING_FLUID })
   }
 }
 
@@ -511,19 +565,28 @@ export struct ToolGroupRow {
 
       if (this.open) {
         Column({ space: 2 }) {
-          ForEach(this.message.groupMembers, (member: ChatMessageView): void => {
-            ToolRow({ message: member })
+          // 每行错开 12ms 淡入：分组「一层层摊开」而不是整块闪现。
+          ForEach(this.message.groupMembers, (member: ChatMessageView, index: number): void => {
+            Column() {
+              ToolRow({ message: member })
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY
+              .animation({ duration: 180, curve: SPRING, delay: index * TOOL_STAGGER_MS }))
           }, (member: ChatMessageView): string => member.id + '|' + member.role)
         }
         .width('100%')
         .padding({ left: 4, top: 2, bottom: 2 })
-        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+        .transition(TransitionEffect.OPACITY.animation({ duration: 120, curve: SPRING }))
       }
     }
     .width('100%')
-    .backgroundColor($r('app.color.tool_surface'))
-    .borderRadius(10)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
+    .borderRadius(12)
+    .border({ width: 1, color: $r('app.color.card_border') })
     .margin({ top: 2, bottom: 2 })
+    .animation({ curve: SPRING })
   }
 }
 

@@ -268,6 +268,8 @@ export struct SessionsTab {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+      // 同一 id 出现在详情页头部：这一块「标题+副标题」从行位置连续长到头部。
+      .geometryTransition(ref.agent.paneKey.length > 0 ? 'chat-head-' + ref.agent.paneKey : '')
       Text(relativeTime(ref.agent.updatedAt))
         .fontSize(11)
         .fontColor($r('app.color.faint'))
