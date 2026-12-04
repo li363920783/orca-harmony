@@ -32,6 +32,7 @@ export struct SettingsPage {
   @Event onOpenTasks: () => void = (): void => {};
   @Event onOpenAutomations: () => void = (): void => {};
   @Event onOpenMcp: () => void = (): void => {};
+  @Event onOpenOptics: () => void = (): void => {};
 
   @Local newLink: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
@@ -231,6 +232,7 @@ export struct SettingsPage {
               this.automationCount > 0 ? this.automationCount + ' 个任务 · 定时、事件与一次性' : '定时、事件与一次性任务',
               this.onOpenAutomations)
             this.entryRow('MCP 服务器', '命令、URL、Agent 开关与登录状态', this.onOpenMcp)
+            this.entryRow('光学与场', '贝塞尔节点图、7×7 取色放大镜、磁力微点场', this.onOpenOptics)
           }
           .width('100%')
           .padding(18)

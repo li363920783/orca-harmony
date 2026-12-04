@@ -52,6 +52,7 @@ import { LinearIssueInfo } from '../orca/app/tasksApi';
 import { AutomationsPage } from './automations/AutomationsPage';
 import { UsageTab } from './stats/UsageTab';
 import { McpServersPage } from './mcp/McpServersPage';
+import { OpticsLabPage } from './optics/OpticsLabPage';
 import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
 import { hostErrorText } from '../orca/app/hostErrors';
@@ -541,6 +542,10 @@ struct Index {
     this.paths.pushPath({ name: 'mcp' });
   }
 
+  private openOptics(): void {
+    this.paths.pushPath({ name: 'optics' });
+  }
+
   private openHistory(): void {
     this.paths.pushPath({ name: 'agent-history' });
   }
@@ -856,6 +861,7 @@ struct Index {
             onOpenTasks: (): void => { this.openTasks(); },
             onOpenAutomations: (): void => { this.openAutomations(); },
             onOpenMcp: (): void => { this.openMcp(); },
+            onOpenOptics: (): void => { this.openOptics(); },
             onBack: (): void => { this.paths.pop(); }
           })
         }
@@ -888,6 +894,17 @@ struct Index {
             hostId: '',
             onBack: (): void => { this.paths.pop(); }
           })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor(Color.Transparent)
+    } else if (name === 'optics') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          OpticsLabPage({ onBack: (): void => { this.paths.pop(); } })
         }
         .width('100%')
         .height('100%')

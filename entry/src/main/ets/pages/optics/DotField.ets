@@ -40,7 +40,7 @@ export struct DotField {
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    this.base = colorOf(context, $r('app.color.faint'));
+    this.base = colorOf(context, $r('app.color.muted'));
     this.hot = colorOf(context, $r('app.color.transitioning'));
   }
 
