@@ -15,6 +15,7 @@ import {
   TOKEN_KEYWORD, TOKEN_LINK, TOKEN_NUMBER, TOKEN_STRING, tokenizeDocument
 } from './CodeHighlight';
 import { baseNameOf, classify, formatSize, formatTime, iconOf, KIND_BINARY, KIND_CODE, KIND_IMAGE, KIND_MARKDOWN, kindLabel } from './FileTypes';
+import { ColorLoupe } from './optics/ColorLoupe';
 
 // Imported by Index.ets (destination 'preview'). Text comes from files.read -> {content,truncated,byteLength,isBinary};
 // images come from files.readPreview -> {content(base64),isImage,mimeType}; sizes from files.stat.
@@ -82,6 +83,7 @@ export struct FilePreviewPage {
   @Local notice: string = '';
   @Local isBinary: boolean = false;
   @Local pixelMap: image.PixelMap | undefined = undefined;
+  @Local loupeOn: boolean = false;
   @Local statText: string = '';
   @Local kind: number = KIND_CODE;
   @Local rawContent: string = '';
@@ -270,6 +272,10 @@ export struct FilePreviewPage {
   @Builder
   headerMenu() {
     Menu() {
+      if (this.pixelMap !== undefined) {
+        MenuItem({ content: this.loupeOn ? '退出取色' : '取色（7×7）' })
+          .onClick((): void => { this.loupeOn = !this.loupeOn; })
+      }
       MenuItem({ content: '复制路径' })
         .onClick((): void => { this.copyText(this.relativePath, '路径'); })
       if (this.rawContent.length > 0) {
@@ -557,15 +563,25 @@ export struct FilePreviewPage {
       }
 
       if (this.pixelMap !== undefined) {
-        Image(this.pixelMap)
-          .objectFit(ImageFit.Contain)
-          .width('100%')
-          .layoutWeight(1)
-          .borderRadius(18)
-          .margin({ left: 14, right: 14, bottom: 14 })
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
+        // ponytail: 放大镜与 Image 同框，内部按 ImageFit.Contain 的缩放/留白反算图像坐标
+        Stack() {
+          Image(this.pixelMap)
+            .objectFit(ImageFit.Contain)
+            .width('100%')
+            .height('100%')
+            .borderRadius(18)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+          if (this.loupeOn) {
+            ColorLoupe({ pixelMap: this.pixelMap })
+              .width('100%')
+              .height('100%')
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .margin({ left: 14, right: 14, bottom: 14 })
       } else if (this.isBinary) {
         this.binaryCard()
       } else if (this.kind === KIND_MARKDOWN && this.blocks.length > 0) {

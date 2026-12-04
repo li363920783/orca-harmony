@@ -8,6 +8,8 @@ import {
 } from '../../orca/app/tasksApi';
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
+import { common } from '@kit.AbilityKit';
+import { colorOf, Rgb } from '../../orca/ui/CanvasInk';
 import {
   AppearancePrefs, appearanceStore, scaled
 } from '../AppearancePrefs';
@@ -18,6 +20,9 @@ import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 
 const GROUP_ORDER: string[] = [GROUP_TODO, GROUP_PROGRESS, GROUP_DONE, GROUP_CANCELED, GROUP_UNKNOWN];
 const ISSUE_LIMIT: number = 100;
+/** 完成率圆环外径与描边，44 是能塞进 chip 行又不压字的尺寸。 */
+const RING_SIZE: number = 44;
+const RING_STROKE: number = 3.5;
 
 class IssueGroup {
   key: string = '';
@@ -50,8 +55,52 @@ export struct TasksPage {
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local insets: WindowInsets = windowInsets();
 
+  private ringCtx: CanvasRenderingContext2D =
+    new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  private track: Rgb = new Rgb();
+  private progress: Rgb = new Rgb();
+
   aboutToAppear(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.track = colorOf(context, $r('app.color.faint'));
+    this.progress = colorOf(context, $r('app.color.running'));
     this.loadStatus();
+  }
+
+  /** 数据或团队切换后重画；Canvas 没测出尺寸时 drawRing 自己会返回，首帧交给 onAppear。 */
+  @Monitor('issues', 'selectedTeamId')
+  onIssuesChanged(): void {
+    this.drawRing();
+  }
+
+  /** 底圈 + 从 12 点顺时针的进度弧；圆环尺寸变化时重画。 */
+  private drawRing(): void {
+    const ctx = this.ringCtx;
+    const w = ctx.width;
+    const h = ctx.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    ctx.clearRect(0, 0, w, h);
+    const r = Math.min(w, h) / 2 - RING_STROKE;
+    const cx = w / 2;
+    const cy = h / 2;
+
+    ctx.lineWidth = RING_STROKE;
+    ctx.strokeStyle = 'rgba(' + this.track.r + ',' + this.track.g + ',' + this.track.b + ',0.55)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const ratio = this.doneRatio();
+    if (ratio <= 0) {
+      return;
+    }
+    ctx.strokeStyle = 'rgba(' + this.progress.r + ',' + this.progress.g + ',' + this.progress.b + ',0.95)';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+    ctx.stroke();
   }
 
   private topInset(): number {
@@ -190,6 +239,50 @@ export struct TasksPage {
     const who = this.status.viewerName.length > 0 ? this.status.viewerName : '已连接';
     const workspace = this.status.workspaceName;
     return workspace.length > 0 ? workspace + ' · ' + who : who;
+  }
+
+  private doneCount(): number {
+    const issues = this.visibleIssues();
+    let done = 0;
+    for (let i = 0; i < issues.length; i++) {
+      if (issueGroup(issues[i].stateType) === GROUP_DONE) {
+        done++;
+      }
+    }
+    return done;
+  }
+
+  private totalCount(): number {
+    return this.visibleIssues().length;
+  }
+
+  /** 0..1，没有任务时按 0 画，避免除零。 */
+  private doneRatio(): number {
+    const total = this.totalCount();
+    return total > 0 ? this.doneCount() / total : 0;
+  }
+
+  /**
+   * 同心活动圆环：底圈走 faint，进度圈走 running 并带端点圆头。
+   * 用 Canvas 手画而不是 Progress 组件，是因为要在环心写字且两层环粗细不同。
+   */
+  @Builder
+  doneRing() {
+    Stack() {
+      Canvas(this.ringCtx)
+        .width(RING_SIZE)
+        .height(RING_SIZE)
+        .onReady((): void => { this.drawRing(); })
+      Column({ space: 0 }) {
+        Text('' + Math.round(this.doneRatio() * 100) + '%')
+          .fontSize(this.fs(11))
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+      }
+    }
+    .width(RING_SIZE)
+    .height(RING_SIZE)
+    .onAppear((): void => { this.drawRing(); })
   }
 
   @Builder
@@ -426,6 +519,9 @@ export struct TasksPage {
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.totalCount() > 0) {
+                      this.doneRing()
+                    }
                   }
                   .width('100%')
                   this.teamChips()

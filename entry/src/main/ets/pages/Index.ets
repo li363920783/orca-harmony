@@ -16,6 +16,8 @@ import { ChatPage } from './ChatPage';
 import { FilesPage } from './FilesPage';
 import { SourceControlPage } from './source-control/SourceControlPage';
 import { FilePreviewPage } from './FilePreviewPage';
+import { DecodeText } from './optics/DecodeText';
+import { DotField } from './optics/DotField';
 import { SettingsPage } from './SettingsPage';
 import { OverviewTab } from './home/OverviewTab';
 import { BotsTab } from './home/BotsTab';
@@ -651,6 +653,7 @@ struct Index {
           OrcaBackdrop({ parallax: this.drift })
           WorkspaceDetail({
             workspace: this.selected,
+            rows: this.rows,
             sessions: this.detailSessions,
             terminals: this.detailTerminals,
             loading: this.detailLoading,
@@ -1040,14 +1043,23 @@ struct Index {
 
   @Builder
   pairView() {
-    Column({ space: 14 }) {
-      Row({ space: 8 }) {
-        Circle({ width: 9, height: 9 })
-          .fill(this.statusColor())
-        Text(this.statusText())
-          .fontSize(12)
-          .fontColor($r('app.color.ink_soft'))
-      }
+    Stack({ alignContent: Alignment.Center }) {
+      DotField()
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Transparent)
+      Column({ space: 14 }) {
+        Row({ space: 8 }) {
+          Circle({ width: 9, height: 9 })
+            .fill(this.statusColor())
+          if (this.status === STATUS_CONNECTING) {
+            DecodeText({ text: this.statusText(), active: true, textSize: 12 })
+          } else {
+            Text(this.statusText())
+              .fontSize(12)
+              .fontColor($r('app.color.ink_soft'))
+          }
+        }
       .padding({ left: 12, right: 14, top: 7, bottom: 7 })
       .borderRadius(20)
       .backgroundBlurStyle(GLASS_BLUR_THIN)
@@ -1118,15 +1130,26 @@ struct Index {
       .systemMaterial(glassSurface())
       .border({ width: 1, color: $r('app.color.card_border') })
       .shadow({ radius: 30, color: $r('app.color.shadow'), offsetY: 14 })
+      }
+      .width('100%')
+      .padding({ left: 22, right: 22 })
+      .justifyContent(FlexAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 22, right: 22 })
-    .justifyContent(FlexAlign.Center)
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  /**
+   * 高斯波浪 Dock：离激活项越近抬得越高，衰减按 exp(-d²/2σ²)，σ=1.15。
+   * 相邻项只抬一点，隔两项以上几乎不动——这样滑动切换时整条 bar 有起伏但不散架。
+   */
+  private dockLift(index: number): number {
+    const d = index - this.activeTab;
+    return Math.exp(-(d * d) / (2 * 1.15 * 1.15));
   }
 
   /** Floating bar item: filled symbol + ink label when active, with a short spring pop. */
@@ -1149,7 +1172,12 @@ struct Index {
     .justifyContent(FlexAlign.Center)
     .borderRadius(23)
     .backgroundColor(this.activeTab === index ? $r('app.color.ink') : Color.Transparent)
-    .scale({ x: this.activeTab === index ? 1.02 : 1, y: this.activeTab === index ? 1.02 : 1 })
+    .scale({
+      x: 1 + 0.06 * this.dockLift(index),
+      y: 1 + 0.06 * this.dockLift(index)
+    })
+    // 邻居被抬起来一点点，越远越平；translateY 让波浪是「顶上去」而不是「放大」
+    .translate({ y: -3.2 * this.dockLift(index) })
     .animation({ curve: SPRING_SOFT })
   }
 

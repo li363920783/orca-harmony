@@ -76,6 +76,8 @@ export class WorkspaceRow {
   unread: boolean = false;
   parentWorktreeId: string = '';
   childWorktreeIds: string[] = [];
+  /** 主机在 lineage 里给的原始父级 key，可能是 `folder:xxx` / `identity:…`，父行不一定在列表里。 */
+  parentKey: string = '';
   lastActivityAt: number = 0;
   lastOutputAt: number = 0;
   preview: string = '';

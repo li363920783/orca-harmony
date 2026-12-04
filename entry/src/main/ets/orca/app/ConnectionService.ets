@@ -162,6 +162,14 @@ interface PsRow {
   linkedPR?: LinkedPRSource | null;
   linkedIssue?: number | null;
   agents?: AgentRowSource[];
+  /** 真机上 parentWorktreeId 常为空，父子关系实际走这里。 */
+  workspaceLineage?: WorkspaceLineageSource | null;
+}
+
+interface WorkspaceLineageSource {
+  parentWorkspaceKey?: string;
+  parentInstanceId?: string;
+  childInstanceId?: string;
 }
 
 interface BotSource {
@@ -1070,6 +1078,10 @@ export class ConnectionService {
     row.isActive = src.isActive === true;
     row.unread = src.unread === true;
     row.parentWorktreeId = textOf(src.parentWorktreeId);
+    // lineage 的父级 key 可能是 `folder:xxx`，那不是列表里的一行：只用作拓扑父节点，不能塞进 parentWorktreeId，
+    // 否则这行会被 groupProjects 当成「子行」藏到 folder 组下，工作区列表里直接消失。
+    row.parentKey = src.workspaceLineage !== undefined && src.workspaceLineage !== null
+      ? textOf(src.workspaceLineage.parentWorkspaceKey) : '';
     row.childWorktreeIds = src.childWorktreeIds !== undefined ? src.childWorktreeIds : [];
     row.lastActivityAt = src.lastActivityAt !== undefined ? src.lastActivityAt : 0;
     row.lastOutputAt = src.lastOutputAt !== undefined && src.lastOutputAt !== null ? src.lastOutputAt : 0;

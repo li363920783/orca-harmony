@@ -3,6 +3,8 @@ import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca
 
 const ROW_HEIGHT: number = 40;
 const LIST_MAX_HEIGHT: number = 236;
+/** 面板换级时从右侧推入的距离，和弹簧一起构成「钻进去」的方向感。 */
+const DRILL_SHIFT: number = 22;
 
 @ComponentV2
 export struct ComposerSheet {
@@ -20,6 +22,15 @@ export struct ComposerSheet {
   @Event onPick: (id: string, label: string) => void = (id: string, label: string): void => {};
   @Event onClose: () => void = (): void => {};
   @Local pressed: string = '';
+  /** 换面板时先从右侧偏移位推入，再落回原位——命令面板的二级钻取感。 */
+  @Local entering: boolean = false;
+
+  @Monitor('title')
+  onPanelChange(): void {
+    this.entering = true;
+    // 下一帧再落位：首帧与终帧同值的话动画根本不会触发
+    setTimeout((): void => { this.entering = false; }, 16);
+  }
 
   @Builder
   row(id: string, index: number) {
@@ -129,5 +140,8 @@ export struct ComposerSheet {
     .backgroundBlurStyle(GLASS_BLUR_THIN)
     .systemMaterial(glassThin())
     .border({ width: 1, color: $r('app.color.card_border') })
+    .opacity(this.entering ? 0 : 1)
+    .translate({ x: this.entering ? DRILL_SHIFT : 0 })
+    .animation({ curve: SPRING_SOFT })
   }
 }

@@ -10,10 +10,13 @@ import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRI
 import { StateMark } from '../orca/ui/StatusDot';
 import { relativeTimeOf } from './FileTypes';
 import { hostErrorText } from '../orca/app/hostErrors';
+import { BezierNodeGraph, GraphEdgeSpec, GraphNodeSpec } from './optics/BezierNodeGraph';
 
 @ComponentV2
 export struct WorkspaceDetail {
   @Param workspace: WorkspaceRow = new WorkspaceRow();
+  /** 全部工作区行；用来查 fork 的父/子节点，拓扑图不猜数据。 */
+  @Param rows: WorkspaceRow[] = [];
   @Param sessions: AgentSession[] = [];
   @Param terminals: TerminalInfo[] = [];
   @Param loading: boolean = false;
@@ -348,6 +351,182 @@ export struct WorkspaceDetail {
     .shadow({ radius: 26, color: $r('app.color.shadow'), offsetY: 11 })
   }
 
+  /** 子行：主机只给 lineage 的父级 key，子表要自己扫 rows 反查。 */
+  private childRows(): WorkspaceRow[] {
+    const out: WorkspaceRow[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i];
+      if (row.id === this.workspace.id) {
+        continue;
+      }
+      if (row.parentWorktreeId === this.workspace.id
+        || row.parentKey === this.workspace.id
+        || this.workspace.childWorktreeIds.indexOf(row.id) >= 0) {
+        out.push(row);
+      }
+    }
+    return out;
+  }
+
+  /** 同父的兄弟工作区：只有「父→我」时图退化成一根直线，兄弟并排才看得出这里真是分叉点。 */
+  private siblingRows(): WorkspaceRow[] {
+    const out: WorkspaceRow[] = [];
+    const parentId = this.parentKeyOf();
+    if (parentId.length === 0) {
+      return out;
+    }
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i];
+      if (row.id === this.workspace.id) {
+        continue;
+      }
+      if (row.parentWorktreeId === parentId || row.parentKey === parentId) {
+        out.push(row);
+      }
+    }
+    return out;
+  }
+
+  /** 父级 key 可能是 folder/identity 这种不在列表里的工作区，那就只画节点、连一条虚线不含糊。 */
+  private parentKeyOf(): string {
+    return this.workspace.parentWorktreeId.length > 0
+      ? this.workspace.parentWorktreeId : this.workspace.parentKey;
+  }
+
+  private parentRow(): WorkspaceRow | undefined {
+    const parentId = this.parentKeyOf();
+    if (parentId.length === 0) {
+      return undefined;
+    }
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].id === parentId) {
+        return this.rows[i];
+      }
+    }
+    return undefined;
+  }
+
+  /** 有父或有子才画拓扑，孤立工作区不出卡片。 */
+  private hasFork(): boolean {
+    return this.parentKeyOf().length > 0 || this.childRows().length > 0;
+  }
+
+  private rowLabel(row: WorkspaceRow): string {
+    if (row.displayName.length > 0) {
+      return row.displayName;
+    }
+    if (row.branch.length > 0) {
+      return row.branch;
+    }
+    return row.name.length > 0 ? row.name : row.id;
+  }
+
+  /** 只放真存在于 rows 里的父行；只有 lineage key 时按 key 的类型起名，不编造标题。 */
+  private topoNodes(): GraphNodeSpec[] {
+    const out: GraphNodeSpec[] = [];
+    const parentId = this.parentKeyOf();
+    if (parentId.length > 0) {
+      const parent = this.parentRow();
+      const spec = new GraphNodeSpec();
+      spec.id = parentId;
+      spec.label = parent !== undefined ? this.rowLabel(parent) : this.parentKeyLabel(parentId);
+      spec.color = '#7C9CFF';
+      spec.radius = 20;
+      out.push(spec);
+    }
+    const self = new GraphNodeSpec();
+    self.id = this.workspace.id;
+    self.label = this.workspaceName();
+    self.color = '#39A887';
+    self.radius = 26;
+    self.focus = true;
+    out.push(self);
+    const children = this.childRows();
+    for (let i = 0; i < children.length; i++) {
+      const spec = new GraphNodeSpec();
+      spec.id = children[i].id;
+      spec.label = this.rowLabel(children[i]);
+      spec.color = '#7C9CFF';
+      spec.radius = 18;
+      out.push(spec);
+    }
+    return out;
+  }
+
+  /** 同父兄弟只报数不画点：十几个兄弟塞进图里会把「我」淹掉，看一眼数字就够。 */
+  private siblingNote(): string {
+    const n = this.siblingRows().length;
+    return n > 0 ? '同一父工作区下另有 ' + n + ' 个兄弟工作区' : '';
+  }
+
+  /** 父行不在列表里时的兜底名字，只说它是什么，不假装知道它是谁。 */
+  private parentKeyLabel(key: string): string {
+    if (key.indexOf('folder:') === 0) {
+      return '文件夹工作区';
+    }
+    if (key.indexOf('identity:') === 0) {
+      return '同一台电脑';
+    }
+    return key;
+  }
+
+  private topoEdges(): GraphEdgeSpec[] {
+    const out: GraphEdgeSpec[] = [];
+    const parentId = this.parentKeyOf();
+    if (parentId.length > 0) {
+      const edge = new GraphEdgeSpec();
+      edge.from = parentId;
+      edge.to = this.workspace.id;
+      out.push(edge);
+    }
+    const children = this.childRows();
+    for (let i = 0; i < children.length; i++) {
+      const edge = new GraphEdgeSpec();
+      edge.from = this.workspace.id;
+      edge.to = children[i].id;
+      out.push(edge);
+    }
+    return out;
+  }
+
+  /** fork 拓扑：父 ← 当前 → 子，节点可拖，连线上的光点表示父子关系连通。 */
+  @Builder
+  forkCard() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Text('工作区拓扑')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .layoutWeight(1)
+        Text('FORK')
+          .fontSize(9)
+          .fontColor($r('app.color.muted'))
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+          .borderRadius(7)
+          .backgroundColor($r('app.color.subtle'))
+      }
+      .width('100%')
+      BezierNodeGraph({ nodes: this.topoNodes(), edges: this.topoEdges(), graphHeight: 200 })
+      Text('拖动节点可整理布局；光点沿父子关系流动')
+        .fontSize(10)
+        .fontColor($r('app.color.faint'))
+        .width('100%')
+      if (this.siblingNote().length > 0) {
+        Text(this.siblingNote())
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(20)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+  }
+
   /** Full-width entry into the native git page: changes, commit, history, branches. */
   @Builder
   sourceControlRow() {
@@ -611,6 +790,9 @@ export struct WorkspaceDetail {
       Scroll() {
         Column({ space: 12 }) {
           this.overviewCard()
+          if (this.hasFork()) {
+            this.forkCard()
+          }
           this.sourceControlRow()
           if (this.loading) {
             Row({ space: 8 }) {

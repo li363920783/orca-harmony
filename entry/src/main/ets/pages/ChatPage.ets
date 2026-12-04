@@ -2355,31 +2355,35 @@ export struct ChatPage {
             Blank()
 
             // One button, two states: send while idle, stop while the agent is mid-turn.
+            // 液态胶囊分离：两个字形常驻同一 Stack，靠透明度+缩放交接而不是整块换图标；
+            // 轮廓圆角跟随状态在圆形/方胶囊之间弹性过渡，弹簧的回弹就是「表面张力」那一下。
             Stack() {
-              if (this.showStop() && this.stopping) {
+              Text('↑')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+                .opacity(this.showStop() || this.sending ? 0 : 1)
+                .scale({ x: this.showStop() || this.sending ? 0.55 : 1,
+                  y: this.showStop() || this.sending ? 0.55 : 1 })
+
+              Text('■')
+                .fontSize(14)
+                .fontColor($r('app.color.on_primary_action'))
+                .opacity(this.showStop() && !this.stopping ? 1 : 0)
+                .scale({ x: this.showStop() && !this.stopping ? 1 : 0.55,
+                  y: this.showStop() && !this.stopping ? 1 : 0.55 })
+
+              if (this.stopping || this.sending) {
                 LoadingProgress()
                   .width(20)
                   .height(20)
-                  .color($r('app.color.on_primary_action'))
-              } else if (this.showStop()) {
-                Text('■')
-                  .fontSize(14)
-                  .fontColor($r('app.color.on_primary_action'))
-              } else if (this.sending) {
-                LoadingProgress()
-                  .width(20)
-                  .height(20)
-                  .color($r('app.color.primary_action'))
-              } else {
-                Text('↑')
-                  .fontSize(20)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+                  .color(this.showStop()
+                    ? $r('app.color.on_primary_action') : $r('app.color.primary_action'))
               }
             }
             .width(44)
             .height(44)
-            .borderRadius(22)
+            .borderRadius(this.showStop() ? 15 : 22)
             .backgroundColor(this.showStop() || this.sendReady()
               ? $r('app.color.primary_action') : $r('app.color.subtle'))
             .border({ width: this.showStop() || this.sendReady() ? 0 : 1, color: $r('app.color.input_border') })
