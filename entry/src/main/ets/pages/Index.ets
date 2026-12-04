@@ -945,6 +945,8 @@ struct Index {
       }
       .hideTitleBar(true)
       .backgroundColor(Color.Transparent)
+      // The transcript takes ~1s to arrive; slide the page in so the wait reads as motion, not a stall.
+      .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
     } else if (name === 'files') {
       NavDestination() {
         Stack() {

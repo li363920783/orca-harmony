@@ -51,6 +51,17 @@ const FADE_STOPS: Array<[ResourceColor, number]> = [
 ];
 /** Collapsed approval detail: wide enough for one shell command, short enough for three lines. */
 const APPROVAL_PREVIEW_MAX: number = 220;
+/** Skeleton breathing: one 1.2s cycle, cut the moment the snapshot lands. */
+const SKELETON_PULSE_MS: number = 1200;
+const SKELETON_ALPHA_LOW: number = 0.45;
+const SKELETON_ALPHA_HIGH: number = 0.8;
+/** Placeholder rows while the transcript is in flight; alternating so it reads as a conversation. */
+const SKELETON_ROWS: number[] = [0, 1, 2, 3, 4, 5, 6];
+/**
+ * A warm host answers the snapshot in ~120ms — faster than the page-slide-in finishes, which
+ * made the rows pop in mid-flight. Hold the skeleton until the transition has landed instead.
+ */
+const SKELETON_HOLD_MS: number = 260;
 
 /**
  * An approval detail is usually a JSON object, so its first line is just `{` and a
@@ -92,6 +103,10 @@ export struct ChatPage {
   @Local sending: boolean = false;
   @Local live: boolean = false;
   @Local loading: boolean = true;
+  /** Drives the placeholder branch: on until the slide-in lands and the transcript is in. */
+  @Local skeletonVisible: boolean = true;
+  /** Skeleton breathing alpha; the pulse loop reads it and stops once the transcript lands. */
+  @Local skeletonAlpha: number = SKELETON_ALPHA_LOW;
   @Local refreshing: boolean = false;
   /** The coordinator's open worker prompts, oldest first; the card answers the first. */
   @Local workerApprovals: WorkerApprovalInfo[] = [];
@@ -169,6 +184,13 @@ export struct ChatPage {
   private questionDraftItemId: string = '';
   /** ConnectionService's restore hook; kept so the page can unregister on leave. */
   private restoredListener: () => void = (): void => {};
+  /** Set when the page is left, so a queued skeleton tick cannot repaint a dead page. */
+  private skeletonStopped: boolean = false;
+  /** The transcript is in; the skeleton lifts once the slide-in has landed. */
+  private transcriptReady: boolean = false;
+  private skeletonHoldTimer: number = -1;
+  /** When the page was pushed; the skeleton hold is measured from here. */
+  private appearedAt: number = 0;
 
   aboutToAppear(): void {
     // The page resizes above the keyboard instead of the whole window sliding up (the old
@@ -184,11 +206,17 @@ export struct ChatPage {
     this.load();
     this.loadTabs();
     this.loadModel();
+    this.startSkeletonPulse();
     this.restoredListener = (): void => { this.handleRestored(); };
     this.service.onRestored(this.restoredListener);
   }
 
   aboutToDisappear(): void {
+    this.skeletonStopped = true;
+    if (this.skeletonHoldTimer !== -1) {
+      clearTimeout(this.skeletonHoldTimer);
+      this.skeletonHoldTimer = -1;
+    }
     this.service.offRestored(this.restoredListener);
     this.closeStream();
     this.closeApprovals();
@@ -303,17 +331,20 @@ export struct ChatPage {
     if (!this.service.isConnected()) {
       this.errorText = '连接已断开，无法读取这个会话';
       this.loading = false;
+      this.settleSkeleton();
       return;
     }
     if (this.session.sessionId.length === 0) {
       this.errorText = '该会话没有可读取的 transcript';
       this.loading = false;
+      this.settleSkeleton();
       return;
     }
     await this.readHistory();
     this.subscribe();
     this.subscribeApprovals();
     this.loading = false;
+    this.settleSkeleton();
   }
 
   private async refresh(): Promise<void> {
@@ -339,6 +370,53 @@ export struct ChatPage {
       return;
     }
     this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
+  }
+
+  // ---- skeleton ----
+
+  /** Starts the breathing loop; it re-arms itself and self-stops once the transcript lands. */
+  private startSkeletonPulse(): void {
+    this.skeletonStopped = false;
+    this.appearedAt = Date.now();
+    this.pulseSkeleton();
+  }
+
+  /**
+   * The transcript is in. Lift the skeleton only after the slide-in has had its time, so the
+   * rows never pop in mid-flight; a slow snapshot just keeps the skeleton up until it lands.
+   */
+  private settleSkeleton(): void {
+    if (this.transcriptReady) {
+      return;
+    }
+    this.transcriptReady = true;
+    const wait: number = Math.max(0, SKELETON_HOLD_MS - (Date.now() - this.appearedAt));
+    this.skeletonHoldTimer = setTimeout((): void => {
+      this.skeletonHoldTimer = -1;
+      if (this.skeletonStopped) {
+        return;
+      }
+      this.skeletonAlpha = SKELETON_ALPHA_HIGH;
+      this.skeletonVisible = false;
+      this.loading = false;
+    }, wait);
+  }
+
+  private pulseSkeleton(): void {
+    if (this.skeletonStopped || !this.skeletonVisible) {
+      // Settle at full opacity so a half-faded skeleton never flashes before it is removed.
+      this.skeletonAlpha = SKELETON_ALPHA_HIGH;
+      return;
+    }
+    const target: number = this.skeletonAlpha === SKELETON_ALPHA_LOW
+      ? SKELETON_ALPHA_HIGH : SKELETON_ALPHA_LOW;
+    this.getUIContext().animateTo({
+      duration: SKELETON_PULSE_MS / 2,
+      curve: Curve.EaseInOut,
+      onFinish: (): void => { this.pulseSkeleton(); }
+    }, (): void => {
+      this.skeletonAlpha = target;
+    });
   }
 
   // ---- workspace tab strip ----
@@ -1578,6 +1656,71 @@ export struct ChatPage {
     .justifyContent(FlexAlign.Center)
   }
 
+  /**
+   * Placeholder transcript: the snapshot takes about a second, so the page paints these grey
+   * bubbles at once — title and composer are already real. Fades out when the rows land.
+   */
+  @Builder
+  skeletonState() {
+    Column({ space: ROW_GAP }) {
+      ForEach(SKELETON_ROWS, (index: number): void => {
+        Row() {
+          if (index % 2 === 0) {
+            Blank()
+            Column({ space: 6 }) {
+              Column()
+                .width('100%')
+                .height(11)
+                .borderRadius(5)
+                .backgroundColor($r('app.color.card_border'))
+              Column()
+                .width('62%')
+                .height(11)
+                .borderRadius(5)
+                .backgroundColor($r('app.color.card_border'))
+            }
+            .width('64%')
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .borderRadius(16)
+            .backgroundColor($r('app.color.subtle'))
+            .border({ width: 1, color: $r('app.color.card_border') })
+          } else {
+            Column({ space: 6 }) {
+              Column()
+                .width('100%')
+                .height(11)
+                .borderRadius(5)
+                .backgroundColor($r('app.color.card_border'))
+              Column()
+                .width('84%')
+                .height(11)
+                .borderRadius(5)
+                .backgroundColor($r('app.color.card_border'))
+              Column()
+                .width('48%')
+                .height(11)
+                .borderRadius(5)
+                .backgroundColor($r('app.color.card_border'))
+            }
+            .width('78%')
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .borderRadius(16)
+            .backgroundColor($r('app.color.subtle'))
+            .border({ width: 1, color: $r('app.color.card_border') })
+            Blank()
+          }
+        }
+        .width('100%')
+      }, (index: number): string => 'skeleton-' + index)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 14, right: 14, top: 10 })
+    .opacity(this.skeletonAlpha)
+    .hitTestBehavior(HitTestMode.None)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
+  }
+
   @Builder
   emptyState() {
     Column() {
@@ -2315,8 +2458,8 @@ export struct ChatPage {
       }
 
       Stack({ alignContent: Alignment.Bottom }) {
-        if (this.loading && this.displayMessages().length === 0) {
-          this.loadingState()
+        if (this.skeletonVisible) {
+          this.skeletonState()
         } else if (this.errorText.length > 0 && this.displayMessages().length === 0) {
           this.errorState()
         } else if (this.displayMessages().length === 0) {
