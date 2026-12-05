@@ -555,7 +555,8 @@ export struct OverviewTab {
             .margin({ top: 16 })
           }
           .width('100%')
-          .padding({ left: 14, right: 14, bottom: 190 })
+          // FAB 的 margin bottom 160 + 自身 56 = 顶边离底 216；留白给到 236，滚到底时 FAB 不再压住「新建工作区」。
+          .padding({ left: 14, right: 14, bottom: 236 })
         }
         .align(Alignment.Top)
         .width('100%')
