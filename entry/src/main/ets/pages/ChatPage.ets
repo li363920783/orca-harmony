@@ -2395,11 +2395,12 @@ export struct ChatPage {
           .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .backgroundColor($r('app.color.raised'))
+      // 不透明底会把外层的 blur + material 全盖住，输入条就退化成一块白板；留 70% 白让玻璃透出来。
+      .backgroundColor('#B3FFFFFF')
       // 空态是细边横条；聚焦时弹性变圆，并换上半透明玻璃边。
       .borderRadius(this.composerFocused ? 24 : 20)
       .border({ width: 1, color: this.composerFocused
-        ? $r('app.color.secondary_border') : $r('app.color.input_border') })
+        ? $r('app.color.card_border') : $r('app.color.input_border') })
       .shadow(this.composerFocused
         ? { radius: 18, color: $r('app.color.shadow'), offsetY: 4 } : { radius: 0, color: Color.Transparent })
       .clip(true)
