@@ -568,9 +568,10 @@ export class ConnectionService {
       if (offer === null) {
         throw new Error('不是有效的 v2 配对链接');
       }
-      hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s',
+      hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s relay=%{public}s',
         offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
-        offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId);
+        offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId,
+        offer.relay === undefined ? '-' : offer.relay.cellUrl);
 
       // The key is only known after status.get, so the drop hook reads this box, not the key.
       let key = '';
@@ -581,6 +582,7 @@ export class ConnectionService {
         hostPublicKeyB64: offer.publicKeyB64,
         randomBytes: randomBytes,
         socket: new WsAdapter(),
+        relay: offer.relay,
         onLog: (level: string, message: string): void => {
           hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
         },

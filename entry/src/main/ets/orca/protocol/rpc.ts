@@ -4,6 +4,8 @@
 // @ohos.net.webSocket adapter, the Node harness supplies a WebSocket adapter.
 
 import { E2EESession, E2EReadyLike, parseReady, RandomSource } from './e2ee'
+import { buildRelayAuth, relayConnectWebSocketUrl, relayHelloRefusal } from './relay'
+import type { PairingRelay } from './relay'
 
 export interface OrcaSocket {
   connect(url: string): Promise<void>
@@ -78,6 +80,8 @@ export interface OrcaRpcClientOptions {
   onLog?: (level: string, message: string) => void
   /** Called once when the session ends without close() being asked for. */
   onClosed?: (reason: string) => void
+  /** A `--relay` offer: dial the relay cell instead of `endpoint`, then the same E2EE handshake. */
+  relay?: PairingRelay
 }
 
 /** A host that stops answering must surface as an error so the page can retry. */
@@ -90,6 +94,7 @@ export class OrcaRpcClient {
   private readonly session: E2EESession
   private readonly socket: OrcaSocket
   private readonly deviceToken: string
+  private readonly relay: PairingRelay | undefined
   private readonly onLog: (level: string, message: string) => void
   private state: string = 'idle'
   private requestCounter: number = 0
@@ -110,7 +115,10 @@ export class OrcaRpcClient {
   ownHostKey: string = ''
 
   constructor(options: OrcaRpcClientOptions) {
-    this.endpointUrl = options.endpoint
+    this.relay = options.relay
+    this.endpointUrl = this.relay !== undefined
+      ? relayConnectWebSocketUrl(this.relay.cellUrl, this.relay.relayHostId)
+      : options.endpoint
     this.deviceToken = options.deviceToken
     this.socket = options.socket
     this.onLog = options.onLog !== undefined
@@ -121,7 +129,8 @@ export class OrcaRpcClient {
       : (reason: string): void => {}
     this.session = E2EESession.create({
       hostPublicKeyB64: options.hostPublicKeyB64,
-      transport: 'direct',
+      transport: this.relay !== undefined ? 'relay' : 'direct',
+      relayHostId: this.relay !== undefined ? this.relay.relayHostId : undefined,
       randomBytes: options.randomBytes
     })
   }
@@ -283,8 +292,31 @@ export class OrcaRpcClient {
     if (this.state !== 'connecting') {
       return
     }
+    if (this.relay !== undefined) {
+      // The cell answers relay-auth with a plaintext relay-hello before it forwards anything.
+      this.state = 'awaiting-relay-hello'
+      this.log('info', 'relay cell open, sending invite credential')
+      this.socket.send(buildRelayAuth(this.relay.inviteToken)).catch((error: Error) => {
+        this.failAll(error)
+      })
+      return
+    }
     this.state = 'awaiting-ready'
     this.log('info', 'socket open, sending e2ee_hello')
+    this.socket.send(JSON.stringify(this.session.hello)).catch((error: Error) => {
+      this.failAll(error)
+    })
+  }
+
+  /** Relay only: the cell accepted the invite, so the ordinary E2EE handshake starts. */
+  private handleRelayHello(raw: string): void {
+    const refusal = relayHelloRefusal(raw)
+    if (refusal.length > 0) {
+      this.failAll(new Error(refusal))
+      return
+    }
+    this.state = 'awaiting-ready'
+    this.log('info', 'relay cell accepted the invite, sending e2ee_hello')
     this.socket.send(JSON.stringify(this.session.hello)).catch((error: Error) => {
       this.failAll(error)
     })
@@ -311,6 +343,14 @@ export class OrcaRpcClient {
         return
       }
       this.binaryHandler(plaintext)
+      return
+    }
+    if (this.state === 'awaiting-relay-hello') {
+      if (typeof data !== 'string') {
+        this.failAll(new Error('expected a plaintext relay hello'))
+        return
+      }
+      this.handleRelayHello(data)
       return
     }
     if (this.state === 'awaiting-ready') {

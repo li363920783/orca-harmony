@@ -2,6 +2,8 @@
 // Mirrors src/shared/remote-runtime/pairing/pairing.ts and mobile-relay-pairing-offer.ts.
 
 import { decodeBase64Url, decodeCanonicalBase64, utf8Decode } from '../core/bytes'
+import { parsePairingRelay } from './relay'
+import type { PairingRelay, PairingRelayJson } from './relay'
 
 export interface PairingHostDescriptor {
   installationId?: string
@@ -16,6 +18,8 @@ export interface PairingOffer {
   pairedDeviceId?: string
   scope?: string
   hostDescriptor?: PairingHostDescriptor
+  /** Present on an `orca pair --mobile --relay` offer; the socket then goes through the relay cell. */
+  relay?: PairingRelay
 }
 
 interface PairingOfferJson {
@@ -26,6 +30,7 @@ interface PairingOfferJson {
   pairedDeviceId?: string
   scope?: string
   hostDescriptor?: PairingHostDescriptor
+  relay?: PairingRelayJson
 }
 
 /**
@@ -130,6 +135,15 @@ export function decodeCode(code: string): PairingOffer | null {
     }
     if (parsed.hostDescriptor !== undefined) {
       offer.hostDescriptor = parsed.hostDescriptor
+    }
+    // A relay offer is only usable through its cell: a malformed one must not silently fall back
+    // to the offer's tailnet endpoint, which is unreachable off the tailnet.
+    if (parsed.relay !== undefined) {
+      const relay = parsePairingRelay(parsed.relay)
+      if (relay === null || parsed.scope === 'runtime') {
+        return null
+      }
+      offer.relay = relay
     }
     return offer
   } catch (err) {
