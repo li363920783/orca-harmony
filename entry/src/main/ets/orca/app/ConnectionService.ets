@@ -450,6 +450,13 @@ export class ConnectionService {
   /** Further directly paired computers, keyed by their `runtime:…` host id. */
   private hosts: Map<string, OrcaRpcClient> = new Map();
   private labels: Map<string, string> = new Map();
+  /**
+   * Each directly paired computer's store identity (`status.hostDescriptor.installationId`), by key.
+   * A relay row's `hostId` is the desktop's environment id, never this runtimeId, so this is the
+   * only field that tells the same server apart once the phone dials it directly. Empty when the
+   * host reports none.
+   */
+  private installations: Map<string, string> = new Map();
   /** Servers the paired desktop relays, as of the last hosts.list; empty hostId is the desktop. */
   private relayLabels: Map<string, string> = new Map();
   private caps: Map<string, string[]> = new Map();
@@ -596,6 +603,8 @@ export class ConnectionService {
       }
       key = i === 0 ? '' : 'runtime:' + hostRuntime;
       const hostCaps = status.result.capabilities !== undefined ? status.result.capabilities : [];
+      const descriptor = status.result.hostDescriptor;
+      this.installations.set(key, descriptor !== undefined ? textOf(descriptor.installationId) : '');
       const label = labelOf(status.result);
       this.labels.set(key, label);
       this.caps.set(key, hostCaps);
@@ -1037,6 +1046,7 @@ export class ConnectionService {
     });
     this.hosts.clear();
     this.labels.clear();
+    this.installations.clear();
     this.relayLabels.clear();
     this.caps.clear();
     this.linking = false;
@@ -1281,8 +1291,23 @@ export class ConnectionService {
       const hostId = textOf(host.hostId);
       const label = textOf(host.label);
       if (hostId.length > 0 && host.relay === 'ready') {
-        if (direct.indexOf(hostId) >= 0) {
-          hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped, already paired directly', label);
+        // The row's hostId is the desktop's environment id (`runtime:<environmentId>`); a direct
+        // key is `runtime:<runtimeId>`, so hostId alone never matches. The store identity does.
+        let matchedBy = direct.indexOf(hostId) >= 0 ? 'hostId' : '';
+        if (matchedBy.length === 0) {
+          const installation = textOf(host.installationId);
+          if (installation.length > 0) {
+            for (let j = 0; j < direct.length; j++) {
+              if (this.installations.get(direct[j]) === installation) {
+                matchedBy = 'installationId';
+                break;
+              }
+            }
+          }
+        }
+        if (matchedBy.length > 0) {
+          hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped, already paired directly (%{public}s)',
+            label, matchedBy);
           continue;
         }
         this.relayLabels.set(hostId, label.length > 0 ? label : hostId);
