@@ -26,6 +26,42 @@ export const PRESS_SCALE: number = 0.97;
 /** 首页底纹层（渐变 + 点阵）的组件 id；透镜要抓「玻璃下面那层」时靠它定位。 */
 export const BACKDROP_ID: string = 'orca_backdrop';
 
+/** One colour halo: rgb triple, peak alpha, centre as a fraction of the canvas, radius vp. */
+class Halo {
+  rgb: string = '';
+  alpha: number = 0;
+  fx: number = 0;
+  fy: number = 0;
+  r: number = 0;
+
+  constructor(rgb: string, alpha: number, fx: number, fy: number, r: number) {
+    this.rgb = rgb;
+    this.alpha = alpha;
+    this.fx = fx;
+    this.fy = fy;
+    this.r = r;
+  }
+}
+
+function halo(rgb: string, alpha: number, fx: number, fy: number, r: number): Halo {
+  return new Halo(rgb, alpha, fx, fy, r);
+}
+
+/**
+ * The colour fields. Drawn as radial gradients on one canvas: `Circle().blur()` is a local
+ * filter, so every blurred circle was clipped at its own (offset) bounding box and showed a
+ * hard edge. A canvas has no such box, so the halos fade into each other with no seam.
+ */
+const HALOS: Halo[] = [
+  halo('124,156,255', 0.40, 0.16, 0.08, 320),
+  halo('255,156,200', 0.32, 0.84, 0.16, 280),
+  halo('110,231,216', 0.30, 0.62, 0.42, 300),
+  halo('196,162,255', 0.22, 0.14, 0.66, 240),
+  halo('255,210,138', 0.18, 0.88, 0.76, 230),
+  halo('76,116,216', 0.34, 0.18, 0.86, 270),
+  halo('127,168,242', 0.30, 0.82, 0.90, 250)
+];
+
 /** Deterministic grain: tiny translucent dots laid over the colour fields. */
 const GRAIN: number[][] = [
   [40, 120, 2], [180, 60, 1], [320, 200, 2], [90, 360, 1], [260, 430, 2],
@@ -43,50 +79,54 @@ export struct OrcaBackdrop {
   /** Negative when content scrolls down; the fields drift a fraction of it. */
   @Param parallax: number = 0;
 
+  private settings: RenderingContextSettings = new RenderingContextSettings(true);
+  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private ready: boolean = false;
+
+  @Monitor('parallax') onParallax(): void {
+    this.draw();
+  }
+
+  /** Whole backdrop in one pass: every halo is a radial gradient that reaches zero alpha. */
+  private draw(): void {
+    if (!this.ready) {
+      return;
+    }
+    const ctx = this.ctx;
+    const w: number = ctx.width;
+    const h: number = ctx.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    ctx.clearRect(0, 0, w, h);
+    const shift: number = this.parallax * 0.06;
+    for (let i = 0; i < HALOS.length; i++) {
+      const b: Halo = HALOS[i];
+      const cx: number = b.fx * w;
+      const cy: number = b.fy * h + shift;
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, b.r);
+      grad.addColorStop(0, 'rgba(' + b.rgb + ',' + b.alpha + ')');
+      grad.addColorStop(0.5, 'rgba(' + b.rgb + ',' + (b.alpha * 0.55) + ')');
+      grad.addColorStop(1, 'rgba(' + b.rgb + ',0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
   build() {
     Stack() {
-      Column() {
-        Circle({ width: 420, height: 420 })
-          .fill('#7C9CFF')
-          .opacity(0.40)
-          .blur(80)
-          .offset({ x: -130, y: -210 })
-        Circle({ width: 340, height: 340 })
-          .fill('#FF9CC8')
-          .opacity(0.32)
-          .blur(70)
-          .offset({ x: 140, y: -60 })
-        Circle({ width: 400, height: 400 })
-          .fill('#6EE7D8')
-          .opacity(0.30)
-          .blur(80)
-          .offset({ x: 50, y: 300 })
-        Circle({ width: 220, height: 220 })
-          .fill('#C4A2FF')
-          .opacity(0.22)
-          .blur(60)
-          .offset({ x: -150, y: 640 })
-        Circle({ width: 280, height: 280 })
-          .fill('#FFD28A')
-          .opacity(0.18)
-          .blur(70)
-          .offset({ x: 170, y: 760 })
-        // Structure low on the screen: the tab bar blurs what sits behind it, and a
-        // flat gradient blurs to a flat wash, so the glass needs shapes to pick up.
-        Circle({ width: 320, height: 320 })
-          .fill('#4C74D8')
-          .opacity(0.34)
-          .blur(80)
-          .offset({ x: -140, y: 520 })
-        Circle({ width: 280, height: 280 })
-          .fill('#7FA8F2')
-          .opacity(0.30)
-          .blur(70)
-          .offset({ x: 150, y: 540 })
-      }
-      .width('100%')
-      .height('100%')
-      .translate({ y: this.parallax * 0.06 })
+      Canvas(this.ctx)
+        .width('100%')
+        .height('100%')
+        .onReady((): void => {
+          this.ready = true;
+          this.draw();
+        })
+        .onAreaChange((_old: Area, area: Area): void => {
+          if (Number(area.width) > 0 && Number(area.height) > 0) {
+            this.draw();
+          }
+        })
 
       // Bottom sink: gives the floating tab bar a body to sit in instead of dead white glass.
       // Full-height gradient rather than a positioned 260vp block: Stack children have no
