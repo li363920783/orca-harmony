@@ -2348,17 +2348,16 @@ export struct ChatPage {
             // 液态胶囊分离：两个字形常驻同一 Stack，靠透明度+缩放交接而不是整块换图标；
             // 轮廓圆角跟随状态在圆形/方胶囊之间弹性过渡，弹簧的回弹就是「表面张力」那一下。
             Stack() {
-              Text('↑')
+              SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+                .fontColor([this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint')])
                 .opacity(this.showStop() || this.sending ? 0 : 1)
                 .scale({ x: this.showStop() || this.sending ? 0.55 : 1,
                   y: this.showStop() || this.sending ? 0.55 : 1 })
 
-              Text('■')
-                .fontSize(14)
-                .fontColor($r('app.color.on_primary_action'))
+              SymbolGlyph($r('sys.symbol.stop_circle_fill'))
+                .fontSize(18)
+                .fontColor([$r('app.color.on_primary_action')])
                 .opacity(this.showStop() && !this.stopping ? 1 : 0)
                 .scale({ x: this.showStop() && !this.stopping ? 1 : 0.55,
                   y: this.showStop() && !this.stopping ? 1 : 0.55 })
@@ -2373,7 +2372,7 @@ export struct ChatPage {
             }
             .width(44)
             .height(44)
-            .borderRadius(this.showStop() ? 15 : 22)
+            .borderRadius(22)
             // 空心圆 → 实心发送：只靠底色和描边交接，形状本身在 SPRING 里保持连续。
             .backgroundColor(this.showStop() || this.sendReady()
               ? $r('app.color.primary_action') : Color.Transparent)
