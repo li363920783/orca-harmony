@@ -1,6 +1,7 @@
 /** Tab title row: 22pt title plus 44pt circular native symbol buttons on immersive glass. */
 import { curves } from '@kit.ArkUI';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from './Chrome';
+import { DecodeText } from '../../pages/optics/DecodeText';
 
 @ComponentV2
 export struct IconButton {
@@ -61,13 +62,31 @@ export struct HomeHeader {
   @Event onSettings: () => void = (): void => {};
   @Event onFilter: () => void = (): void => {};
 
+  /** 标题只在首次出现时解码一次，之后换回正常字重的正文，排版不受等宽字体影响。 */
+  @Local decoding: boolean = false;
+
+  aboutToAppear(): void {
+    this.decoding = true;
+    setTimeout((): void => { this.decoding = false; }, 560);
+  }
+
   build() {
     Row({ space: 10 }) {
       Column({ space: 2 }) {
-        Text(this.title)
-          .fontSize(22)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink'))
+        if (this.decoding) {
+          DecodeText({
+            text: this.title,
+            active: true,
+            textSize: 22,
+            weight: FontWeight.Bold,
+            settledColor: $r('app.color.ink')
+          })
+        } else {
+          Text(this.title)
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink'))
+        }
         if (this.subtitle.length > 0) {
           Text(this.subtitle)
             .fontSize(11)

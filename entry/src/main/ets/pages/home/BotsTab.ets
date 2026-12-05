@@ -5,7 +5,15 @@ import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { curves } from '@kit.ArkUI';
 import { BotReorderSheet } from '../bots/BotReorderSheet';
+
+/** 卡片回正比按下更软：松手后带一点回弹，而不是直线弹回。 */
+const TILT_SPRING: ICurve = curves.springMotion(0.4, 0.8);
+/** 最大倾角，以及手指拖多远打满。 */
+const TILT_MAX: number = 8;
+const TILT_RANGE: number = 64;
+const CARD_RADIUS: number = 18;
 
 /** needs-you first, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
@@ -61,6 +69,11 @@ export struct BotsTab {
   @Param topInset: number = 0;
 
   @Local pressedId: string = '';
+  /** 当前被按压卡的倾角（deg），松手归零；同一时刻只有一张卡在动。 */
+  @Local tiltX: number = 0;
+  @Local tiltY: number = 0;
+  private touchDownX: number = 0;
+  private touchDownY: number = 0;
   @Local fabPressed: boolean = false;
   @Local showOrder: boolean = false;
   /** The computer whose order the sheet edits: the 排序 button in a group head, or the header filter icon. */
@@ -128,6 +141,13 @@ export struct BotsTab {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+      // 没有 preserve-3d，卡片倾斜时这层自己往 z 上浮 24vp，近大远小由 perspective 算。
+      .translate({ z: this.pressedId === bot.id ? 24 : 0 })
+      .scale({
+        x: this.pressedId === bot.id ? 1.02 : 1,
+        y: this.pressedId === bot.id ? 1.02 : 1
+      })
+      .animation({ curve: TILT_SPRING })
 
       Column({ space: 6 }) {
         CountBadge({ count: bot.needsYou })
@@ -139,16 +159,51 @@ export struct BotsTab {
     }
     .width('100%')
     .constraintSize({ minHeight: 64 })
-    .padding({ left: 18, right: 18, top: 8, bottom: 8 })
-    .opacity(bot.paused ? 0.6 : (this.pressedId === bot.id ? 0.7 : 1))
+    .margin({ top: 4, bottom: 4 })
+    .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+    .borderRadius(CARD_RADIUS)
+    .backgroundBlurStyle(GLASS_BLUR_THIN)
+    .systemMaterial(glassThin())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .clip(true)
+    // 手指按在哪边，卡就往哪边压；松手倾角归零，弹簧把卡送回平面。
+    .rotate({
+      x: this.pressedId === bot.id ? this.tiltX : 0,
+      y: this.pressedId === bot.id ? this.tiltY : 0,
+      z: 0,
+      perspective: 900
+    })
+    // 光源在上方，投影被倾角甩到反方向，卡片才像真的抬起来。
+    .shadow({
+      radius: this.pressedId === bot.id ? 26 : 12,
+      color: $r('app.color.shadow'),
+      offsetX: this.pressedId === bot.id ? -this.tiltY * 0.6 : 0,
+      offsetY: (this.pressedId === bot.id ? 10 : 4) - this.tiltX * 0.6
+    })
+    .opacity(bot.paused ? 0.6 : (this.pressedId === bot.id ? 0.92 : 1))
     .scale({ x: this.pressedId === bot.id ? PRESS_SCALE : 1, y: this.pressedId === bot.id ? PRESS_SCALE : 1 })
-    .animation({ curve: SPRING_SOFT })
+    .animation({ curve: TILT_SPRING })
     .onClick((): void => { this.onOpenBot(bot); })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
         this.pressedId = bot.id;
+        this.tiltX = 0;
+        this.tiltY = 0;
+        this.touchDownX = event.touches[0] !== undefined ? event.touches[0].x : 0;
+        this.touchDownY = event.touches[0] !== undefined ? event.touches[0].y : 0;
+      } else if (event.type === TouchType.Move) {
+        if (this.pressedId !== bot.id || event.touches[0] === undefined) {
+          return;
+        }
+        // 拖出 ±TILT_RANGE 打满 ±TILT_MAX；y 轴倾角与手指方向相反才像「按下去」。
+        const dx = Math.max(-1, Math.min(1, (event.touches[0].x - this.touchDownX) / TILT_RANGE));
+        const dy = Math.max(-1, Math.min(1, (event.touches[0].y - this.touchDownY) / TILT_RANGE));
+        this.tiltY = dx * TILT_MAX;
+        this.tiltX = -dy * TILT_MAX;
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.pressedId = '';
+        this.tiltX = 0;
+        this.tiltY = 0;
       }
     })
   }
@@ -246,17 +301,8 @@ export struct BotsTab {
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .onScroll((offset: number): void => { this.onScrollY(offset); })
-          .divider({
-            strokeWidth: 1,
-            color: $r('app.color.divider'),
-            startMargin: 62,
-            endMargin: 18
-          })
-          .padding({ bottom: 150 })
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .systemMaterial(glassThin())
-          .margin({ left: 12, right: 12, bottom: 8 })
-          .borderRadius(22)
+          // 每张卡自带玻璃面和圆角，列表只留缝，不再套一层大玻璃。
+          .padding({ left: 12, right: 12, bottom: 150 })
           .opacity(this.appear ? 1 : 0)
           .translate({ y: this.appear ? 0 : 14 })
           .animation({ duration: 320, curve: SPRING_SOFT })

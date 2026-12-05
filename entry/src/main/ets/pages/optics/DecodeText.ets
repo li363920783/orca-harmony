@@ -13,6 +13,8 @@ export struct DecodeText {
   /** false 时直接显示最终文字，不跑循环。 */
   @Param active: boolean = false;
   @Param textSize: number = 12;
+  /** 标题位要 Bold，正文位保持默认；字重是唯一需要跟着场景走的排版属性。 */
+  @Param weight: FontWeight = FontWeight.Normal;
   @Param settledColor: ResourceColor = $r('app.color.ink_soft');
   @Param flashColor: ResourceColor = $r('app.color.transitioning');
 
@@ -93,11 +95,13 @@ export struct DecodeText {
       ForEach(this.glyphs, (glyph: string, index: number): void => {
         Span(glyph)
           .fontFamily('monospace')
+          .fontWeight(this.weight)
           .fontSize(this.textSize)
           .fontColor(this.hot[index] ? this.flashColor : this.settledColor)
       }, (glyph: string, index: number): string => index + '|' + glyph + '|' + (this.hot[index] ? 1 : 0))
     }
     .fontFamily('monospace')
+    .fontWeight(this.weight)
     .fontSize(this.textSize)
     .fontColor(this.settledColor)
   }

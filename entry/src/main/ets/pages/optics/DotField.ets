@@ -23,6 +23,15 @@ class FieldDot {
 
 @ComponentV2
 export struct DotField {
+  /** 点间距；铺满整页当面背景时拉大到 34，点的数量降到手机扛得住的量级。 */
+  @Param gap: number = GAP;
+  /** 刷新间隔；背景态用 33ms（30fps）就够，点本身在慢速插值。 */
+  @Param frameMs: number = FRAME_MS;
+  /** 外部滚动位置：整片点阵随滚动「呼吸」一下，而不是跟着像素平移。 */
+  @Param drift: number = 0;
+  /** 静态点的底色不透明度；整页当背景时由外层再乘一道 opacity，这里保持能看清。 */
+  @Param alphaBase: number = 0.85;
+
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   /** 点数据只在这里建一次，每帧原地插值，不重建数组。 */
@@ -31,6 +40,8 @@ export struct DotField {
   private rows: number = 0;
   private widthPx: number = 0;
   private heightPx: number = 0;
+  /** 建点阵时用的间距，换 gap 后要重建网格。 */
+  private gapPx: number = GAP;
   private pointerX: number = -9999;
   private pointerY: number = -9999;
   private hasPointer: boolean = false;
@@ -51,24 +62,28 @@ export struct DotField {
   private layout(): void {
     const w = this.ctx.width;
     const h = this.ctx.height;
+    const gap = this.gap;
     if (w <= 0 || h <= 0) {
       return;
     }
-    if (Math.abs(w - this.widthPx) < 0.5 && Math.abs(h - this.heightPx) < 0.5 && this.dots.length > 0) {
+    // gap / 尺寸任一变化都要重建点阵；只比尺寸会让换 gap 的页面沿用旧网格。
+    if (Math.abs(w - this.widthPx) < 0.5 && Math.abs(h - this.heightPx) < 0.5
+      && Math.abs(gap - this.gapPx) < 0.01 && this.dots.length > 0) {
       return;
     }
     this.widthPx = w;
     this.heightPx = h;
-    this.cols = Math.floor(w / GAP) + 1;
-    this.rows = Math.floor(h / GAP) + 1;
-    const offsetX = (w - (this.cols - 1) * GAP) / 2;
-    const offsetY = (h - (this.rows - 1) * GAP) / 2;
+    this.gapPx = gap;
+    this.cols = Math.floor(w / gap) + 1;
+    this.rows = Math.floor(h / gap) + 1;
+    const offsetX = (w - (this.cols - 1) * gap) / 2;
+    const offsetY = (h - (this.rows - 1) * gap) / 2;
     this.dots = [];
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
         const dot = new FieldDot();
-        dot.ox = offsetX + i * GAP;
-        dot.oy = offsetY + j * GAP;
+        dot.ox = offsetX + i * gap;
+        dot.oy = offsetY + j * gap;
         dot.x = dot.ox;
         dot.y = dot.oy;
         dot.r = BASE_R;
@@ -92,6 +107,8 @@ export struct DotField {
     }
     ctx.clearRect(0, 0, w, h);
     const twoSigma2 = 2 * SIGMA * SIGMA;
+    // 滚动量归一成 -1..1：点阵跟着页面滚动起伏，但不做逐像素平移（那样只会看到一片糊）。
+    const drag = Math.max(-1, Math.min(1, this.drift / 700));
 
     for (let k = 0; k < this.dots.length; k++) {
       const dot = this.dots[k];
@@ -115,6 +132,11 @@ export struct DotField {
           targetY = dot.oy + uy * targetG * PUSH;
         }
       }
+      // 滚动波：越滚越亮的一层底噪，横向是 cos 波，读起来像背景在「呼吸」。
+      if (drag !== 0) {
+        const wave = 0.5 + 0.5 * Math.cos(dot.oy * 0.010 + drag * 3.2 + dot.ox * 0.004);
+        targetG = Math.max(targetG, 0.16 * Math.abs(drag) * wave);
+      }
 
       dot.x = this.interp(dot.x, targetX, LERP);
       dot.y = this.interp(dot.y, targetY, LERP);
@@ -122,8 +144,8 @@ export struct DotField {
 
       const r = BASE_R + dot.g * 2.4;
       const rgb = mixRgb(this.base, this.hot, dot.g);
-      // 配对页底色是近白，0.55 透明度的暖灰点几乎看不见；底色重一些，指针附近才提亮
-      ctx.fillStyle = rgbaOf(rgb, 0.85 + dot.g * 0.15);
+      // 配对页底色是近白，点要 0.85 才看得见；铺满整页当面背景时降到 0.35，否则糊成噪声墙。
+      ctx.fillStyle = rgbaOf(rgb, this.alphaBase + dot.g * 0.15);
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -134,7 +156,7 @@ export struct DotField {
     if (this.timer >= 0) {
       return;
     }
-    this.timer = setInterval((): void => { this.draw(); }, FRAME_MS);
+    this.timer = setInterval((): void => { this.draw(); }, this.frameMs);
     this.draw();
   }
 

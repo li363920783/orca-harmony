@@ -1389,6 +1389,13 @@ struct Index {
           .height('100%')
           .backgroundColor($r('app.color.canvas'))
         OrcaBackdrop()
+        // 首页点阵：叠在底纹之上、卡片之下，跟着滚动起伏；透明度压到 0.25 只做气氛。
+        if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
+          DotField({ gap: 34, frameMs: 33, drift: this.drift, alphaBase: 0.25 })
+            .width('100%')
+            .height('100%')
+            .hitTestBehavior(HitTestMode.Transparent)
+        }
         if (this.restoring) {
           LoadingProgress()
             .width(40)
