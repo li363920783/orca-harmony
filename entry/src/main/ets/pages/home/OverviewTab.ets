@@ -11,7 +11,7 @@ import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import {
-  GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT
+  GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT
 } from '../../orca/ui/Chrome';
 
 const MAX_BOTS: number = 3;
@@ -572,8 +572,7 @@ export struct OverviewTab {
       .height(56)
       .borderRadius(28)
       .backgroundColor($r('app.color.primary_action'))
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
+      // 深色实底上叠 systemMaterial / backgroundBlurStyle 都会被洗成中灰；这里两个都不叠。
       .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 7 })
       .scale({
         x: (this.fabPressed ? 0.92 : 1) * (this.fabIn ? 1 : 0.6),
