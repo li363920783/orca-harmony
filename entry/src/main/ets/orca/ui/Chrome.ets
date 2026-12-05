@@ -26,6 +26,10 @@ export const SPRING_SOFT: ICurve = curves.responsiveSpringMotion(0.3, 0.8);
 export const PRESS_SCALE: number = 0.97;
 /** 首页底纹层（渐变 + 点阵）的组件 id；透镜要抓「玻璃下面那层」时靠它定位。 */
 export const BACKDROP_ID: string = 'orca_backdrop';
+/** 聊天页底纹的组件 id：输入条、会话 tab 胶囊的透镜都抓它当「玻璃下面那层」。 */
+export const CHAT_BACKDROP_ID: string = 'orca_chat_backdrop';
+/** 文件页底纹的组件 id：排序胶囊的长虹压纹抓它。 */
+export const FILES_BACKDROP_ID: string = 'orca_files_backdrop';
 
 /** One colour halo: rgb triple, peak alpha, centre as a fraction of the canvas, radius vp. */
 class Halo {

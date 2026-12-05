@@ -19,7 +19,8 @@ import {
 } from '../orca/app/approvalApi';
 import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { CHAT_BACKDROP_ID, GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { LensGlass } from '../orca/ui/LensGlass';
 import { ComposerSheet } from './chat/ComposerSheet';
 import { ImageChips } from './chat/ImageChips';
 import { SessionTabsBar } from './chat/SessionTabsBar';
@@ -167,6 +168,8 @@ export struct ChatPage {
   @Local imageBusy: boolean = false;
   /** agentSession.options verified image blocks; false makes sends fall back to path text. */
   @Local acceptsImages: boolean = false;
+  /** 输入条与会话 tab 胶囊的透镜抓图键；滚动停下来时 +1。 */
+  @Local lensKey: number = 0;
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
@@ -1863,6 +1866,8 @@ export struct ChatPage {
     .height('100%')
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+    // 滚动停下来才让透镜重抓一次底纹；滚动中不抓，避免逐帧 getSync。
+    .onScrollStop((): void => { this.lensKey++; })
   }
 
   /** Above the composer: an answerable worker prompt first, else this chat's own agent prompt. */
@@ -2192,6 +2197,21 @@ export struct ChatPage {
     .border({ width: 1, color: $r('app.color.card_border') })
   }
 
+  /** 输入条底下的真折射玻璃；background(builder) 铺在整条上，不参与排版。 */
+  @Builder
+  composerGlass() {
+    LensGlass({
+      srcId: CHAT_BACKDROP_ID,
+      radius: 0,
+      mode: 'lens',
+      refreshKey: this.lensKey,
+      tint: '#1AFFFFFF'
+    })
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   composer() {
     Column() {
@@ -2423,6 +2443,8 @@ export struct ChatPage {
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 10 })
     .backgroundBlurStyle(GLASS_BLUR)
+    // 抓的是聊天页底纹层：输入条在滚动区下方、并不压着它，抓滚动区只能截到一条边。
+    .background((): void => { this.composerGlass(); })
     .systemMaterial(glassSurface())
     .border({ width: { top: 1 }, color: $r('app.color.card_border') })
   }
@@ -2436,6 +2458,8 @@ export struct ChatPage {
           SessionTabsBar({
             tabs: this.tabs,
             activeId: this.activeTabId,
+            glassSrcId: CHAT_BACKDROP_ID,
+            glassKey: this.lensKey,
             onPick: (tab: SessionTab): void => { this.pickTab(tab); },
             onClose: (tab: SessionTab): void => { this.closeTab(tab); },
             onCreate: (): void => { this.createTab(); }

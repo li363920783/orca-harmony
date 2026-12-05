@@ -8,7 +8,7 @@ import { openBotChat } from '../orca/app/botApi';
 import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT, BACKDROP_ID } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT, BACKDROP_ID, CHAT_BACKDROP_ID, FILES_BACKDROP_ID } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
@@ -947,6 +947,7 @@ struct Index {
       NavDestination() {
         Stack() {
           OrcaBackdrop()
+            .id(CHAT_BACKDROP_ID)
           ChatPage({
             session: this.selectedChat,
             executionHost: this.chatHost,
@@ -971,6 +972,7 @@ struct Index {
       NavDestination() {
         Stack() {
           OrcaBackdrop()
+            .id(FILES_BACKDROP_ID)
           FilesPage({
             worktreeId: this.selected.id,
             workspaceName: this.selected.name,
