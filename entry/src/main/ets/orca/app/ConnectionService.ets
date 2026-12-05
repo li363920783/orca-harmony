@@ -423,6 +423,12 @@ export class RefreshSnapshot {
   bots: BotsSnapshot = new BotsSnapshot();
 }
 
+/** One computer a read can be scoped to; `hostId` `''` is the paired desktop. */
+export class HostOption {
+  hostId: string = '';
+  label: string = '';
+}
+
 function textOf(value: string | null | undefined): string {
   return value !== undefined && value !== null ? value : '';
 }
@@ -444,6 +450,8 @@ export class ConnectionService {
   /** Further directly paired computers, keyed by their `runtime:…` host id. */
   private hosts: Map<string, OrcaRpcClient> = new Map();
   private labels: Map<string, string> = new Map();
+  /** Servers the paired desktop relays, as of the last hosts.list; empty hostId is the desktop. */
+  private relayLabels: Map<string, string> = new Map();
   private caps: Map<string, string[]> = new Map();
   private linking: boolean = false;
   /** Fired once when a live socket drops; the page owns the retry policy. */
@@ -503,6 +511,32 @@ export class ConnectionService {
   /** A computer's display name by key; an unknown key still reads as the paired desktop. */
   hostLabel(hostKey: string): string {
     return this.labelOf(hostKey);
+  }
+
+  /**
+   * Every computer a page may scope a read to: the paired desktop first, then each directly
+   * paired computer, then each server the desktop relays. Without the relayed ones a page
+   * wired to one host can only ever answer for the desktop.
+   */
+  readableHosts(): HostOption[] {
+    const out: HostOption[] = [];
+    const primary = new HostOption();
+    primary.hostId = '';
+    primary.label = this.labelOf('');
+    out.push(primary);
+    this.hosts.forEach((client: OrcaRpcClient, key: string): void => {
+      const item = new HostOption();
+      item.hostId = key;
+      item.label = this.labelOf(key);
+      out.push(item);
+    });
+    this.relayLabels.forEach((label: string, key: string): void => {
+      const item = new HostOption();
+      item.hostId = key;
+      item.label = label;
+      out.push(item);
+    });
+    return out;
   }
 
   /** One socket per paired link; the first link is the primary this page treats as `''`. */
@@ -1002,6 +1036,7 @@ export class ConnectionService {
     });
     this.hosts.clear();
     this.labels.clear();
+    this.relayLabels.clear();
     this.caps.clear();
     this.linking = false;
   }
@@ -1239,6 +1274,7 @@ export class ConnectionService {
       return out;
     }
     const ready: RelayHostSource[] = [];
+    this.relayLabels.clear();
     for (let i = 0; i < hosts.length; i++) {
       const host = hosts[i];
       const hostId = textOf(host.hostId);
@@ -1248,6 +1284,7 @@ export class ConnectionService {
           hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped, already paired directly', label);
           continue;
         }
+        this.relayLabels.set(hostId, label.length > 0 ? label : hostId);
         ready.push(host);
       } else {
         hilog.info(DOMAIN, TAG, 'relay host %{public}s skipped (%{public}s)',

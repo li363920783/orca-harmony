@@ -1,6 +1,6 @@
 /** Agent history: recent AI Vault transcripts, full-text search, and copy-only resume/hand-off data. */
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ConnectionService } from '../../orca/app/ConnectionService';
+import { ConnectionService, HostOption } from '../../orca/app/ConnectionService';
 import {
   displaySummary, displayTitle, displayWhere, HistoryHandoffInfo, HistoryResumeInfo,
   HistorySearchResult, HistorySessionInfo, historyAgentLabel, historyStatusText,
@@ -25,6 +25,10 @@ export struct AgentHistoryPage {
   @Param hostId: string = '';
   @Event onBack: () => void = (): void => {};
 
+  /** The computer the list is read from; starts at `hostId` and follows the chips. */
+  @Local host: string = '';
+  /** Every computer this phone can read: the paired desktop, paired hosts, relayed servers. */
+  @Local hosts: HostOption[] = [];
   @Local loading: boolean = true;
   @Local errorText: string = '';
   /** The index's own state line; empty when the host does not answer `searchStatus`. */
@@ -45,8 +49,11 @@ export struct AgentHistoryPage {
 
   private searchTimer: number = -1;
   private searchSeq: number = 0;
+  private loadSeq: number = 0;
 
   aboutToAppear(): void {
+    this.host = this.hostId;
+    this.hosts = this.service.readableHosts();
     this.load();
   }
 
@@ -61,30 +68,56 @@ export struct AgentHistoryPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
+  /** Chips pick the computer; a slow answer for the previous one must not land on this list. */
+  private pickHost(hostId: string): void {
+    if (hostId === this.host) {
+      return;
+    }
+    this.host = hostId;
+    this.query = '';
+    this.searchResult = undefined;
+    this.showDetail = false;
+    this.load();
+  }
+
   private async load(): Promise<void> {
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开，无法读取历史会话';
       return;
     }
+    const seq = this.loadSeq + 1;
+    this.loadSeq = seq;
     this.loading = true;
     this.errorText = '';
+    this.sessions = [];
     try {
-      const status = await readHistoryStatus(this.service, this.hostId);
-      this.noticeText = historyStatusText(status);
+      const status = await readHistoryStatus(this.service, this.host);
+      if (seq === this.loadSeq) {
+        this.noticeText = historyStatusText(status);
+      }
     } catch (err) {
       // A host without the search surface still lists sessions.
-      this.noticeText = '';
+      if (seq === this.loadSeq) {
+        this.noticeText = '';
+      }
       hilog.info(DOMAIN, TAG, 'aiVault.searchStatus unavailable');
     }
     try {
-      this.sessions = await readHistorySessions(this.service, this.hostId);
+      const sessions = await readHistorySessions(this.service, this.host);
+      if (seq === this.loadSeq) {
+        this.sessions = sessions;
+      }
     } catch (err) {
-      this.errorText = '读取历史会话失败：'
-        + hostErrorText(err);
+      if (seq === this.loadSeq) {
+        this.errorText = '读取历史会话失败：'
+          + hostErrorText(err);
+      }
       hilog.error(DOMAIN, TAG, 'aiVault.listSessions failed');
     }
-    this.loading = false;
+    if (seq === this.loadSeq) {
+      this.loading = false;
+    }
   }
 
   // ---- search ----
@@ -116,7 +149,7 @@ export struct AgentHistoryPage {
     this.searchSeq = seq;
     this.searching = true;
     try {
-      const result = await searchHistorySessions(this.service, this.hostId, query);
+      const result = await searchHistorySessions(this.service, this.host, query);
       if (seq === this.searchSeq) {
         this.searchResult = result;
       }
@@ -185,7 +218,7 @@ export struct AgentHistoryPage {
     this.detailBusy = true;
     this.detailError = '';
     try {
-      this.resumeInfo = await prepareHistoryResume(this.service, this.hostId, row);
+      this.resumeInfo = await prepareHistoryResume(this.service, this.host, row);
     } catch (err) {
       this.detailError = '准备接续失败：' + hostErrorText(err);
     }
@@ -204,7 +237,7 @@ export struct AgentHistoryPage {
     this.detailBusy = true;
     this.detailError = '';
     try {
-      const info = await prepareHistoryHandoff(this.service, this.hostId, row);
+      const info = await prepareHistoryHandoff(this.service, this.host, row);
       this.handoffInfo = info;
       this.handoffFull = info.focused.length === 0 && info.full.length > 0;
     } catch (err) {
@@ -612,6 +645,28 @@ export struct AgentHistoryPage {
       })
 
       Column() {
+        if (this.hosts.length > 1) {
+          Scroll() {
+            Row({ space: 8 }) {
+              ForEach(this.hosts, (item: HostOption): void => {
+                Text(item.label)
+                  .fontSize(12)
+                  .fontWeight(item.hostId === this.host ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(item.hostId === this.host ? $r('app.color.ink') : $r('app.color.muted'))
+                  .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                  .borderRadius(16)
+                  .backgroundColor(item.hostId === this.host ? $r('app.color.subtle') : Color.Transparent)
+                  .border({ width: 1, color: $r('app.color.card_border') })
+                  .onClick((): void => { this.pickHost(item.hostId); })
+              }, (item: HostOption): string => 'host|' + item.hostId)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .align(Alignment.Start)
+          .margin({ bottom: 8 })
+        }
         Search({ value: this.query, placeholder: '搜索历史会话' })
           .width('100%')
           .height(40)
