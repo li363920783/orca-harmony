@@ -551,7 +551,7 @@ export struct OverviewTab {
             .margin({ top: 16 })
           }
           .width('100%')
-          .padding({ left: 14, right: 14, bottom: 150 })
+          .padding({ left: 14, right: 14, bottom: 190 })
         }
         .align(Alignment.Top)
         .width('100%')
@@ -581,7 +581,7 @@ export struct OverviewTab {
       })
       .opacity(this.fabIn ? 1 : 0)
       .animation({ duration: this.fabIn ? 220 : 140, curve: curves.springMotion(0.45, 0.8) })
-      .margin({ right: 20, bottom: 108 })
+      .margin({ right: 20, bottom: 160 })
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) {
           this.fabPressed = true;
