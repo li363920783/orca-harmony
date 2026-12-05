@@ -17,7 +17,22 @@ import { hostErrorText, hostText } from './hostErrors';
 // batch.items, fence on snapshot/reset/batch) and journal/agent-session-journal-types.ts.
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
-const SNAPSHOT_TIMEOUT_MS: number = 10000;
+/**
+ * Budget for the whole snapshot read, by host. The frame rides the subscribe stream, so no
+ * call() budget covers it: this is the only ceiling.
+ * - local: one hop to the desktop; only the journal scan is slow.
+ * - relayed: phone -> desktop -> server, and the desktop forwards a whole page of rows in one
+ *   frame. rpc.ts gives a plain relayed call 25s; a big snapshot on that path needs more, so
+ *   the stream gets 3x the relay call budget.
+ */
+const LOCAL_SNAPSHOT_TIMEOUT_MS: number = 20000;
+const RELAYED_SNAPSHOT_TIMEOUT_MS: number = 75000;
+
+/** History reads answer slowly (a journal scan); a relayed one is two hops on top of that. */
+export function historyTimeoutMs(executionHost?: string): number {
+  return executionHost !== undefined && executionHost.length > 0
+    ? RELAYED_SNAPSHOT_TIMEOUT_MS : LOCAL_SNAPSHOT_TIMEOUT_MS;
+}
 
 /** Only a host that takes a Stop naming no turn can cancel a chat whose turn this client cannot see. */
 export const CONVERSATION_STOP_CAPABILITY: string = 'agent-session.conversation-stop.v1';
@@ -474,6 +489,8 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
     let streamId: string = '';
     let settled: boolean = false;
     let timer: number = -1;
+    const startedAt: number = Date.now();
+    const budget: number = historyTimeoutMs(executionHost);
     const finish = (error: string): void => {
       if (settled) {
         return;
@@ -488,9 +505,11 @@ function readSnapshot(client: OrcaRpcClient, sessionId: string,
       }
       out.error = error;
       out.ok = error.length === 0;
+      hilog.info(DOMAIN, TAG, 'snapshot read %{public}s in %{public}d ms (budget %{public}d)',
+        error.length === 0 ? 'ok' : 'failed: ' + error, Date.now() - startedAt, budget);
       resolve(out);
     };
-    timer = setTimeout((): void => { finish('读取会话超时'); }, SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout((): void => { finish('读取会话超时'); }, budget);
     try {
       streamId = client.subscribe('agentSession.subscribe', params, (envelope: RpcEnvelope): void => {
         if (!envelope.ok) {

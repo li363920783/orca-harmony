@@ -1,7 +1,7 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { declareClientCapabilities } from './Capabilities';
-import { CONVERSATION_STOP_CAPABILITY, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
+import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import {
@@ -861,7 +861,8 @@ export class ConnectionService {
     if (transcriptPath.length > 0) {
       params.transcriptPath = transcriptPath;
     }
-    const reply = await client.call<ChatReadResult>('nativeChat.readSession', params, executionHost);
+    const reply = await client.call<ChatReadResult>('nativeChat.readSession', params, executionHost,
+      historyTimeoutMs(executionHost));
     const snapshot = new ChatSnapshot();
     snapshot.hasMore = reply.result.hasMore === true;
     const messages = reply.result.messages !== undefined ? reply.result.messages : [];
