@@ -1175,12 +1175,12 @@ struct Index {
     Column({ space: 2 }) {
       SymbolGlyph(this.activeTab === index ? activeIcon : icon)
         .fontSize(20)
-        .fontColor([this.activeTab === index ? $r('app.color.on_primary_action') : $r('app.color.muted')])
+        .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
       Text(label)
         .fontSize(9)
         .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.activeTab === index
-          ? $r('app.color.on_primary_action') : $r('app.color.muted'))
+          ? $r('app.color.ink') : $r('app.color.muted'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
@@ -1188,7 +1188,9 @@ struct Index {
     .height(46)
     .justifyContent(FlexAlign.Center)
     .borderRadius(23)
-    .backgroundColor(this.activeTab === index ? $r('app.color.ink') : Color.Transparent)
+    // 激活态是浅色胶囊 + 细边：和玻璃面一致，不是一颗近黑实心圆。
+    .backgroundColor(this.activeTab === index ? $r('app.color.tab_selected') : Color.Transparent)
+    .border({ width: 1, color: this.activeTab === index ? $r('app.color.card_border') : Color.Transparent })
     .scale({
       x: 1 + 0.06 * this.dockLift(index),
       y: 1 + 0.06 * this.dockLift(index)
