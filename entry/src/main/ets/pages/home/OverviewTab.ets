@@ -11,7 +11,7 @@ import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import {
-  GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT
+  BACKDROP_ID, GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT
 } from '../../orca/ui/Chrome';
 
 const MAX_BOTS: number = 3;
@@ -126,6 +126,8 @@ export struct OverviewTab {
   @Local fabPressed: boolean = false;
   /** Flips once after first layout; every card's opacity/offset animates from it. */
   @Local appear: boolean = false;
+  /** 滚动停下来就让顶部长虹玻璃重新抓一次下面的内容。 */
+  @Local reedKey: number = 0;
   @Local pressedKey: string = '';
 
   /** Agents actually doing something, not every agent on the host. */
@@ -458,6 +460,8 @@ export struct OverviewTab {
           refreshing: this.refreshing,
           showRefresh: true,
           showSettings: true,
+          reedSrcId: BACKDROP_ID,
+          reedKey: this.reedKey,
           onRefresh: this.onRefresh,
           onSettings: this.onSettings
         })
@@ -559,6 +563,7 @@ export struct OverviewTab {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .onScroll((offset: number): void => { this.onScrollY(-offset); })
+        .onScrollStop((): void => { this.reedKey++; })
       }
       .width('100%')
       .height('100%')

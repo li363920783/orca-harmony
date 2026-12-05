@@ -1,6 +1,7 @@
 /** Tab title row: 22pt title plus 44pt circular native symbol buttons on immersive glass. */
 import { curves } from '@kit.ArkUI';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from './Chrome';
+import { LensGlass } from './LensGlass';
 import { DecodeText } from '../../pages/optics/DecodeText';
 
 @ComponentV2
@@ -58,6 +59,10 @@ export struct HomeHeader {
   @Param filterLabel: string = '筛选';
   /** Status-bar height in vp; the header pads itself so the title never sits under it. */
   @Param topInset: number = 0;
+  /** 长虹压纹玻璃的取景源（玻璃下面那层的组件 id）；留空就还是 blur + material。 */
+  @Param reedSrcId: string = '';
+  /** 变了才重新抓图；滚动停下来时父组件 +1。 */
+  @Param reedKey: number = 0;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onFilter: () => void = (): void => {};
@@ -70,7 +75,8 @@ export struct HomeHeader {
     setTimeout((): void => { this.decoding = false; }, 560);
   }
 
-  build() {
+  @Builder
+  headerRow() {
     Row({ space: 10 }) {
       Column({ space: 2 }) {
         if (this.decoding) {
@@ -114,7 +120,33 @@ export struct HomeHeader {
     .width('100%')
     .padding({ left: 18, right: 18, top: this.topInset + 6, bottom: 10 })
     .alignItems(VerticalAlign.Center)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassThin())
+  }
+
+  build() {
+    if (this.reedSrcId.length > 0) {
+      // 长虹压纹：玻璃本身就是材质，不再叠 blur + material，否则压纹会被洗平。
+      Stack() {
+        LensGlass({
+          srcId: this.reedSrcId,
+          radius: 0,
+          mode: 'reed',
+          refreshKey: this.reedKey,
+          tint: '#33FFFFFF'
+        })
+          .width('100%')
+          .height('100%')
+        this.headerRow()
+      }
+      // 标题条高度写死：玻璃是 100% 高的子节点，让它参与尺寸计算会把整页撑满。
+      .width('100%')
+      .height(this.topInset + 62)
+    } else {
+      Stack() {
+        this.headerRow()
+      }
+      .width('100%')
+      .backgroundBlurStyle(GLASS_BLUR)
+      .systemMaterial(glassThin())
+    }
   }
 }
