@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
 import { FileEntry, FileListing, FileText, listDirectory, readTextFile, statPath } from '../orca/app/filesApi';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
-import { FILES_BACKDROP_ID, GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
 import { GlassChip } from './PageChips';
 import {
   breadcrumbSegments, classify, FILTER_ALL, FILTER_CODE, FILTER_DIRECTORY, FILTER_IMAGE, FILTER_TEXT,
@@ -382,19 +382,16 @@ export struct FilesPage {
           GlassChip({
             label: this.sortLabel('名称', SORT_NAME),
             active: this.sort === SORT_NAME,
-            glassSrcId: FILES_BACKDROP_ID,
             onTap: (): void => { this.toggleSort(SORT_NAME); }
           })
           GlassChip({
             label: this.sortLabel('时间', SORT_TIME),
             active: this.sort === SORT_TIME,
-            glassSrcId: FILES_BACKDROP_ID,
             onTap: (): void => { this.toggleSort(SORT_TIME); }
           })
           GlassChip({
             label: this.sortLabel('大小', SORT_SIZE),
             active: this.sort === SORT_SIZE,
-            glassSrcId: FILES_BACKDROP_ID,
             onTap: (): void => { this.toggleSort(SORT_SIZE); }
           })
           Text('·').fontSize(12).fontColor($r('app.color.faint'))

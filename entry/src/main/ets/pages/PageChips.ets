@@ -1,33 +1,13 @@
 /** Small glass chip shared by the sort/filter bars and settings segments. */
 import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../orca/ui/Chrome';
-import { LensGlass } from '../orca/ui/LensGlass';
 
 @ComponentV2
 export struct GlassChip {
   @Param label: string = '';
   @Param active: boolean = false;
-  /** 长虹压纹玻璃的取景源（玻璃下面那层的组件 id）；留空就还是 blur + material。 */
-  @Param glassSrcId: string = '';
-  /** 变了才重新抓图。 */
-  @Param glassKey: number = 0;
   @Event onTap: () => void = (): void => {};
 
   @Local pressed: boolean = false;
-
-  /** 长虹压纹玻璃当背景铺在胶囊底下；background(builder) 不参与排版，不会把胶囊撑开。 */
-  @Builder
-  reedUnderlay() {
-    LensGlass({
-      srcId: this.glassSrcId,
-      radius: 16,
-      mode: 'reed',
-      refreshKey: this.glassKey,
-      tint: '#1AFFFFFF'
-    })
-      .width('100%')
-      .height('100%')
-      .hitTestBehavior(HitTestMode.None)
-  }
 
   build() {
     Text(this.label)
@@ -39,9 +19,7 @@ export struct GlassChip {
       .borderRadius(16)
       .textAlign(TextAlign.Center)
       .backgroundColor(this.active ? $r('app.color.primary_action') : Color.Transparent)
-      // 铺了压纹玻璃就不再叠 blur，否则压纹会被洗平。
-      .backgroundBlurStyle(this.active || this.glassSrcId.length > 0 ? BlurStyle.NONE : GLASS_BLUR_THIN)
-      .background(this.glassSrcId.length > 0 && !this.active ? (): void => { this.reedUnderlay(); } : undefined)
+      .backgroundBlurStyle(this.active ? BlurStyle.NONE : GLASS_BLUR_THIN)
       .systemMaterial(glassThin())
       .border({
         width: this.active ? 0 : 1,
