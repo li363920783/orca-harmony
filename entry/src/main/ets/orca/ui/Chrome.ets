@@ -1,20 +1,21 @@
 import { uiMaterial } from '@kit.ArkUI';
 import { curves } from '@kit.ArkUI';
 
-/** Frosted surface shared by cards, bars and sheets; blur stays under the immersive material. */
-export function glassSurface(): uiMaterial.ImmersiveMaterial {
-  return new uiMaterial.ImmersiveMaterial({
-    style: uiMaterial.ImmersiveStyle.REGULAR,
-    interactive: true,
-    lightEffect: { color: '#66FFFFFF' }
-  });
+/**
+ * ponytail: 真机 HUAWEI Mate 90 Pro Max / HarmonyOS 7.0.0.115 实测日志里 23 条
+ * `W C03900/Ace: Material inactive: out of scope. Use component in navigation title bar or Tabbar.`
+ * —— systemMaterial 在这台机上只对「导航标题栏」和「Tabbar」生效，卡片/输入条/header/sheet/胶囊
+ * 全部空转成死代码。所以这里直接返回 undefined（`.systemMaterial(undefined)` 合法），只留
+ * backgroundBlurStyle 干活。签名和 175 个调用点都保留不动。
+ * 升级路径：等系统放宽 scope 后，把下面两个函数体换回 `new uiMaterial.ImmersiveMaterial({...})`
+ * 并把返回类型改回 `uiMaterial.ImmersiveMaterial`，只动这两处。
+ */
+export function glassSurface(): uiMaterial.ImmersiveMaterial | undefined {
+  return undefined;
 }
 
-export function glassThin(): uiMaterial.ImmersiveMaterial {
-  return new uiMaterial.ImmersiveMaterial({
-    style: uiMaterial.ImmersiveStyle.THIN,
-    interactive: true
-  });
+export function glassThin(): uiMaterial.ImmersiveMaterial | undefined {
+  return undefined;
 }
 
 export const GLASS_BLUR: BlurStyle = BlurStyle.COMPONENT_THICK;
