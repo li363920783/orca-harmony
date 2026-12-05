@@ -4,6 +4,9 @@ import { declareClientCapabilities } from './Capabilities';
 import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+import { relayCredentialHash } from '../protocol/relay';
+import type { PairingRelay, RelayCredential, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
+import { encodeBase64Url } from '../core/bytes';
 import {
   decodeTerminalStreamFrame,
   frameText,
@@ -411,6 +414,62 @@ export class ConnectResult {
   bots: BotsSnapshot = new BotsSnapshot();
 }
 
+/** One saved pairing link and what the last connect did with it; settings lists these. */
+export class LinkStatus {
+  /** Position in the saved-link list. */
+  index: number = 0;
+  label: string = '';
+  /** `direct` or `relay`. */
+  kind: string = '';
+  /** `connected`, `standby` (kept for failover, not dialed), `failed` or `pending`. */
+  state: string = '';
+  /** Why it failed, or what it is standing by for. */
+  detail: string = '';
+}
+
+class ProvisionRelayParams {
+  reqId: string = '';
+  newResumeTokenHash: string = '';
+}
+
+class GetEndpointsParams {
+  installReqId: string | undefined = undefined;
+  resumeConfirmReqId: string | undefined = undefined;
+}
+
+interface CredentialInstalledSource {
+  currentVersion?: number;
+  resumeExpiresAt?: number;
+}
+
+interface RelayEndpointSource {
+  cellUrl?: string;
+  directorUrl?: string;
+  assignmentEpoch?: number;
+}
+
+interface InstallStatusSource {
+  state?: string;
+  result?: CredentialInstalledSource;
+}
+
+interface ResumeConfirmationSource {
+  currentVersion?: number;
+  resumeExpiresAt?: number;
+}
+
+interface PairingEndpointsSource {
+  relay?: RelayEndpointSource | null;
+  installStatus?: InstallStatusSource;
+  resumeConfirmation?: ResumeConfirmationSource;
+}
+
+/** How one relay link is dialed: which cell, and with which credential. */
+interface RelayDial {
+  relay: PairingRelay;
+  credential: RelayCredential | undefined;
+}
+
 /** What one relayed server contributed: its bots plus the rows its status was folded from. */
 export class ServerSnapshot {
   bots: BotRow[] = [];
@@ -439,6 +498,23 @@ function labelOf(status: StatusResult): string {
   return name.length > 0 ? name : '这台电脑';
 }
 
+/** The offer's relay with the cell the desktop last reported for this host. */
+function relayAtCell(relay: PairingRelay, record: RelayResumeRecord): PairingRelay {
+  const out: PairingRelay = {
+    v: 1,
+    directorUrl: record.directorUrl.length > 0 ? record.directorUrl : relay.directorUrl,
+    cellUrl: record.cellUrl,
+    assignmentEpoch: record.assignmentEpoch,
+    relayHostId: relay.relayHostId,
+    inviteToken: relay.inviteToken,
+    e2eeFraming: 2
+  };
+  if (relay.inviteExpiresAt !== undefined) {
+    out.inviteExpiresAt = relay.inviteExpiresAt;
+  }
+  return out;
+}
+
 function randomBytes(length: number): Uint8Array {
   return cryptoFramework.createRandom().generateRandomSync(length).data;
 }
@@ -463,6 +539,9 @@ export class ConnectionService {
   private linking: boolean = false;
   /** Fired once when a live socket drops; the page owns the retry policy. */
   onDrop: (() => void) | undefined = undefined;
+  /** Relay resume credentials; the page hands its OfferStore in so a relay link outlives its invite. */
+  resumeStore: RelayResumeStore | undefined = undefined;
+  private statuses: LinkStatus[] = [];
   /** Streams that survive the drop re-read their fence and resubscribe when this fires. */
   private restoredListeners: Array<() => void> = [];
 
@@ -491,6 +570,11 @@ export class ConnectionService {
 
   isConnected(): boolean {
     return this.client !== undefined;
+  }
+
+  /** What the last connect did with each saved link, in saved-link order. */
+  linkStatuses(): LinkStatus[] {
+    return this.statuses;
   }
 
   /** Raw client for feature modules; pass the host when the page lives on another computer. */
@@ -546,7 +630,11 @@ export class ConnectionService {
     return out;
   }
 
-  /** One socket per paired link; the first link is the primary this page treats as `''`. */
+  /**
+   * One socket per paired computer. Direct links are dialed first, so a relay link to a computer this
+   * phone already reaches directly stays on standby and is only dialed once the direct link fails;
+   * a link that cannot connect is recorded and skipped instead of failing the whole fleet.
+   */
   async connect(links: string[]): Promise<ConnectResult> {
     const selfTest = runSelfTests();
     for (let i = 0; i < selfTest.lines.length; i++) {
@@ -560,73 +648,137 @@ export class ConnectionService {
     }
 
     this.close();
+    const statuses: LinkStatus[] = [];
+    for (let i = 0; i < links.length; i++) {
+      const status = new LinkStatus();
+      status.index = i;
+      status.label = '链接 ' + (i + 1);
+      status.state = 'pending';
+      statuses.push(status);
+    }
+    const order = this.dialOrder(links);
     const keys: string[] = [];
     let runtimeId = '';
     let endpoint = '';
-    for (let i = 0; i < links.length; i++) {
-      const offer = parsePairingInput(links[i]);
-      if (offer === null) {
-        throw new Error('不是有效的 v2 配对链接');
-      }
-      hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s relay=%{public}s',
-        offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
-        offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId,
-        offer.relay === undefined ? '-' : offer.relay.cellUrl);
-
-      // The key is only known after status.get, so the drop hook reads this box, not the key.
-      let key = '';
-      let dropped: (reason: string) => void = (reason: string): void => {};
-      const client = new OrcaRpcClient({
-        endpoint: offer.endpoint,
-        deviceToken: offer.deviceToken,
-        hostPublicKeyB64: offer.publicKeyB64,
-        randomBytes: randomBytes,
-        socket: new WsAdapter(),
-        relay: offer.relay,
-        onLog: (level: string, message: string): void => {
-          hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
-        },
-        onClosed: (reason: string): void => {
-          dropped(reason);
+    let firstError = '';
+    this.linking = true;
+    try {
+      for (let n = 0; n < order.length; n++) {
+        const i = order[n];
+        const status = statuses[i];
+        const offer = parsePairingInput(links[i]);
+        if (offer === null) {
+          status.state = 'failed';
+          status.detail = '不是有效的 v2 配对链接';
+          firstError = firstError.length > 0 ? firstError : status.detail;
+          hilog.error(DOMAIN, TAG, 'link %{public}d is not a v2 pairing offer', i);
+          continue;
         }
-      });
-      this.linking = true;
-      await client.connect();
-      // Advertise before any read: the host decides structured-session access from this list.
-      await declareClientCapabilities(client);
-      const status = await client.call<StatusResult>('status.get');
-      const hostRuntime = status.meta !== undefined ? status.meta.runtimeId : '';
-      // A second link to a computer already paired directly is the same desktop. The host would be
-      // routed as a relay server and reject itself, failing the whole connect; drop the duplicate.
-      if (i > 0 && (hostRuntime === runtimeId || keys.indexOf('runtime:' + hostRuntime) >= 0)) {
-        client.close();
-        hilog.info(DOMAIN, TAG, 'skip duplicate link to %{public}s', hostRuntime);
-        continue;
+        const relay = offer.relay;
+        status.kind = relay !== undefined ? 'relay' : 'direct';
+        status.label = relay !== undefined ? '中转 · ' + relay.relayHostId : offer.endpoint;
+        hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s relay=%{public}s',
+          offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
+          offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId,
+          relay === undefined ? '-' : relay.cellUrl);
+
+        // The relay link to a computer already paired directly is the failover path, not a second socket:
+        // dialing it while the direct link is up would only burn the one-shot invite.
+        const installation = offer.hostDescriptor !== undefined
+          ? textOf(offer.hostDescriptor.installationId) : '';
+        if (relay !== undefined && installation.length > 0 && this.connectedInstallation(installation)) {
+          status.state = 'standby';
+          status.detail = '已有直连；离开局域网后改走这条中转链接';
+          hilog.info(DOMAIN, TAG, 'relay link %{public}d on standby: %{public}s is already paired directly',
+            i, installation);
+          continue;
+        }
+
+        const dial = relay !== undefined ? await this.relayDialFor(relay) : undefined;
+        // The key is only known after status.get, so the drop hook reads this box, not the key.
+        let key = '';
+        let dropped: (reason: string) => void = (reason: string): void => {};
+        const client = new OrcaRpcClient({
+          endpoint: offer.endpoint,
+          deviceToken: offer.deviceToken,
+          hostPublicKeyB64: offer.publicKeyB64,
+          randomBytes: randomBytes,
+          socket: new WsAdapter(),
+          relay: dial !== undefined ? dial.relay : relay,
+          relayCredential: dial !== undefined ? dial.credential : undefined,
+          onLog: (level: string, message: string): void => {
+            hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
+          },
+          onClosed: (reason: string): void => {
+            dropped(reason);
+          }
+        });
+        try {
+          await client.connect();
+          // Advertise before any read: the host decides structured-session access from this list.
+          await declareClientCapabilities(client);
+          const reply = await client.call<StatusResult>('status.get');
+          const hostRuntime = reply.meta !== undefined ? reply.meta.runtimeId : '';
+          // A second live link to a computer already connected is the same desktop. The host would be
+          // routed as a relay server and reject itself; keep the first socket and leave this link on standby.
+          if (hostRuntime === runtimeId || keys.indexOf('runtime:' + hostRuntime) >= 0) {
+            client.close();
+            statuses[i].state = 'standby';
+            statuses[i].detail = '同一台电脑已由另一条链接连上';
+            hilog.info(DOMAIN, TAG, 'link %{public}d on standby: %{public}s is already connected',
+              i, hostRuntime);
+            continue;
+          }
+          key = keys.length === 0 ? '' : 'runtime:' + hostRuntime;
+          // The socket knows its own key, so a call naming it goes out local, never as a relay envelope.
+          client.ownHostKey = key;
+          const hostCaps = reply.result.capabilities !== undefined ? reply.result.capabilities : [];
+          const descriptor = reply.result.hostDescriptor;
+          this.installations.set(key, descriptor !== undefined ? textOf(descriptor.installationId) : '');
+          const label = labelOf(reply.result);
+          this.labels.set(key, label);
+          this.caps.set(key, hostCaps);
+          if (keys.length === 0) {
+            this.client = client;
+            runtimeId = hostRuntime;
+            endpoint = relay !== undefined ? relay.cellUrl : offer.endpoint;
+          } else {
+            this.hosts.set(key, client);
+          }
+          dropped = (reason: string): void => {
+            this.handleDrop(key, client, reason);
+          };
+          keys.push(key);
+          statuses[i].state = 'connected';
+          statuses[i].label = label;
+          statuses[i].detail = relay !== undefined ? '经 Orca Cloud 中转' : offer.endpoint;
+          hilog.info(DOMAIN, TAG, 'connected to %{public}s (%{public}s), %{public}d capabilities',
+            label, key.length > 0 ? key : 'primary', hostCaps.length);
+          if (dial !== undefined) {
+            await this.maintainRelayCredential(client, dial);
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : '连接失败';
+          client.close();
+          statuses[i].state = 'failed';
+          statuses[i].detail = message;
+          firstError = firstError.length > 0 ? firstError : message;
+          hilog.error(DOMAIN, TAG, 'link %{public}d (%{public}s) failed: %{public}s', i,
+            statuses[i].kind, message);
+          // A resume credential the relay refuses is dead (revoked, or an install that never committed);
+          // drop it so the next attempt presents the offer's invite instead.
+          if (dial !== undefined && dial.credential !== undefined && message.indexOf('4401') >= 0) {
+            await this.dropResume(dial.relay.relayHostId, 'relay refused the resume credential');
+          }
+        }
       }
-      key = i === 0 ? '' : 'runtime:' + hostRuntime;
-      // The socket knows its own key, so a call naming it goes out local, never as a relay envelope.
-      client.ownHostKey = key;
-      const hostCaps = status.result.capabilities !== undefined ? status.result.capabilities : [];
-      const descriptor = status.result.hostDescriptor;
-      this.installations.set(key, descriptor !== undefined ? textOf(descriptor.installationId) : '');
-      const label = labelOf(status.result);
-      this.labels.set(key, label);
-      this.caps.set(key, hostCaps);
-      if (i === 0) {
-        this.client = client;
-        runtimeId = hostRuntime;
-        endpoint = offer.endpoint;
-      } else {
-        this.hosts.set(key, client);
-      }
-      dropped = (reason: string): void => {
-        this.handleDrop(key, client, reason);
-      };
-      keys.push(key);
-      hilog.info(DOMAIN, TAG, 'connected to %{public}s (%{public}s), %{public}d capabilities',
-        label, key.length > 0 ? key : 'primary', hostCaps.length);
+    } finally {
+      this.linking = false;
     }
-    this.linking = false;
+    this.statuses = statuses;
+    if (keys.length === 0) {
+      throw new Error(firstError.length > 0 ? firstError : '没有可用的配对链接');
+    }
 
     // Merge every directly paired computer, then the primary's relayed servers it does not cover.
     const out = new ConnectResult();
@@ -686,6 +838,174 @@ export class ConnectionService {
     hilog.info(DOMAIN, TAG, 'refreshAll ok, %{public}d workspaces, %{public}d bots',
       out.rows.length, out.bots.bots.length);
     return out;
+  }
+
+  /** Direct links first (saved order kept), then relay links: a computer's relay link is its failover. */
+  private dialOrder(links: string[]): number[] {
+    const direct: number[] = [];
+    const relay: number[] = [];
+    for (let i = 0; i < links.length; i++) {
+      const offer = parsePairingInput(links[i]);
+      if (offer !== null && offer.relay !== undefined) {
+        relay.push(i);
+      } else {
+        direct.push(i);
+      }
+    }
+    return direct.concat(relay);
+  }
+
+  /** True when a computer with this store identity already has a live socket in this fleet. */
+  private connectedInstallation(installationId: string): boolean {
+    let found = false;
+    this.installations.forEach((value: string): void => {
+      if (value.length > 0 && value === installationId) {
+        found = true;
+      }
+    });
+    return found;
+  }
+
+  /**
+   * Which cell to dial and with which credential. A saved resume credential replaces the offer's
+   * one-shot invite, and carries the cell the desktop last reported (a host can move cells).
+   */
+  private async relayDialFor(relay: PairingRelay): Promise<RelayDial> {
+    const dial: RelayDial = { relay: relay, credential: undefined };
+    if (this.resumeStore === undefined) {
+      return dial;
+    }
+    let record: RelayResumeRecord | undefined = undefined;
+    try {
+      record = await this.resumeStore.loadResume(relay.relayHostId);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'relay resume credential unreadable: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+      return dial;
+    }
+    if (record === undefined) {
+      return dial;
+    }
+    if (record.expiresAt > 0 && record.expiresAt <= Date.now()) {
+      hilog.warn(DOMAIN, TAG, 'relay resume credential expired at %{public}d, using the invite',
+        record.expiresAt);
+      return dial;
+    }
+    if (record.cellUrl.length > 0) {
+      dial.relay = relayAtCell(relay, record);
+    }
+    const credential: RelayCredential = { kind: 'resume', token: record.token, version: record.version };
+    dial.credential = credential;
+    hilog.info(DOMAIN, TAG, 'relay link uses the saved resume credential (version %{public}d)',
+      record.version);
+    return dial;
+  }
+
+  /**
+   * Keeps the relay host's resume credential current on the socket that just authenticated. An invite
+   * socket installs one (`pairing.provisionRelay` + `pairing.getEndpoints`); a resume socket confirms
+   * it. Best effort: the link is already usable, so a failure is logged and left visible in the status.
+   */
+  private async maintainRelayCredential(client: OrcaRpcClient, dial: RelayDial): Promise<void> {
+    const store = this.resumeStore;
+    if (store === undefined) {
+      return;
+    }
+    const relay = dial.relay;
+    try {
+      if (dial.credential !== undefined) {
+        const params = new GetEndpointsParams();
+        params.resumeConfirmReqId = 'confirm-' + encodeBase64Url(randomBytes(16));
+        const reply = await client.call<PairingEndpointsSource>('pairing.getEndpoints', params);
+        const confirmed = reply.result.resumeConfirmation;
+        if (confirmed === undefined) {
+          hilog.warn(DOMAIN, TAG, 'relay resume confirmation missing for %{public}s', relay.relayHostId);
+          return;
+        }
+        const record: RelayResumeRecord = {
+          relayHostId: relay.relayHostId,
+          token: dial.credential.token,
+          version: confirmed.currentVersion === undefined ? dial.credential.version : confirmed.currentVersion,
+          expiresAt: confirmed.resumeExpiresAt === undefined ? 0 : confirmed.resumeExpiresAt,
+          reqId: params.resumeConfirmReqId,
+          cellUrl: relay.cellUrl,
+          directorUrl: relay.directorUrl,
+          assignmentEpoch: relay.assignmentEpoch
+        };
+        await store.saveResume(record);
+        hilog.info(DOMAIN, TAG, 'relay resume credential confirmed, version %{public}d expires %{public}d',
+          record.version, record.expiresAt);
+        return;
+      }
+      // An invite is one-shot, so install a resume credential before this socket goes away.
+      const token = encodeBase64Url(randomBytes(32));
+      const reqId = 'install-' + encodeBase64Url(randomBytes(16));
+      const pending: RelayResumeRecord = {
+        relayHostId: relay.relayHostId,
+        token: token,
+        version: 0,
+        expiresAt: 0,
+        reqId: reqId,
+        cellUrl: relay.cellUrl,
+        directorUrl: relay.directorUrl,
+        assignmentEpoch: relay.assignmentEpoch
+      };
+      // Written before the install: a lost reply must not leave the relay holding a token this phone forgot.
+      await store.saveResume(pending);
+      const provision = new ProvisionRelayParams();
+      provision.reqId = reqId;
+      provision.newResumeTokenHash = relayCredentialHash(token);
+      const installed = await client.call<CredentialInstalledSource>('pairing.provisionRelay', provision);
+      const statusParams = new GetEndpointsParams();
+      statusParams.installReqId = reqId;
+      const endpoints = await client.call<PairingEndpointsSource>('pairing.getEndpoints', statusParams);
+      const installStatus = endpoints.result.installStatus;
+      if (installStatus === undefined || installStatus.state !== 'committed') {
+        hilog.warn(DOMAIN, TAG, 'relay credential install for %{public}s is not committed yet',
+          relay.relayHostId);
+        return;
+      }
+      const committed: RelayResumeRecord = {
+        relayHostId: relay.relayHostId,
+        token: token,
+        version: installed.result.currentVersion === undefined ? 0 : installed.result.currentVersion,
+        expiresAt: installed.result.resumeExpiresAt === undefined ? 0 : installed.result.resumeExpiresAt,
+        reqId: reqId,
+        cellUrl: relay.cellUrl,
+        directorUrl: relay.directorUrl,
+        assignmentEpoch: relay.assignmentEpoch
+      };
+      const endpoint = endpoints.result.relay;
+      if (endpoint !== undefined && endpoint !== null) {
+        if (endpoint.cellUrl !== undefined) {
+          committed.cellUrl = endpoint.cellUrl;
+        }
+        if (endpoint.directorUrl !== undefined) {
+          committed.directorUrl = endpoint.directorUrl;
+        }
+        if (endpoint.assignmentEpoch !== undefined) {
+          committed.assignmentEpoch = endpoint.assignmentEpoch;
+        }
+      }
+      await store.saveResume(committed);
+      hilog.info(DOMAIN, TAG, 'relay resume credential installed, version %{public}d expires %{public}d',
+        committed.version, committed.expiresAt);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'relay credential maintenance failed for %{public}s: %{public}s',
+        relay.relayHostId, err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  private async dropResume(relayHostId: string, why: string): Promise<void> {
+    if (this.resumeStore === undefined) {
+      return;
+    }
+    try {
+      await this.resumeStore.removeResume(relayHostId);
+      hilog.warn(DOMAIN, TAG, 'dropped the resume credential for %{public}s: %{public}s', relayHostId, why);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'could not drop the resume credential for %{public}s', relayHostId);
+    }
   }
 
   /** A computer's display name; a missing entry still reads as the primary. */
@@ -1053,6 +1373,7 @@ export class ConnectionService {
     this.installations.clear();
     this.relayLabels.clear();
     this.caps.clear();
+    this.statuses = [];
     this.linking = false;
   }
 

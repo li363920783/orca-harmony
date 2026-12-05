@@ -4,8 +4,13 @@
 // @ohos.net.webSocket adapter, the Node harness supplies a WebSocket adapter.
 
 import { E2EESession, E2EReadyLike, parseReady, RandomSource } from './e2ee'
-import { buildRelayAuth, relayConnectWebSocketUrl, relayHelloRefusal } from './relay'
-import type { PairingRelay } from './relay'
+import {
+  buildRelayAuth,
+  parseRelayHello,
+  relayConnectWebSocketUrl,
+  relayHelloRefusal
+} from './relay'
+import type { PairingRelay, RelayCredential } from './relay'
 
 export interface OrcaSocket {
   connect(url: string): Promise<void>
@@ -82,6 +87,8 @@ export interface OrcaRpcClientOptions {
   onClosed?: (reason: string) => void
   /** A `--relay` offer: dial the relay cell instead of `endpoint`, then the same E2EE handshake. */
   relay?: PairingRelay
+  /** The credential relay-auth presents; the offer's invite when omitted. */
+  relayCredential?: RelayCredential
 }
 
 /** A host that stops answering must surface as an error so the page can retry. */
@@ -95,6 +102,10 @@ export class OrcaRpcClient {
   private readonly socket: OrcaSocket
   private readonly deviceToken: string
   private readonly relay: PairingRelay | undefined
+  private readonly relayCredential: RelayCredential
+  /** The relay's version of the resume credential it accepted; 0 for an invite or a refusal. */
+  private acceptedVersion: number = 0
+  private resumeExpiresAt: number = 0
   private readonly onLog: (level: string, message: string) => void
   private state: string = 'idle'
   private requestCounter: number = 0
@@ -116,6 +127,9 @@ export class OrcaRpcClient {
 
   constructor(options: OrcaRpcClientOptions) {
     this.relay = options.relay
+    this.relayCredential = options.relayCredential !== undefined
+      ? options.relayCredential
+      : { kind: 'invite', token: this.relay !== undefined ? this.relay.inviteToken : '', version: 0 }
     this.endpointUrl = this.relay !== undefined
       ? relayConnectWebSocketUrl(this.relay.cellUrl, this.relay.relayHostId)
       : options.endpoint
@@ -141,6 +155,16 @@ export class OrcaRpcClient {
 
   get transcriptHashBase64(): string {
     return this.session.isReady ? this.session.transcriptHashB64 : ''
+  }
+
+  /** The version the relay numbered the accepted resume credential with; 0 when it was an invite. */
+  get relayAcceptedVersion(): number {
+    return this.acceptedVersion
+  }
+
+  /** The relay's own expiry for the accepted resume credential, epoch ms; 0 when unknown. */
+  get relayResumeExpiresAt(): number {
+    return this.resumeExpiresAt
   }
 
   connect(): Promise<void> {
@@ -295,8 +319,8 @@ export class OrcaRpcClient {
     if (this.relay !== undefined) {
       // The cell answers relay-auth with a plaintext relay-hello before it forwards anything.
       this.state = 'awaiting-relay-hello'
-      this.log('info', 'relay cell open, sending invite credential')
-      this.socket.send(buildRelayAuth(this.relay.inviteToken)).catch((error: Error) => {
+      this.log('info', 'relay cell open, sending ' + this.relayCredential.kind + ' credential')
+      this.socket.send(buildRelayAuth(this.relayCredential.token)).catch((error: Error) => {
         this.failAll(error)
       })
       return
@@ -308,15 +332,24 @@ export class OrcaRpcClient {
     })
   }
 
-  /** Relay only: the cell accepted the invite, so the ordinary E2EE handshake starts. */
+  /** Relay only: the cell accepted the credential, so the ordinary E2EE handshake starts. */
   private handleRelayHello(raw: string): void {
-    const refusal = relayHelloRefusal(raw)
+    const hello = parseRelayHello(raw)
+    if (hello === null) {
+      this.failAll(new Error('invalid relay hello'))
+      return
+    }
+    const refusal = relayHelloRefusal(hello, this.relayCredential)
     if (refusal.length > 0) {
       this.failAll(new Error(refusal))
       return
     }
+    this.acceptedVersion = hello.acceptedCredentialVersion
+    this.resumeExpiresAt = hello.resumeExpiresAt
     this.state = 'awaiting-ready'
-    this.log('info', 'relay cell accepted the invite, sending e2ee_hello')
+    this.log('info', 'relay cell accepted the ' + this.relayCredential.kind + ' credential' +
+      (hello.acceptedCredentialVersion > 0 ? ' (version ' + hello.acceptedCredentialVersion + ')' : '') +
+      ', sending e2ee_hello')
     this.socket.send(JSON.stringify(this.session.hello)).catch((error: Error) => {
       this.failAll(error)
     })

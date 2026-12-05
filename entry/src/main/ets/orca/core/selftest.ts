@@ -8,6 +8,8 @@ import {
 } from './bytes'
 import { boxSharedKey, secretboxOpen, secretboxSeal, x25519 } from './nacl'
 import { hkdfSha256, sha256 } from './sha256'
+import { parseRelayHello, relayCredentialHash, relayHelloRefusal } from '../protocol/relay'
+import type { RelayCredential } from '../protocol/relay'
 
 export interface SelfTestResult {
   ok: boolean
@@ -69,6 +71,33 @@ export function runSelfTests(): SelfTestResult {
     const okm = hkdfSha256(ikm, salt, info, 42)
     return bytesToHex(okm) ===
       '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865'
+  }) && ok
+
+  // The relay stores sha256(credential text) as base64url; a wrong hash installs a credential nobody can use.
+  ok = check(lines, 'relay credential hash (sha256 of the token text, base64url)', () => {
+    return relayCredentialHash('abc') === 'ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0'
+  }) && ok
+
+  ok = check(lines, 'relay hello: invite accepted, resume version checked, refusal reported', () => {
+    const invite: RelayCredential = { kind: 'invite', token: 'x', version: 0 }
+    const resume: RelayCredential = { kind: 'resume', token: 'y', version: 3 }
+    const accepted = parseRelayHello('{"type":"relay-hello","ok":true,"credentialKind":"invite",' +
+      '"leaseExpiresAt":1}')
+    const resumed = parseRelayHello('{"type":"relay-hello","ok":true,"credentialKind":"resume",' +
+      '"leaseExpiresAt":1,"acceptedCredentialVersion":3,"acceptedAs":"current","resumeExpiresAt":2}')
+    const refused = parseRelayHello('{"type":"relay-hello","ok":false,"code":4401}')
+    const stale = parseRelayHello('{"type":"relay-hello","ok":true,"credentialKind":"resume",' +
+      '"leaseExpiresAt":1,"acceptedCredentialVersion":4,"acceptedAs":"current","resumeExpiresAt":2}')
+    if (accepted === null || resumed === null || refused === null || stale === null) {
+      return false
+    }
+    return parseRelayHello('{"type":"relay-moved"}') === null &&
+      relayHelloRefusal(accepted, invite) === '' &&
+      relayHelloRefusal(accepted, resume).indexOf('resolved as invite') >= 0 &&
+      relayHelloRefusal(resumed, resume) === '' &&
+      resumed.acceptedCredentialVersion === 3 && resumed.resumeExpiresAt === 2 &&
+      relayHelloRefusal(stale, resume).indexOf('version mismatch') >= 0 &&
+      relayHelloRefusal(refused, invite) === 'relay refused the invite credential: 4401'
   }) && ok
 
   return { ok: ok, lines: lines }

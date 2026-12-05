@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import type { RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaOffer';
@@ -8,12 +9,14 @@ const PREFS_NAME: string = 'orca_native';
 const OFFER_KEY: string = 'pairing_offer';
 /** Every paired computer, in pairing order; the first one is the primary connection. */
 const OFFERS_KEY: string = 'pairing_offers';
+/** One relay resume credential per relay host, so a relay link survives an expired invite. */
+const RESUME_KEY: string = 'relay_resume';
 
 /**
  * Persists the raw pairing link (it carries the device token) in preferences.
  * Phase 1 only; HUKS-wrapped storage is the next step.
  */
-export class OfferStore {
+export class OfferStore implements RelayResumeStore {
   private prefs: preferences.Preferences | undefined = undefined;
   private readonly context: common.UIAbilityContext;
 
@@ -75,6 +78,66 @@ export class OfferStore {
       await p.flush();
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'clear failed: %{public}s', JSON.stringify(err));
+    }
+  }
+
+  /** The resume credential saved for one relay host, or undefined when this phone has none. */
+  async loadResume(relayHostId: string): Promise<RelayResumeRecord | undefined> {
+    const all = await this.loadRelayResumes();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].relayHostId === relayHostId) {
+        return all[i];
+      }
+    }
+    return undefined;
+  }
+
+  /** Replaces this relay host's record and leaves every other host's alone. */
+  async saveResume(record: RelayResumeRecord): Promise<void> {
+    const kept: RelayResumeRecord[] = [];
+    const all = await this.loadRelayResumes();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].relayHostId !== record.relayHostId) {
+        kept.push(all[i]);
+      }
+    }
+    kept.push(record);
+    const p = await this.open();
+    await p.put(RESUME_KEY, JSON.stringify(kept));
+    await p.flush();
+  }
+
+  async removeResume(relayHostId: string): Promise<void> {
+    const kept: RelayResumeRecord[] = [];
+    const all = await this.loadRelayResumes();
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].relayHostId !== relayHostId) {
+        kept.push(all[i]);
+      }
+    }
+    const p = await this.open();
+    await p.put(RESUME_KEY, JSON.stringify(kept));
+    await p.flush();
+  }
+
+  private async loadRelayResumes(): Promise<RelayResumeRecord[]> {
+    try {
+      const p = await this.open();
+      const raw = await p.get(RESUME_KEY, '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed = JSON.parse(raw) as RelayResumeRecord[];
+      const out: RelayResumeRecord[] = [];
+      for (let i = 0; i < parsed.length; i++) {
+        if (typeof parsed[i].relayHostId === 'string' && typeof parsed[i].token === 'string') {
+          out.push(parsed[i]);
+        }
+      }
+      return out;
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'loadRelayResumes failed: %{public}s', JSON.stringify(err));
+      return [];
     }
   }
 }

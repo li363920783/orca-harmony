@@ -174,6 +174,11 @@ export function decodeCanonicalBase64(value: string): Uint8Array | null {
   }
 }
 
+/** base64url without padding; the relay credential fields use this alphabet. */
+export function encodeBase64Url(bytes: Uint8Array): string {
+  return encodeBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
 /** base64url (unpadded) decode; the pairing offer code uses this alphabet. */
 export function decodeBase64Url(value: string): Uint8Array {
   let normalized = value.replace(/-/g, '+').replace(/_/g, '/')

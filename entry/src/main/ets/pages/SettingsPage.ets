@@ -5,6 +5,7 @@ import { IconButton } from '../orca/ui/HomeHeader';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GlassChip } from './PageChips';
+import { LinkStatus } from '../orca/app/ConnectionService';
 import {
   applyAppearanceMode, AppearancePrefs, appearanceStore, FONT_LARGE, FONT_NORMAL, FONT_SMALL, fontLabel,
   loadAppearance, MODE_DARK, MODE_LIGHT, MODE_SYSTEM, modeLabel, persistAppearance, scaled
@@ -24,7 +25,10 @@ export struct SettingsPage {
   @Param computers: string[] = [];
   /** Automation rows on this host; the entry stays hidden while it is 0. */
   @Param automationCount: number = 0;
+  /** Every saved pairing link and what the last connect did with it. */
+  @Param links: LinkStatus[] = [];
   @Event onAddLink: (link: string) => void = (link: string): void => {};
+  @Event onRemoveLink: (index: number) => void = (index: number): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onReconnect: () => void = (): void => {};
   @Event onDisconnectKeep: () => void = (): void => {};
@@ -91,6 +95,32 @@ export struct SettingsPage {
   private setNotifyTasksDone(on: boolean): void {
     this.prefs.notifyTasksDone = on;
     persistAppearance(this.context());
+  }
+
+  private linkStateText(link: LinkStatus): string {
+    if (link.state === 'connected') {
+      return '已连接';
+    }
+    if (link.state === 'standby') {
+      return '待命';
+    }
+    if (link.state === 'failed') {
+      return '连接失败';
+    }
+    if (link.state === 'pending') {
+      return '连接中';
+    }
+    return '未连接';
+  }
+
+  private linkStateColor(link: LinkStatus): ResourceColor {
+    if (link.state === 'connected') {
+      return $r('app.color.running');
+    }
+    if (link.state === 'failed') {
+      return $r('app.color.danger');
+    }
+    return $r('app.color.faint');
   }
 
   private fs(base: number): number {
@@ -263,6 +293,61 @@ export struct SettingsPage {
             .border({ width: 1, color: $r('app.color.card_border') })
             .borderRadius(18)
             .onClick((): void => { this.onDisconnectKeep(); })
+
+          // 已保存的链接：每条一个删除入口
+          Column({ space: 10 }) {
+            this.cardTitle('已保存的链接')
+            if (this.links.length === 0) {
+              Text('还没有保存任何配对链接。')
+                .fontSize(this.fs(12))
+                .fontColor($r('app.color.faint'))
+                .width('100%')
+            }
+            ForEach(this.links, (link: LinkStatus): void => {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Row({ space: 6 }) {
+                    Circle({ width: 7, height: 7 })
+                      .fill(this.linkStateColor(link))
+                    Text(link.label)
+                      .fontSize(this.fs(13))
+                      .fontColor($r('app.color.ink_soft'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                  Text(this.linkStateText(link) +
+                    (link.kind.length > 0 ? ' · ' + (link.kind === 'relay' ? '中转' : '直连') : '') +
+                    (link.detail.length > 0 ? ' · ' + link.detail : ''))
+                    .fontSize(this.fs(10))
+                    .fontColor(link.state === 'failed' ? $r('app.color.danger') : $r('app.color.faint'))
+                    .width('100%')
+                    .maxLines(3)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Button('删除这条链接')
+                  .height(32)
+                  .fontSize(11)
+                  .fontColor($r('app.color.danger'))
+                  .backgroundColor(Color.Transparent)
+                  .border({ width: 1, color: $r('app.color.danger') })
+                  .borderRadius(12)
+                  .onClick((): void => { this.onRemoveLink(link.index); })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+            }, (link: LinkStatus): string => 'link|' + link.index + '|' + link.state + '|' + link.detail)
+          }
+          .width('100%')
+          .padding(18)
+          .borderRadius(22)
+          .backgroundBlurStyle(GLASS_BLUR)
+          .systemMaterial(glassSurface())
+          .border({ width: 1, color: $r('app.color.card_border') })
 
           // 再连一台电脑
           Column({ space: 10 }) {

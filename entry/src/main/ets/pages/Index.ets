@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
-import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
+import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab } from '../orca/app/WorkspaceModels';
 import { openBotChat } from '../orca/app/botApi';
 import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
@@ -103,6 +103,8 @@ struct Index {
   @Local repoIndex: number = 0;
   @Local creating: boolean = false;
 
+  /** What the last connect did with each saved link; settings lists and deletes from this. */
+  @Local linkStates: LinkStatus[] = [];
   @Local selected: WorkspaceRow = new WorkspaceRow();
   @Local selectedBot: BotRow = new BotRow();
   /** Which bot sub-page `bot-page` shows: identity | permissions | who-can-ask | … */
@@ -137,6 +139,7 @@ struct Index {
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.store = new OfferStore(ctx);
+    this.service.resumeStore = this.store;
     this.service.onDrop = (): void => { this.handleDrop(); };
     this.restore();
   }
@@ -180,6 +183,7 @@ struct Index {
       this.status = STATUS_CONNECTING;
       try {
         const result: ConnectResult = await this.service.connect(links);
+        this.linkStates = this.service.linkStatuses();
         this.applyResult(result);
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
@@ -194,6 +198,7 @@ struct Index {
         return;
       } catch (err) {
         lastError = err instanceof Error ? err.message : '连接失败';
+        this.linkStates = this.service.linkStatuses();
         hilog.error(DOMAIN, TAG, 'connect attempt %{public}d failed: %{public}s', attempt + 1, lastError);
         this.errorText = hostErrorText(err);
       }
@@ -345,6 +350,38 @@ struct Index {
     if (this.store !== undefined) {
       await this.store.saveAll(next);
     }
+    await this.connectWithRetry(next);
+  }
+
+  /** Settings' per-link delete: drops exactly this saved link, then reconnects with the rest. */
+  private async removeLink(index: number): Promise<void> {
+    if (index < 0 || index >= this.savedLinks.length) {
+      return;
+    }
+    const next: string[] = this.savedLinks.slice();
+    next.splice(index, 1);
+    this.savedLinks = next;
+    this.input = next.length > 0 ? next[0] : '';
+    if (this.store !== undefined) {
+      await this.store.saveAll(next);
+    }
+    hilog.info(DOMAIN, TAG, 'removed saved link %{public}d, %{public}d left', index, next.length);
+    if (next.length === 0) {
+      this.wantConnection = false;
+      stopNotifications(this.service);
+      this.service.close();
+      this.linkStates = [];
+      this.rows = [];
+      this.bots = [];
+      this.repos = [];
+      this.runtimeId = '';
+      this.endpoint = '';
+      this.errorText = '';
+      this.retryNote = '';
+      this.status = STATUS_IDLE;
+      return;
+    }
+    this.wantConnection = true;
     await this.connectWithRetry(next);
   }
 
@@ -853,8 +890,10 @@ struct Index {
             workspaceCount: this.rows.length,
             botCount: this.bots.length,
             computers: this.computerLabels(),
+            links: this.linkStates,
             automationCount: this.automationCount,
             onAddLink: (link: string): void => { this.addHostLink(link); },
+            onRemoveLink: (index: number): void => { this.removeLink(index); },
             onReconnect: (): void => { this.retryNow(); },
             onDisconnectKeep: (): void => { this.disconnect(false); },
             onChangeLink: (): void => { this.disconnect(true); },
