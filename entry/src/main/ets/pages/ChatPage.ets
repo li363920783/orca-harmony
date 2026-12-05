@@ -1,6 +1,8 @@
 import { curves, KeyboardAvoidMode, LengthMetrics } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, isNotConnectedError, SessionTab } from '../orca/app/ConnectionService';
+import { readCachedSnapshot, writeCachedSnapshot } from '../orca/app/chatSnapshotCache';
 import {
   ChatFrame, ChatMessageView, ModelChoice, readModelCatalog, readModelOptions,
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
@@ -342,6 +344,8 @@ export struct ChatPage {
 
   private async load(): Promise<void> {
     this.loading = true;
+    // Before any connectivity check: an offline phone must still show the last snapshot.
+    this.paintCache();
     if (!this.service.isConnected()) {
       this.disconnected = true;
       this.errorText = '连接中断，正在重连…';
@@ -360,6 +364,35 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.settleSkeleton();
+  }
+
+  /** Paint the last snapshot read for this session, so the page opens with content instead of a skeleton. */
+  private paintCache(): void {
+    if (this.session.sessionId.length === 0) {
+      return;
+    }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const cached = readCachedSnapshot(context, this.executionHost, this.session.sessionId);
+      if (cached === null) {
+        return;
+      }
+      this.applySnapshot(cached, this.isStructured());
+      this.statusText = '正在同步最新内容…';
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'chat cache paint failed: %{public}s', hostErrorText(err));
+    }
+  }
+
+  private saveCache(snapshot: ChatSnapshot): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined || this.session.sessionId.length === 0) {
+      return;
+    }
+    writeCachedSnapshot(context, this.executionHost, this.session.sessionId, snapshot);
   }
 
   private async refresh(): Promise<void> {
@@ -849,34 +882,8 @@ export struct ChatPage {
       const snapshot: ChatSnapshot = await this.service.readChat(
         this.session.agent, this.session.sessionId, this.session.transcriptPath, structured,
         this.executionHost);
-      if (structured) {
-        this.fence = snapshot.fence;
-        this.itemOrder = [];
-        this.items = new Map();
-        for (let i = 0; i < snapshot.items.length; i++) {
-          this.upsertItem(snapshot.items[i]);
-        }
-        this.rebuildMessages();
-        this.absorbEchoes(this.messages);
-        this.statusText = '';
-        this.scrollToBottom();
-        return;
-      }
-      const lines: ChatLine[] = snapshot.lines;
-      const rows: ChatMessageView[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const view = new ChatMessageView();
-        view.id = 'history-' + i;
-        view.role = lines[i].role;
-        view.text = lines[i].text;
-        rows.push(view);
-      }
-      this.messages = rows;
-      this.absorbEchoes(rows);
-      this.statusText = rows.length > 0
-        ? (snapshot.hasMore ? '仅显示最近 ' + rows.length + ' 条' : '')
-        : '';
-      this.scrollToBottom();
+      this.applySnapshot(snapshot, structured);
+      this.saveCache(snapshot);
     } catch (err) {
       if (isNotConnectedError(err)) {
         // No socket can carry this read (a relayed server rides the primary one): not a bad
@@ -888,7 +895,41 @@ export struct ChatPage {
         this.errorText = '读取会话失败：' + hostErrorText(err);
       }
       hilog.error(DOMAIN, TAG, 'nativeChat.readSession failed');
+      // A cached copy already on screen stays; the banner above it carries the reason.
+      this.statusText = '';
     }
+  }
+
+  /** Puts a snapshot on screen; shared by the cached copy and the fresh read. */
+  private applySnapshot(snapshot: ChatSnapshot, structured: boolean): void {
+    if (structured) {
+      this.fence = snapshot.fence;
+      this.itemOrder = [];
+      this.items = new Map();
+      for (let i = 0; i < snapshot.items.length; i++) {
+        this.upsertItem(snapshot.items[i]);
+      }
+      this.rebuildMessages();
+      this.absorbEchoes(this.messages);
+      this.statusText = '';
+      this.scrollToBottom();
+      return;
+    }
+    const lines: ChatLine[] = snapshot.lines;
+    const rows: ChatMessageView[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const view = new ChatMessageView();
+      view.id = 'history-' + i;
+      view.role = lines[i].role;
+      view.text = lines[i].text;
+      rows.push(view);
+    }
+    this.messages = rows;
+    this.absorbEchoes(rows);
+    this.statusText = rows.length > 0
+      ? (snapshot.hasMore ? '仅显示最近 ' + rows.length + ' 条' : '')
+      : '';
+    this.scrollToBottom();
   }
 
   private subscribe(): void {
