@@ -32,11 +32,27 @@ export class WsAdapter implements OrcaSocket {
     });
   }
 
+  /**
+   * The v2 AEAD nonce carries a strict per-direction counter, so the desktop can only open
+   * frame N+1 after frame N. Issuing several sends in one tick let the native socket reorder
+   * them; one swapped pair then desynced the counter for the rest of the socket and the
+   * desktop closed with 4003. Chain the writes so the wire order is the seal order.
+   */
+  private tail: Promise<void> = Promise.resolve()
+
   send(data: string): Promise<void> {
+    const next: Promise<void> = this.tail.then((): Promise<void> => this.write(data))
+    this.tail = next.then((): void => {}, (): void => {})
+    return next
+  }
+
+  private write(data: string): Promise<void> {
     return this.ws.send(data).then((ok: boolean): void => {
       if (!ok) {
         throw new Error('websocket send failed');
       }
+    }, (err: BusinessError): void => {
+      throw new Error('websocket send rejected: ' + err.code + ' ' + err.message);
     });
   }
 

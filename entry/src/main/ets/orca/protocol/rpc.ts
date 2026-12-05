@@ -167,6 +167,7 @@ export class OrcaRpcClient {
     this.log('info', 'rpc ' + method + ' host=' + hostText)
     const request = this.buildRequest(id, method, params, executionHost)
     const sealed = this.session.sealText(JSON.stringify(request))
+    this.log('info', 'tx#' + this.session.sentCount + ' ' + method + ' len=' + sealed.length)
     const sent = this.socket.send(sealed)
     return new Promise<RpcCallResult<T>>((resolve, reject) => {
       this.pending.set(id, (envelope: RpcEnvelope) => {
@@ -190,6 +191,7 @@ export class OrcaRpcClient {
       sent.then(
         () => {},
         (error: Error) => {
+          this.log('error', 'tx#' + this.session.sentCount + ' ' + method + ' send failed: ' + error.message)
           this.clearTimer(id)
           this.pending.delete(id)
           this.pendingReject.delete(id)
@@ -227,7 +229,9 @@ export class OrcaRpcClient {
     this.log('info', 'rpc stream ' + method + ' host=' + hostText)
     const request = this.buildRequest(id, method, params, executionHost)
     this.streams.set(id, onFrame)
-    this.socket.send(this.session.sealText(JSON.stringify(request))).catch((error: Error) => {
+    const sealedStream = this.session.sealText(JSON.stringify(request))
+    this.log('info', 'tx#' + this.session.sentCount + ' stream ' + method + ' len=' + sealedStream.length)
+    this.socket.send(sealedStream).catch((error: Error) => {
       this.streams.delete(id)
       this.failAll(error)
     })
@@ -280,12 +284,14 @@ export class OrcaRpcClient {
   private handleMessage(data: string | ArrayBuffer): void {
     if (typeof data !== 'string') {
       if (this.state !== 'ready' || this.binaryHandler === undefined) {
-        this.log('warn', 'ignored a binary frame: no terminal stream is open')
+        this.log('warn', 'ignored a binary frame: no terminal stream is open (rx#' +
+          this.session.receivedCount + ')')
         return
       }
       const plaintext = this.session.openBinary(new Uint8Array(data))
       if (plaintext === null) {
-        this.log('warn', 'dropped a binary frame that failed to open')
+        this.log('warn', 'dropped a binary frame that failed to open (rx#' +
+          this.session.receivedCount + ')')
         return
       }
       this.binaryHandler(plaintext)
@@ -351,7 +357,8 @@ export class OrcaRpcClient {
   private handleSealedResponse(raw: string): void {
     const plaintext = this.session.openText(raw)
     if (plaintext === null) {
-      this.log('warn', 'dropped a frame that failed to open')
+      this.log('warn', 'dropped a frame that failed to open (rx#' + this.session.receivedCount +
+        ' len=' + raw.length + ')')
       return
     }
     let envelope: RpcEnvelope

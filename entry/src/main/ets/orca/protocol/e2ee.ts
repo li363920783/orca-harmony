@@ -269,6 +269,15 @@ export class E2EESession {
     return this.schedule !== null
   }
 
+  /** Frame counters, exposed so the transport can log what it sent and what it opened. */
+  get sentCount(): number {
+    return this.outboundCounter
+  }
+
+  get receivedCount(): number {
+    return this.inboundCounter
+  }
+
   get transcriptHashB64(): string {
     if (this.schedule === null) {
       throw new Error('E2EE v2 ready has not been accepted')
