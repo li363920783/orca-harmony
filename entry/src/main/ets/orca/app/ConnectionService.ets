@@ -19,6 +19,16 @@ import { runSelfTests } from '../core/selftest';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
+
+/**
+ * Prefix of every "no socket can carry this call" error. Pages match it to tell a dropped
+ * connection (retry when the socket is back) from a real read failure (show the error).
+ */
+export const NOT_CONNECTED_PREFIX: string = '未连接：';
+
+export function isNotConnectedError(err: Object): boolean {
+  return err instanceof Error && err.message.startsWith(NOT_CONNECTED_PREFIX);
+}
 const CLIENT_ID: string = 'orca-native';
 const VIEWPORT_COLS: number = 96;
 const VIEWPORT_ROWS: number = 40;
@@ -1028,10 +1038,10 @@ export class ConnectionService {
       if (this.client !== undefined) {
         return this.client;
       }
-      throw new Error('未连接：' + executionHost);
+      throw new Error(NOT_CONNECTED_PREFIX + executionHost);
     }
     if (this.client === undefined) {
-      throw new Error('未连接：' + 'no active session');
+      throw new Error(NOT_CONNECTED_PREFIX + 'no active session');
     }
     return this.client;
   }

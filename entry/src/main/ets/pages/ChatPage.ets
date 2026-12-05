@@ -1,6 +1,6 @@
 import { curves, KeyboardAvoidMode, LengthMetrics } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, SessionTab } from '../orca/app/ConnectionService';
+import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, isNotConnectedError, SessionTab } from '../orca/app/ConnectionService';
 import {
   ChatFrame, ChatMessageView, ModelChoice, readModelCatalog, readModelOptions,
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
@@ -102,6 +102,8 @@ export struct ChatPage {
   @Local pending: ChatMessageView[] = [];
   @Local statusText: string = '';
   @Local errorText: string = '';
+  /** The last read failed because no socket could carry it; the restore handler retries it. */
+  @Local disconnected: boolean = false;
   @Local sendError: string = '';
   @Local input: string = '';
   @Local sending: boolean = false;
@@ -236,6 +238,10 @@ export struct ChatPage {
     }
     hilog.info(DOMAIN, TAG, 'chat reconnected, refetching fence and resubscribing');
     this.toast('已重新连接，正在同步会话');
+    // A read that died with the socket (relayed servers have none of their own) is retried
+    // here instead of leaving the page on 「读取会话失败」 until the user taps 重新读取.
+    this.disconnected = false;
+    this.loadTabs();
     this.refresh();
   }
 
@@ -335,7 +341,8 @@ export struct ChatPage {
   private async load(): Promise<void> {
     this.loading = true;
     if (!this.service.isConnected()) {
-      this.errorText = '连接已断开，无法读取这个会话';
+      this.disconnected = true;
+      this.errorText = '连接中断，正在重连…';
       this.loading = false;
       this.settleSkeleton();
       return;
@@ -869,7 +876,15 @@ export struct ChatPage {
         : '';
       this.scrollToBottom();
     } catch (err) {
-      this.errorText = '读取会话失败：' + hostErrorText(err);
+      if (isNotConnectedError(err)) {
+        // No socket can carry this read (a relayed server rides the primary one): not a bad
+        // session, just a gap. handleRestored() retries once the connection is back.
+        this.disconnected = true;
+        this.errorText = '连接中断，正在重连…';
+      } else {
+        this.disconnected = false;
+        this.errorText = '读取会话失败：' + hostErrorText(err);
+      }
       hilog.error(DOMAIN, TAG, 'nativeChat.readSession failed');
     }
   }
@@ -1765,7 +1780,7 @@ export struct ChatPage {
       .backgroundColor($r('app.color.error_surface'))
       .border({ width: 1, color: $r('app.color.error_border') })
 
-      Text('读取会话失败')
+      Text(this.disconnected ? '连接中断' : '读取会话失败')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.ink'))
