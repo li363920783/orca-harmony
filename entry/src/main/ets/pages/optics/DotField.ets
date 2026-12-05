@@ -19,6 +19,15 @@ class FieldDot {
   y: number = 0;
   r: number = BASE_R;
   g: number = 0;
+  /** 每个点自己的静态半径与透明度系数；等距等大就是网格纸。 */
+  r0: number = BASE_R;
+  a0: number = 1;
+}
+
+/** 位置 → 0..1 的确定性伪随机，同一格每次重建都拿到同一个值。 */
+function hash(n: number): number {
+  const v: number = Math.sin(n * 12.9898) * 43758.5453;
+  return v - Math.floor(v);
 }
 
 @ComponentV2
@@ -82,11 +91,15 @@ export struct DotField {
     for (let j = 0; j < this.rows; j++) {
       for (let i = 0; i < this.cols; i++) {
         const dot = new FieldDot();
-        dot.ox = offsetX + i * gap;
-        dot.oy = offsetY + j * gap;
+        const seed: number = i * 57 + j * 131;
+        // 网格位置 ±1.5px、半径 1.0~2.6、透明度 0.35~1.0 各自抖开，点阵才不像方格纸。
+        dot.ox = offsetX + i * gap + (hash(seed) - 0.5) * 3;
+        dot.oy = offsetY + j * gap + (hash(seed + 7.31) - 0.5) * 3;
         dot.x = dot.ox;
         dot.y = dot.oy;
-        dot.r = BASE_R;
+        dot.r0 = 1.0 + hash(seed + 13.7) * 1.6;
+        dot.a0 = 0.35 + hash(seed + 29.3) * 0.65;
+        dot.r = dot.r0;
         dot.g = 0;
         this.dots.push(dot);
       }
@@ -142,10 +155,10 @@ export struct DotField {
       dot.y = this.interp(dot.y, targetY, LERP);
       dot.g = this.interp(dot.g, targetG, LERP);
 
-      const r = BASE_R + dot.g * 2.4;
+      const r = dot.r0 + dot.g * 2.4;
       const rgb = mixRgb(this.base, this.hot, dot.g);
       // 配对页底色是近白，点要 0.85 才看得见；铺满整页当面背景时降到 0.35，否则糊成噪声墙。
-      ctx.fillStyle = rgbaOf(rgb, this.alphaBase + dot.g * 0.15);
+      ctx.fillStyle = rgbaOf(rgb, this.alphaBase * dot.a0 + dot.g * 0.15);
       ctx.beginPath();
       ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
       ctx.fill();
