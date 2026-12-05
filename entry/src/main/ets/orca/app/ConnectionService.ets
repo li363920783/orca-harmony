@@ -602,6 +602,8 @@ export class ConnectionService {
         continue;
       }
       key = i === 0 ? '' : 'runtime:' + hostRuntime;
+      // The socket knows its own key, so a call naming it goes out local, never as a relay envelope.
+      client.ownHostKey = key;
       const hostCaps = status.result.capabilities !== undefined ? status.result.capabilities : [];
       const descriptor = status.result.hostDescriptor;
       this.installations.set(key, descriptor !== undefined ? textOf(descriptor.installationId) : '');

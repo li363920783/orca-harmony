@@ -102,6 +102,12 @@ export class OrcaRpcClient {
   private readonly onClosed: (reason: string) => void
   private closedNotified: boolean = false
   private handshakeTimer: number = -1
+  /**
+   * The host key this socket was paired under (`''` for the primary desktop). A call that
+   * names it is local to this socket, so it must not carry a relay envelope: a directly
+   * paired server rejects an `executionHost` pointing at itself.
+   */
+  ownHostKey: string = ''
 
   constructor(options: OrcaRpcClientOptions) {
     this.endpointUrl = options.endpoint
@@ -159,13 +165,14 @@ export class OrcaRpcClient {
       return Promise.reject(new Error('not connected: ' + this.state))
     }
     const id = 'rpc-' + (++this.requestCounter) + '-' + Date.now()
-    const relayed = executionHost !== undefined && executionHost.length > 0
+    const routed = this.envelopeHost(executionHost)
+    const relayed = routed !== undefined
     const budget = timeoutMs !== undefined && timeoutMs > 0
       ? timeoutMs
       : (relayed ? RELAY_TIMEOUT_MS : CALL_TIMEOUT_MS)
-    const hostText = relayed && executionHost !== undefined ? executionHost : 'local'
+    const hostText = routed !== undefined ? routed : 'local'
     this.log('info', 'rpc ' + method + ' host=' + hostText)
-    const request = this.buildRequest(id, method, params, executionHost)
+    const request = this.buildRequest(id, method, params, routed)
     const sealed = this.session.sealText(JSON.stringify(request))
     this.log('info', 'tx#' + this.session.sentCount + ' ' + method + ' len=' + sealed.length)
     const sent = this.socket.send(sealed)
@@ -201,6 +208,15 @@ export class OrcaRpcClient {
     })
   }
 
+  /** The envelope's routing host: empty for local, and never this socket's own key. */
+  private envelopeHost(executionHost?: string): string | undefined {
+    if (executionHost === undefined || executionHost.length === 0 ||
+      executionHost === this.ownHostKey) {
+      return undefined
+    }
+    return executionHost
+  }
+
   /** `executionHost` must sit at the request's top level; inside params it would be a server argument. */
   private buildRequest(id: string, method: string, params: Object | undefined,
     executionHost: string | undefined): OrcaRequest {
@@ -224,10 +240,10 @@ export class OrcaRpcClient {
       throw new Error('not connected: ' + this.state)
     }
     const id = 'stream-' + (++this.requestCounter) + '-' + Date.now()
-    const relayed = executionHost !== undefined && executionHost.length > 0
-    const hostText = relayed && executionHost !== undefined ? executionHost : 'local'
+    const routed = this.envelopeHost(executionHost)
+    const hostText = routed !== undefined ? routed : 'local'
     this.log('info', 'rpc stream ' + method + ' host=' + hostText)
-    const request = this.buildRequest(id, method, params, executionHost)
+    const request = this.buildRequest(id, method, params, routed)
     this.streams.set(id, onFrame)
     const sealedStream = this.session.sealText(JSON.stringify(request))
     this.log('info', 'tx#' + this.session.sentCount + ' stream ' + method + ' len=' + sealedStream.length)
