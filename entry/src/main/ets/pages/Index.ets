@@ -8,7 +8,7 @@ import { openBotChat } from '../orca/app/botApi';
 import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
-import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT } from '../orca/ui/Chrome';
+import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT, BACKDROP_ID } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
@@ -1388,14 +1388,20 @@ struct Index {
           .width('100%')
           .height('100%')
           .backgroundColor($r('app.color.canvas'))
-        OrcaBackdrop()
-        // 首页点阵：叠在底纹之上、卡片之下，跟着滚动起伏；透明度压到 0.25 只做气氛。
-        if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
-          DotField({ gap: 34, frameMs: 33, drift: this.drift, alphaBase: 0.25 })
-            .width('100%')
-            .height('100%')
-            .hitTestBehavior(HitTestMode.Transparent)
+        // 底纹和点阵合成一层，给透镜当「玻璃下面那层」抓。
+        Stack() {
+          OrcaBackdrop()
+          // 首页点阵：叠在底纹之上、卡片之下，跟着滚动起伏；透明度压到 0.25 只做气氛。
+          if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
+            DotField({ gap: 34, frameMs: 33, drift: this.drift, alphaBase: 0.25 })
+              .width('100%')
+              .height('100%')
+              .hitTestBehavior(HitTestMode.Transparent)
+          }
         }
+        .width('100%')
+        .height('100%')
+        .id(BACKDROP_ID)
         if (this.restoring) {
           LoadingProgress()
             .width(40)

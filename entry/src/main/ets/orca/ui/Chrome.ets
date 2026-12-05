@@ -23,6 +23,8 @@ export const SPRING: ICurve = curves.springMotion(0.5, 0.85);
 export const SPRING_SOFT: ICurve = curves.responsiveSpringMotion(0.3, 0.8);
 /** Every tappable surface dips to this scale on SPRING_SOFT; one value, one feel. */
 export const PRESS_SCALE: number = 0.97;
+/** 首页底纹层（渐变 + 点阵）的组件 id；透镜要抓「玻璃下面那层」时靠它定位。 */
+export const BACKDROP_ID: string = 'orca_backdrop';
 
 /** Deterministic grain: tiny translucent dots laid over the colour fields. */
 const GRAIN: number[][] = [

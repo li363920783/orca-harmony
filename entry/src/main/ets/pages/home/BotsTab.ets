@@ -5,6 +5,7 @@ import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { CountBadge } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { LensGlass } from '../../orca/ui/LensGlass';
 import { curves } from '@kit.ArkUI';
 import { BotReorderSheet } from '../bots/BotReorderSheet';
 
@@ -14,6 +15,8 @@ const TILT_SPRING: ICurve = curves.springMotion(0.4, 0.8);
 const TILT_MAX: number = 8;
 const TILT_RANGE: number = 64;
 const CARD_RADIUS: number = 18;
+/** 机器人列表的组件 id；悬浮按钮的透镜要抓它下面那一层列表内容。 */
+const BOTS_LIST_ID: string = 'bots_content';
 
 /** needs-you first, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
@@ -75,6 +78,9 @@ export struct BotsTab {
   private touchDownX: number = 0;
   private touchDownY: number = 0;
   @Local fabPressed: boolean = false;
+  /** 透镜重抓的触发计数；只在列表滚完之后 +1，避免滚动中逐帧抓图。 */
+  @Local lensKey: number = 0;
+  private lensTimer: number = -1;
   @Local showOrder: boolean = false;
   /** The computer whose order the sheet edits: the 排序 button in a group head, or the header filter icon. */
   @Local orderHostId: string = '';
@@ -85,6 +91,24 @@ export struct BotsTab {
   aboutToAppear(): void {
     setTimeout((): void => { this.appear = true; }, 80);
     setTimeout((): void => { this.fabIn = true; }, 220);
+  }
+
+  aboutToDisappear(): void {
+    if (this.lensTimer >= 0) {
+      clearTimeout(this.lensTimer);
+      this.lensTimer = -1;
+    }
+  }
+
+  /** 列表停下来之后再让透镜重抓一次；滚动过程中不碰 getSync。 */
+  private scheduleLens(): void {
+    if (this.lensTimer >= 0) {
+      clearTimeout(this.lensTimer);
+    }
+    this.lensTimer = setTimeout((): void => {
+      this.lensTimer = -1;
+      this.lensKey += 1;
+    }, 180);
   }
 
   /** Opens the order sheet for the computer a group of rows belongs to. */
@@ -212,6 +236,11 @@ export struct BotsTab {
   @Builder
   newButton() {
     Stack() {
+      // 真折射玻璃：把列表那一片抓下来，圆片边缘把卡片和字往外推，
+      // 红绿蓝三通道各偏一档，边缘就裂出彩边。
+      LensGlass({ srcId: BOTS_LIST_ID, radius: 28, mode: 'lens', refreshKey: this.lensKey, tint: '#1AFFFFFF' })
+        .width('100%')
+        .height('100%')
       SymbolGlyph($r('sys.symbol.plus'))
         .fontSize(24)
         .fontColor([$r('app.color.on_primary_action')])
@@ -219,9 +248,6 @@ export struct BotsTab {
     .width(56)
     .height(56)
     .borderRadius(28)
-    .backgroundColor($r('app.color.primary_action'))
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
-    .systemMaterial(glassThin())
     .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 7 })
     .scale({
       x: (this.fabPressed ? 0.92 : 1) * (this.fabIn ? 1 : 0.6),
@@ -260,8 +286,7 @@ export struct BotsTab {
   build() {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Column() {
-        HomeHeader({
-          topInset: this.topInset,
+        HomeHeader({          topInset: this.topInset,
           title: '机器人',
           subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
           refreshing: this.refreshing,
@@ -300,7 +325,10 @@ export struct BotsTab {
           .layoutWeight(1)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
-          .onScroll((offset: number): void => { this.onScrollY(offset); })
+          .onScroll((offset: number): void => {
+            this.onScrollY(offset);
+            this.scheduleLens();
+          })
           // 每张卡自带玻璃面和圆角，列表只留缝，不再套一层大玻璃。
           .padding({ left: 12, right: 12, bottom: 150 })
           .opacity(this.appear ? 1 : 0)
@@ -310,6 +338,7 @@ export struct BotsTab {
       }
       .width('100%')
       .height('100%')
+      .id(BOTS_LIST_ID)
 
       this.newButton()
     }

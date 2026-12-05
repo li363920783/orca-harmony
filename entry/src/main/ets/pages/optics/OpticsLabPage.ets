@@ -12,6 +12,7 @@ import { AppearancePrefs, appearanceStore, scaled } from '../AppearancePrefs';
 import { BezierNodeGraph, GraphEdgeSpec, GraphNodeSpec } from './BezierNodeGraph';
 import { ColorLoupe } from './ColorLoupe';
 import { DotField } from './DotField';
+import { LensGlass } from '../../orca/ui/LensGlass';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -20,6 +21,12 @@ const SRC_W: number = 180;
 const SRC_H: number = 130;
 const LOUPE_BOX_H: number = 320;
 const FIELD_H: number = 260;
+/** 斜纹图放大铺满整行，自己一套尺寸，别再拿 180px 的取色源硬拉。 */
+const REED_W: number = 720;
+const REED_H: number = 520;
+/** 透镜验收用的两层源图 id：一层给圆片透镜，一层给长虹压纹。 */
+const LENS_SRC: string = 'optics_lens_src';
+const REED_SRC: string = 'optics_reed_src';
 
 function node(id: string, label: string, color: string, radius: number, focus: boolean): GraphNodeSpec {
   const spec = new GraphNodeSpec();
@@ -44,15 +51,29 @@ export struct OpticsLabPage {
 
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local insets: WindowInsets = windowInsets();
+  /** 滚动停下后 +1，让玻璃重抓一次；否则截图里那块是滚动中途抓的旧内容。 */
+  @Local lensKey: number = 0;
+  private lensTimer: number = -1;
   @Local source: image.PixelMap | undefined = undefined;
+  /** 长虹压纹专用的斜纹测试图：横移会把斜纹推成波浪，平涂色块看不出来。 */
+  @Local reedSource: image.PixelMap | undefined = undefined;
 
   aboutToAppear(): void {
     this.buildSource();
+    this.buildReedSource();
   }
 
   aboutToDisappear(): void {
+    if (this.lensTimer >= 0) { clearTimeout(this.lensTimer); this.lensTimer = -1; }
     const pm = this.source;
     this.source = undefined;
+    const rp = this.reedSource;
+    this.reedSource = undefined;
+    if (rp !== undefined) {
+      rp.release().catch((err: Error): void => {
+        hilog.warn(DOMAIN, TAG, 'reed source release failed: %{public}s', err.message);
+      });
+    }
     if (pm !== undefined) {
       pm.release().catch((err: Error): void => {
         hilog.warn(DOMAIN, TAG, 'loupe source release failed: %{public}s', err.message);
@@ -104,6 +125,33 @@ export struct OpticsLabPage {
       .then((pm: image.PixelMap): void => { this.source = pm; })
       .catch((err: Error): void => {
         hilog.warn(DOMAIN, TAG, 'loupe source create failed: %{public}s', err.message);
+      });
+  }
+
+  /** 斜纹测试图：45° 粗条纹，任何横向位移都会立刻显形，屏摄能直接量出余弦。 */
+  private buildReedSource(): void {
+    const buf = new ArrayBuffer(REED_W * REED_H * 4);
+    const px = new Uint8Array(buf);
+    for (let y = 0; y < REED_H; y++) {
+      for (let x = 0; x < REED_W; x++) {
+        const off = (y * REED_W + x) * 4;
+        // 条宽 12px、方向 45°；深浅两色交替，边界是硬边。
+        const band: boolean = Math.floor((x + y) / 12) % 2 === 0;
+        px[off] = band ? 226 : 40;
+        px[off + 1] = band ? 120 : 60;
+        px[off + 2] = band ? 70 : 180;
+        px[off + 3] = 255;
+      }
+    }
+    image.createPixelMap(buf, {
+      size: { width: REED_W, height: REED_H },
+      srcPixelFormat: image.PixelMapFormat.BGRA_8888,
+      pixelFormat: image.PixelMapFormat.RGBA_8888,
+      editable: false
+    })
+      .then((pm: image.PixelMap): void => { this.reedSource = pm; })
+      .catch((err: Error): void => {
+        hilog.warn(DOMAIN, TAG, 'reed source create failed: %{public}s', err.message);
       });
   }
 
@@ -207,6 +255,55 @@ export struct OpticsLabPage {
           .border({ width: 1, color: $r('app.color.card_border') })
 
           Column({ space: 0 }) {
+            this.cardTitle('真折射玻璃', '圆片把底下的色块往外推，红绿蓝各偏一档，边缘裂出彩边；下面一条是 22vp 周期的长虹压纹')
+            if (this.source !== undefined) {
+              Column({ space: 8 }) {
+                Stack() {
+                  // 斜纹底图比平涂色块更能看出边缘被推开：斜线在圆边处会明显弯折并裂出彩边。
+                  Image(this.reedSource !== undefined ? this.reedSource : this.source)
+                    .objectFit(ImageFit.Cover)
+                    .width('100%')
+                    .height(200)
+                    .id(LENS_SRC)
+                  LensGlass({ srcId: LENS_SRC, radius: 66, mode: 'lens', refreshKey: this.lensKey })
+                    .width(132)
+                    .height(132)
+                }
+                .width('100%')
+                .height(200)
+                .borderRadius(14)
+                .clip(true)
+
+                Stack() {
+                  Image(this.reedSource !== undefined ? this.reedSource : this.source)
+                    .objectFit(ImageFit.Cover)
+                    .width('100%')
+                    .height(64)
+                    .id(REED_SRC)
+                  LensGlass({ srcId: REED_SRC, radius: 10, mode: 'reed', refreshKey: this.lensKey })
+                    .width('100%')
+                    .height('100%')
+                }
+                .width('100%')
+                .height(64)
+                .borderRadius(14)
+                .clip(true)
+              }
+              .width('100%')
+            } else {
+              Text('源图生成中…')
+                .fontSize(this.fs(12))
+                .fontColor($r('app.color.faint'))
+            }
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(BOT_CARD_RADIUS)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .border({ width: 1, color: $r('app.color.card_border') })
+
+          Column({ space: 0 }) {
             this.cardTitle('磁力微点向量场', '按住屏幕拖动，点阵按高斯衰减沿径向外推并放大提亮')
             DotField()
               .width('100%')
@@ -228,6 +325,10 @@ export struct OpticsLabPage {
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      .onScroll(() => {
+        if (this.lensTimer >= 0) { clearTimeout(this.lensTimer); }
+        this.lensTimer = setTimeout(() => { this.lensTimer = -1; this.lensKey += 1; }, 200);
+      })
     }
     .width('100%')
     .height('100%')
