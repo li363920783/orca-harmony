@@ -295,10 +295,25 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
 }
 
 /** Row subtitle: never fall back to the agent name, it reads as a summary it is not. */
+/** Bot previews are markdown; a one-line row wants the first line with the markers taken off. */
+function firstPlainLine(raw: string): string {
+  let line: string = '';
+  const trimmed: string = raw.trim();
+  for (let i = 0; i < trimmed.length; i++) {
+    const c: string = trimmed.charAt(i);
+    if (c === '\n' || c === '\r') {
+      break;
+    }
+    line += c;
+  }
+  line = line.replace(/^[#>\-*\s]+/, '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  return line.length > 80 ? line.substring(0, 80) + '…' : line;
+}
+
 /** The row's second line: the latest session excerpt, and only without one its persona. */
 export function botSubtitle(bot: BotRow): string {
   // A preview is the bot's last message: newlines would break the one-line row.
-  const latest = bot.preview.replace(/\s+/g, ' ').trim();
+  const latest = firstPlainLine(bot.preview);
   if (latest.length > 0) {
     return latest;
   }
