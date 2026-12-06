@@ -84,6 +84,15 @@ export interface RelayResumeStore {
   removeResume(relayHostId: string): Promise<void>
 }
 
+/**
+ * Which installation each relay link reaches, by `relayHostId`. The offer a relay link carries
+ * does not name its installation, so this is learned over the socket and kept for the next connect.
+ */
+export interface RelayInstallationStore {
+  loadRelayInstallation(relayHostId: string): Promise<string>
+  saveRelayInstallation(relayHostId: string, installationId: string): Promise<void>
+}
+
 /** The plaintext frame a phone sends on the cell socket before the E2EE handshake. */
 export function buildRelayAuth(credential: string): string {
   return JSON.stringify({ type: 'relay-auth', v: 1, mode: 'connect', credential: credential })

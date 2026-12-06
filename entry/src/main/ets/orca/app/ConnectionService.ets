@@ -5,7 +5,7 @@ import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStruc
 import { parsePairingInput } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import { relayCredentialHash } from '../protocol/relay';
-import type { PairingRelay, RelayCredential, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
+import type { PairingRelay, RelayCredential, RelayInstallationStore, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
 import { encodeBase64Url } from '../core/bytes';
 import {
   decodeTerminalStreamFrame,
@@ -541,6 +541,8 @@ export class ConnectionService {
   onDrop: (() => void) | undefined = undefined;
   /** Relay resume credentials; the page hands its OfferStore in so a relay link outlives its invite. */
   resumeStore: RelayResumeStore | undefined = undefined;
+  /** Which installation each relay link reaches; learned over its socket, kept across reconnects. */
+  installationStore: RelayInstallationStore | undefined = undefined;
   private statuses: LinkStatus[] = [];
   /** Streams that survive the drop re-read their fence and resubscribe when this fires. */
   private restoredListeners: Array<() => void> = [];
@@ -570,6 +572,16 @@ export class ConnectionService {
 
   isConnected(): boolean {
     return this.client !== undefined;
+  }
+
+  /** The page calls this on foreground: a decisive probe on every direct socket. */
+  probeNow(): void {
+    if (this.client !== undefined) {
+      this.client.probeNow();
+    }
+    this.hosts.forEach((client: OrcaRpcClient): void => {
+      client.probeNow();
+    });
   }
 
   /** What the last connect did with each saved link, in saved-link order. */
@@ -683,9 +695,12 @@ export class ConnectionService {
           relay === undefined ? '-' : relay.cellUrl);
 
         // The relay link to a computer already paired directly is the failover path, not a second socket:
-        // dialing it while the direct link is up would only burn the one-shot invite.
-        const installation = offer.hostDescriptor !== undefined
+        // dialing it while the direct link is up would only burn the one-shot invite. A relay offer names
+        // no installation, so fall back to the one its socket reported on an earlier connect.
+        const offeredInstallation = offer.hostDescriptor !== undefined
           ? textOf(offer.hostDescriptor.installationId) : '';
+        const installation = relay !== undefined && offeredInstallation.length === 0
+          ? await this.savedInstallation(relay.relayHostId) : offeredInstallation;
         if (relay !== undefined && installation.length > 0 && this.connectedInstallation(installation)) {
           status.state = 'standby';
           status.detail = '已有直连；离开局域网后改走这条中转链接';
@@ -734,7 +749,13 @@ export class ConnectionService {
           client.ownHostKey = key;
           const hostCaps = reply.result.capabilities !== undefined ? reply.result.capabilities : [];
           const descriptor = reply.result.hostDescriptor;
-          this.installations.set(key, descriptor !== undefined ? textOf(descriptor.installationId) : '');
+          const hostInstallation = descriptor !== undefined ? textOf(descriptor.installationId) : '';
+          this.installations.set(key, hostInstallation);
+          // A relay offer names no installation; remember the one this socket reported so the next
+          // connect leaves the link on standby instead of dialing the relay again.
+          if (relay !== undefined && hostInstallation.length > 0) {
+            await this.rememberInstallation(relay.relayHostId, hostInstallation);
+          }
           const label = labelOf(reply.result);
           this.labels.set(key, label);
           this.caps.set(key, hostCaps);
@@ -864,6 +885,37 @@ export class ConnectionService {
       }
     });
     return found;
+  }
+
+  /** This relay link's installation as last learned over its socket; '' when unknown or unreadable. */
+  private async savedInstallation(relayHostId: string): Promise<string> {
+    const store = this.installationStore;
+    if (store === undefined) {
+      return '';
+    }
+    try {
+      return await store.loadRelayInstallation(relayHostId);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'relay installation unreadable: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+      return '';
+    }
+  }
+
+  /** Best effort: the link is already up, so a storage failure only costs one more dial. */
+  private async rememberInstallation(relayHostId: string, installationId: string): Promise<void> {
+    const store = this.installationStore;
+    if (store === undefined) {
+      return;
+    }
+    try {
+      await store.saveRelayInstallation(relayHostId, installationId);
+      hilog.info(DOMAIN, TAG, 'relay link %{public}s belongs to installation %{public}s',
+        relayHostId, installationId);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'relay installation not saved: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+    }
   }
 
   /**

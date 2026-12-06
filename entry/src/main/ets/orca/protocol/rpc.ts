@@ -95,6 +95,19 @@ export interface OrcaRpcClientOptions {
 const CALL_TIMEOUT_MS: number = 15000;
 /** A relayed call is two hops (desktop -> server); it needs more room than a local one. */
 const RELAY_TIMEOUT_MS: number = 25000;
+/**
+ * The desktop pings every 15 s and reaps a socket after 3 unanswered pings (~60 s), so an idle
+ * link must prove itself: a `status.get` probe after this much silence, answered in time or not.
+ */
+const LIVENESS_IDLE_MS: number = 20000;
+const LIVENESS_PROBE_TIMEOUT_MS: number = 8000;
+/** On foreground the link may already be gone: one miss is decisive, not three. */
+const LIVENESS_DECISIVE_TIMEOUT_MS: number = 4000;
+const LIVENESS_MISS_LIMIT: number = 3;
+
+class LivenessProbeParams {
+  probe: boolean = true;
+}
 
 export class OrcaRpcClient {
   private readonly endpointUrl: string
@@ -118,6 +131,12 @@ export class OrcaRpcClient {
   private readonly onClosed: (reason: string) => void
   private closedNotified: boolean = false
   private handshakeTimer: number = -1
+  private idleTimer: number = -1
+  private probeTimer: number = -1
+  private probeId: string = ''
+  private probeCounter: number = 0
+  private missedProbes: number = 0
+  private probingDecisively: boolean = false
   /**
    * The host key this socket was paired under (`''` for the primary desktop). A call that
    * names it is local to this socket, so it must not carry a relay envelope: a directly
@@ -294,8 +313,105 @@ export class OrcaRpcClient {
   close(): void {
     this.closedNotified = true
     this.state = 'closed'
+    this.stopLiveness()
     this.socket.close()
     this.failAll(new Error('client closed'))
+  }
+
+  /**
+   * Called when the app returns to the foreground: a link the OS froze while backgrounded must
+   * fail here so the page reconnects, instead of staying "ready" and timing out every call.
+   */
+  probeNow(): void {
+    if (this.state !== 'ready') {
+      return
+    }
+    this.sendProbe(true)
+  }
+
+  /** Idle for a while with no inbound frame: ask the host to prove the link is still up. */
+  private startLiveness(): void {
+    this.stopLiveness()
+    this.armIdle()
+  }
+
+  private stopLiveness(): void {
+    if (this.idleTimer !== -1) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = -1
+    }
+    if (this.probeTimer !== -1) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = -1
+    }
+    this.probeId = ''
+    this.missedProbes = 0
+    this.probingDecisively = false
+  }
+
+  private armIdle(): void {
+    if (this.idleTimer !== -1) {
+      clearTimeout(this.idleTimer)
+    }
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = -1
+      this.sendProbe(false)
+    }, LIVENESS_IDLE_MS)
+  }
+
+  /** Any frame from the host proves it is alive; the next probe waits for a fresh idle. */
+  private noteInbound(): void {
+    if (this.state !== 'ready') {
+      return
+    }
+    this.missedProbes = 0
+    if (this.probeTimer !== -1) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = -1
+    }
+    this.probeId = ''
+    this.probingDecisively = false
+    this.armIdle()
+  }
+
+  private sendProbe(decisive: boolean): void {
+    if (this.state !== 'ready') {
+      return
+    }
+    if (this.probeId.length > 0 && !decisive) {
+      return
+    }
+    if (this.idleTimer !== -1) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = -1
+    }
+    if (this.probeTimer !== -1) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = -1
+    }
+    this.probeId = 'probe-' + (++this.probeCounter) + '-' + Date.now()
+    this.probingDecisively = decisive
+    const params = new LivenessProbeParams()
+    const request = this.buildRequest(this.probeId, 'status.get', params, undefined)
+    const sealed = this.session.sealText(JSON.stringify(request))
+    this.log('info', 'liveness probe host=local decisive=' + decisive)
+    this.socket.send(sealed).catch((error: Error) => {
+      this.failAll(error)
+    })
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = -1
+      const wasDecisive = this.probingDecisively
+      this.probeId = ''
+      this.probingDecisively = false
+      const missed = this.missedProbes + 1
+      if (wasDecisive || missed >= LIVENESS_MISS_LIMIT) {
+        this.failAll(new Error('socket error: liveness probe timed out'))
+        return
+      }
+      this.missedProbes = missed
+      this.log('warn', 'liveness probe missed (' + missed + '/' + LIVENESS_MISS_LIMIT + ')')
+      this.armIdle()
+    }, decisive ? LIVENESS_DECISIVE_TIMEOUT_MS : LIVENESS_PROBE_TIMEOUT_MS)
   }
 
   private errorText(envelope: RpcEnvelope): string {
@@ -364,6 +480,7 @@ export class OrcaRpcClient {
 
   private handleMessage(data: string | ArrayBuffer): void {
     if (typeof data !== 'string') {
+      this.noteInbound()
       if (this.state !== 'ready' || this.binaryHandler === undefined) {
         this.log('warn', 'ignored a binary frame: no terminal stream is open (rx#' +
           this.session.receivedCount + ')')
@@ -431,6 +548,7 @@ export class OrcaRpcClient {
     }
     this.state = 'ready'
     this.log('info', 'e2ee authenticated')
+    this.startLiveness()
     if (this.handshakeTimer !== -1) {
       clearTimeout(this.handshakeTimer)
       this.handshakeTimer = -1
@@ -444,6 +562,7 @@ export class OrcaRpcClient {
   }
 
   private handleSealedResponse(raw: string): void {
+    this.noteInbound()
     const plaintext = this.session.openText(raw)
     if (plaintext === null) {
       this.log('warn', 'dropped a frame that failed to open (rx#' + this.session.receivedCount +
@@ -488,6 +607,7 @@ export class OrcaRpcClient {
   }
 
   private failAll(error: Error): void {
+    this.stopLiveness()
     if (this.handshakeTimer !== -1) {
       clearTimeout(this.handshakeTimer)
       this.handshakeTimer = -1

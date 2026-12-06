@@ -132,21 +132,30 @@ struct Index {
   @Local private insets: WindowInsets = windowInsets();
   private service: ConnectionService = new ConnectionService();
   private store: OfferStore | undefined = undefined;
+  private context: common.UIAbilityContext | undefined = undefined;
   private savedLinks: string[] = [];
   private wantConnection: boolean = false;
   private dropCount: number = 0;
+  private foregroundHandler: () => void = (): void => {};
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.context = ctx;
     this.store = new OfferStore(ctx);
     this.service.resumeStore = this.store;
+    this.service.installationStore = this.store;
     this.service.onDrop = (): void => { this.handleDrop(); };
+    this.foregroundHandler = (): void => { this.handleForeground(); };
+    ctx.eventHub.on('orca.foreground', this.foregroundHandler);
     this.restore();
   }
 
   aboutToDisappear(): void {
     this.wantConnection = false;
     stopNotifications(this.service);
+    if (this.context !== undefined) {
+      this.context.eventHub.off('orca.foreground', this.foregroundHandler);
+    }
     this.service.close();
   }
 
@@ -312,6 +321,24 @@ struct Index {
     this.detailLoading = false;
     Haptics.soft();
     this.connectWithRetry(this.savedLinks);
+  }
+
+  /**
+   * Back in the foreground: probe the live socket. A link the OS froze while backgrounded is
+   * already gone, so reconnect now instead of letting every call time out one by one.
+   */
+  private handleForeground(): void {
+    if (!this.wantConnection) {
+      return;
+    }
+    if (this.service.isConnected()) {
+      this.service.probeNow();
+      return;
+    }
+    if (this.status !== STATUS_CONNECTING) {
+      hilog.warn(DOMAIN, TAG, 'foreground with no live socket, reconnecting');
+      this.retryNow();
+    }
   }
 
   private async manualConnect(): Promise<void> {

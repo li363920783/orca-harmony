@@ -50,6 +50,13 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onForeground');
+    // The page probes/reconnects on return: a link the OS froze while backgrounded is already
+    // gone, and every call would otherwise time out one by one.
+    try {
+      this.context.eventHub.emit('orca.foreground');
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'foreground notify failed: %{public}s', JSON.stringify(err));
+    }
   }
 
   onBackground(): void {
