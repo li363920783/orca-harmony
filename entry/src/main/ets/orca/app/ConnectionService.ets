@@ -482,7 +482,7 @@ export class ServerSnapshot {
   rows: WorkspaceRow[] = [];
 }
 
-const DIRECT_HANDSHAKE_TIMEOUT_MS: number = 4000;
+const DIRECT_HANDSHAKE_TIMEOUT_MS: number = 8000;
 const RELAY_HANDSHAKE_TIMEOUT_MS: number = 6000;
 
 /** One socket that finished its handshake, not yet registered into the pool. */

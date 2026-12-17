@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanPairingLink } from '../orca/platform/scanPairing';
+import { parsePairingInput } from '../orca/protocol/pairing';
 import { HdsNavigation, hdsMaterial, HdsTabs, HdsTabsController, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab, projectLabel } from '../orca/app/WorkspaceModels';
@@ -21,6 +22,7 @@ import { FilePreviewPage } from './FilePreviewPage';
 import { DecodeText } from './optics/DecodeText';
 import { DotField } from './optics/DotField';
 import { SettingsPage } from './SettingsPage';
+import { AddLinkResult } from './SettingsPage';
 import { OverviewTab } from './home/OverviewTab';
 import { BotsTab } from './home/BotsTab';
 import { SessionsTab } from './home/SessionsTab';
@@ -171,6 +173,8 @@ struct Index {
   private dropCount: number = 0;
   /** One connect at a time: a silent rebind no longer parks `status` on CONNECTING. */
   private connecting: boolean = false;
+  /** Wakes a Settings "add link" request waiting for the connect already in flight. */
+  private connectWaiter: (() => void) | undefined = undefined;
   private foregroundHandler: () => void = (): void => {};
   private tapHandler: () => void = (): void => {};
   /** A silent rebind is in flight: the pill says the link is being re-dialed, not that it hung. */
@@ -465,6 +469,11 @@ struct Index {
       await this.runConnect(links, silent);
     } finally {
       this.connecting = false;
+      const waiter = this.connectWaiter;
+      this.connectWaiter = undefined;
+      if (waiter !== undefined) {
+        waiter();
+      }
     }
   }
 
@@ -734,17 +743,72 @@ struct Index {
   }
 
   /** Settings' add-box: one more computer, saved with the others and connected in the same fleet. */
-  private async addHostLink(link: string): Promise<void> {
+  private async addHostLink(link: string): Promise<AddLinkResult> {
+    const result = new AddLinkResult();
     const trimmed: string = link.trim();
-    if (trimmed.length === 0 || this.savedLinks.indexOf(trimmed) >= 0) {
-      return;
+    if (trimmed.length === 0) {
+      result.message = '请先粘贴配对链接';
+      return result;
     }
+    if (parsePairingInput(trimmed) === null) {
+      result.message = '不是有效的 Orca 配对链接';
+      return result;
+    }
+    const existed: boolean = this.savedLinks.indexOf(trimmed) >= 0;
     this.wantConnection = true;
-    const next = this.savedLinks.concat([trimmed]);
-    if (this.store !== undefined) {
+    const next: string[] = existed ? this.savedLinks.slice() : this.savedLinks.concat([trimmed]);
+    if (!existed && this.store !== undefined) {
       await this.store.saveAll(next);
     }
+    if (this.connecting) {
+      await new Promise<void>((resolve: () => void): void => {
+        this.connectWaiter = resolve;
+      });
+    }
     await this.connectWithRetry(next);
+    const index: number = next.indexOf(trimmed);
+    const statuses: LinkStatus[] = this.service.linkStatuses();
+    let matched: LinkStatus | undefined = undefined;
+    for (let i = 0; i < statuses.length; i++) {
+      if (statuses[i].index === index) {
+        matched = statuses[i];
+      }
+    }
+    if (matched !== undefined && matched.state === 'connected') {
+      result.ok = true;
+      result.message = (existed ? '已重新连接：' : '已添加并连接：') + matched.label;
+    } else if (matched !== undefined && matched.state === 'standby') {
+      result.ok = true;
+      result.message = '已添加：' + matched.detail;
+    } else if (matched !== undefined && matched.state === 'failed') {
+      result.ok = false;
+      result.message = '已添加，但连接失败：' + this.linkFailureText(matched.detail);
+    } else if (this.status === STATUS_ERROR) {
+      result.ok = false;
+      result.message = '连接失败：' + (this.errorText.length > 0 ? this.errorText : '请检查网络后重试');
+    } else {
+      result.ok = false;
+      result.message = '连接未完成，请稍后重试';
+    }
+    return result;
+  }
+
+  /** Plain Chinese for the link-level dial failures a user can actually act on. */
+  private linkFailureText(detail: string): string {
+    if (detail.indexOf('handshake timed out') >= 0) {
+      return '握手超时，请检查网络后重试';
+    }
+    if (detail.indexOf('relay refused') >= 0) {
+      return '中转配对凭证被拒绝，请重新扫码配对';
+    }
+    if (detail.indexOf('device authentication rejected') >= 0) {
+      return '配对凭证已失效，请重新扫码配对';
+    }
+    if (detail.indexOf('socket closed') >= 0 || detail.indexOf('socket error') >= 0 ||
+      detail.indexOf('websocket') >= 0) {
+      return '无法连接服务器，请检查网络后重试';
+    }
+    return hostErrorText(new Error(detail));
   }
 
   /** Settings' per-link delete: drops exactly this saved link, then reconnects with the rest. */
@@ -1563,7 +1627,7 @@ struct Index {
             links: this.linkStates,
             automationCount: this.automationCount,
             demoMode: this.demoMode,
-            onAddLink: (link: string): void => { this.addHostLink(link); },
+            onAddLink: (link: string): Promise<AddLinkResult> => this.addHostLink(link),
             onRemoveLink: (index: number): void => { this.removeLink(index); },
             onReconnect: (): void => { this.retryNow(); },
             onDisconnectKeep: (): void => { this.disconnect(false); },

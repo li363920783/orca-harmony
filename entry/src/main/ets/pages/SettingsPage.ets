@@ -8,6 +8,7 @@ import { GlassChip } from './PageChips';
 import { LinkStatus } from '../orca/app/ConnectionService';
 import { Haptics } from '../orca/platform/Haptics';
 import { scanPairingLink } from '../orca/platform/scanPairing';
+import { parsePairingInput } from '../orca/protocol/pairing';
 import {
   applyAppearanceMode, AppearancePrefs, appearanceStore, FONT_LARGE, FONT_NORMAL, FONT_SMALL, fontLabel,
   loadAppearance, MODE_DARK, MODE_LIGHT, MODE_SYSTEM, modeLabel, persistAppearance, scaled
@@ -15,6 +16,12 @@ import {
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
+
+/** What an add-and-connect attempt should show the user. */
+export class AddLinkResult {
+  ok: boolean = false;
+  message: string = '';
+}
 
 @ComponentV2
 export struct SettingsPage {
@@ -31,7 +38,8 @@ export struct SettingsPage {
   @Param demoMode: boolean = false;
   /** Every saved pairing link and what the last connect did with it. */
   @Param links: LinkStatus[] = [];
-  @Event onAddLink: (link: string) => void = (link: string): void => {};
+  @Event onAddLink: (link: string) => Promise<AddLinkResult> =
+    (link: string): Promise<AddLinkResult> => Promise.resolve(new AddLinkResult());
   @Event onRemoveLink: (index: number) => void = (index: number): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onReconnect: () => void = (): void => {};
@@ -46,7 +54,9 @@ export struct SettingsPage {
 
   @Local newLink: string = '';
   @Local scanning: boolean = false;
-  @Local scanError: string = '';
+  @Local adding: boolean = false;
+  @Local feedback: string = '';
+  @Local feedbackOk: boolean = false;
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local versionName: string = '';
   @Local versionCode: number = 0;
@@ -79,20 +89,68 @@ export struct SettingsPage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
+  private busy(): boolean {
+    return this.scanning || this.adding;
+  }
+
   private async scanAndAdd(): Promise<void> {
-    if (this.scanning) {
+    if (this.busy()) {
       return;
     }
     this.scanning = true;
-    this.scanError = '';
-    const result = await scanPairingLink(this.context());
-    this.scanning = false;
-    if (!result.ok) {
-      this.scanError = result.message;
+    this.feedback = '';
+    this.feedbackOk = false;
+    let scanned: string = '';
+    try {
+      const result = await scanPairingLink(this.context());
+      if (!result.ok) {
+        this.feedback = result.message;
+        return;
+      }
+      scanned = result.link;
+      this.newLink = result.link;
+    } catch (err) {
+      this.feedback = '扫码失败，请重试或粘贴配对链接';
+      return;
+    } finally {
+      this.scanning = false;
+    }
+    await this.submitLink(scanned);
+  }
+
+  /** Validate and hand a link to the parent; resolves with explicit success/failure feedback. */
+  private async submitLink(raw: string): Promise<void> {
+    if (this.adding) {
       return;
     }
-    this.newLink = result.link;
-    this.onAddLink(result.link);
+    const link = raw.trim();
+    if (link.length === 0) {
+      this.feedback = '请先粘贴 orca://pair 配对链接，或点「扫码添加」';
+      this.feedbackOk = false;
+      return;
+    }
+    if (parsePairingInput(link) === null) {
+      this.feedback = '不是有效的 Orca 配对链接，请重新扫码或粘贴完整链接';
+      this.feedbackOk = false;
+      return;
+    }
+    this.adding = true;
+    this.feedback = '';
+    this.feedbackOk = false;
+    try {
+      const result = await this.onAddLink(link);
+      this.feedback = result.message;
+      this.feedbackOk = result.ok;
+      if (result.ok) {
+        this.newLink = '';
+        Haptics.success();
+      }
+    } catch (err) {
+      this.feedback = '添加失败，请稍后重试';
+      this.feedbackOk = false;
+    } finally {
+      this.adding = false;
+    }
   }
 
   private chooseMode(mode: string): void {
@@ -441,12 +499,12 @@ export struct SettingsPage {
                   .systemMaterial(glassThin())
                   .border({ width: 1, color: $r('app.color.card_border') })
                   .borderRadius(16)
-                  .enabled(!this.scanning)
+                  .enabled(!this.busy())
                   .onClick((): void => {
                     Haptics.soft();
                     this.scanAndAdd();
                   })
-                Button('添加并连接')
+                Button(this.adding ? '连接中…' : '添加并连接')
                   .layoutWeight(1)
                   .height(44)
                   .fontSize(14)
@@ -456,17 +514,31 @@ export struct SettingsPage {
                   .systemMaterial(glassThin())
                   .border({ width: 1, color: $r('app.color.card_border') })
                   .borderRadius(16)
+                  .enabled(!this.busy())
                   .onClick((): void => {
-                    const link = this.newLink;
-                    this.newLink = '';
-                    this.onAddLink(link);
+                    Haptics.soft();
+                    this.submitLink(this.newLink);
                   })
               }
               .width('100%')
-              if (this.scanError.length > 0) {
-                Text(this.scanError)
+              .opacity(this.busy() ? 0.55 : 1)
+              if (this.busy()) {
+                Row({ space: 8 }) {
+                  LoadingProgress()
+                    .width(18)
+                    .height(18)
+                    .color($r('app.color.ink_soft'))
+                  Text(this.scanning ? '正在打开扫码…' : '正在添加并连接，请稍候…')
+                    .fontSize(11)
+                    .fontColor($r('app.color.ink_soft'))
+                    .layoutWeight(1)
+                }
+                .width('100%')
+              }
+              if (this.feedback.length > 0) {
+                Text(this.feedback)
                   .fontSize(11)
-                  .fontColor($r('app.color.error_text'))
+                  .fontColor(this.feedbackOk ? $r('app.color.running') : $r('app.color.error_text'))
                   .width('100%')
               }
               Text('每台电脑一条独立连接，列表按电脑分段；配对链接含 device token，不要外发。')

@@ -213,13 +213,22 @@ export class OrcaRpcClient {
     return new Promise<void>((resolve, reject) => {
       this.handshakeResolve = resolve
       this.handshakeReject = reject
-      this.handshakeTimer = setTimeout(() => {
-        this.failAll(new Error('handshake timed out'))
-      }, this.handshakeTimeoutMs)
+      // Each phase (dial, then socket-open -> auth) gets `handshakeTimeoutMs`; handleOpen re-arms it.
+      this.armHandshakeTimer(this.handshakeTimeoutMs)
       // Only onOpen advances the handshake: a native adapter's connect() can resolve
       // before the socket is writable, and sending then throws.
       this.socket.connect(this.endpointUrl).catch((error: Error) => reject(error))
     })
+  }
+
+  /** (Re)arms the handshake timeout: the phase that is starting now must finish within `budgetMs`. */
+  private armHandshakeTimer(budgetMs: number): void {
+    if (this.handshakeTimer !== -1) {
+      clearTimeout(this.handshakeTimer)
+    }
+    this.handshakeTimer = setTimeout(() => {
+      this.failAll(new Error('handshake timed out'))
+    }, budgetMs)
   }
 
   /** `timeoutMs` overrides the default budget for a method the host answers slowly (a history scan). */
@@ -448,6 +457,7 @@ export class OrcaRpcClient {
     if (this.state !== 'connecting') {
       return
     }
+    this.armHandshakeTimer(this.handshakeTimeoutMs)
     if (this.relay !== undefined) {
       // The cell answers relay-auth with a plaintext relay-hello before it forwards anything.
       this.state = 'awaiting-relay-hello'
