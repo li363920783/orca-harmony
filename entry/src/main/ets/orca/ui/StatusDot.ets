@@ -23,14 +23,15 @@ export function stateColor(state: string): string {
   return C_IDLE;
 }
 
-/** Working states spin; blocked/done/idle stay a dot. */
+/** Working states spin; blocked/waiting/done/idle stay a fixed mark. */
 export function stateSpins(state: string): boolean {
-  return state === 'working' || state === 'waiting' || state === 'active';
+  return state === 'working' || state === 'active';
 }
 
 /**
- * One agent/session status mark: a native spinner while working, an amber dot when
- * the row needs you, a green dot when done, a hollow dot when idle.
+ * One agent/session status mark: native spinner while working, a blue pause glyph while
+ * waiting, an amber alert glyph when the row needs you, a green check when done, and a
+ * hollow ring when idle. Vector glyphs keep the same weight across devices.
  */
 @ComponentV2
 export struct StateMark {
@@ -38,24 +39,95 @@ export struct StateMark {
   @Param diameter: number = 10;
 
   build() {
-    if (stateSpins(this.state)) {
-      LoadingProgress()
-        .width(this.diameter + 6)
-        .height(this.diameter + 6)
-        .color(C_WORKING)
-    } else if (this.state === 'blocked' || this.state === 'permission') {
-      Circle({ width: this.diameter, height: this.diameter })
-        .fill(C_BLOCKED)
-        .shadow({ radius: 5, color: '#66F59E0B' })
-    } else if (this.state === 'done') {
-      Circle({ width: this.diameter, height: this.diameter })
-        .fill(C_DONE)
-    } else {
-      Circle({ width: this.diameter, height: this.diameter })
-        .fill(Color.Transparent)
-        .stroke($r('app.color.faint'))
-        .strokeWidth(1.5)
+    Stack() {
+      if (stateSpins(this.state)) {
+        LoadingProgress()
+          .width(this.diameter + 6)
+          .height(this.diameter + 6)
+          .color(stateColor(this.state))
+      } else if (this.state === 'waiting') {
+        SymbolGlyph($r('sys.symbol.pause_circle_fill'))
+          .fontSize(this.diameter + 5)
+          .fontColor([C_WAITING])
+      } else if (this.state === 'blocked' || this.state === 'permission') {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
+          .fontSize(this.diameter + 5)
+          .fontColor([C_BLOCKED])
+      } else if (this.state === 'done') {
+        SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+          .fontSize(this.diameter + 5)
+          .fontColor([C_DONE])
+      } else {
+        Circle({ width: this.diameter, height: this.diameter })
+          .fill(Color.Transparent)
+          .stroke($r('app.color.faint'))
+          .strokeWidth(1.5)
+      }
     }
+    .width(this.diameter + 6)
+    .height(this.diameter + 6)
+    .alignContent(Alignment.Center)
+  }
+}
+
+/** Vector glyph + tint for a bot item status; replaces the system colour emoji. */
+export function itemStatusTint(status: string): ResourceColor {
+  if (status === 'needs_you') {
+    return $r('app.color.notice_warning');
+  }
+  if (status === 'working') {
+    return $r('app.color.running');
+  }
+  if (status === 'waiting') {
+    return $r('app.color.transitioning');
+  }
+  if (status === 'done') {
+    return $r('app.color.notice_success');
+  }
+  if (status === 'canceled') {
+    return $r('app.color.faint');
+  }
+  return $r('app.color.muted');
+}
+
+export function itemStatusSymbol(status: string): Resource {
+  if (status === 'needs_you') {
+    return $r('sys.symbol.exclamationmark_circle_fill');
+  }
+  if (status === 'working') {
+    return $r('sys.symbol.play_circle_fill');
+  }
+  if (status === 'waiting') {
+    return $r('sys.symbol.pause_circle_fill');
+  }
+  if (status === 'done') {
+    return $r('sys.symbol.checkmark_circle_fill');
+  }
+  if (status === 'canceled') {
+    return $r('sys.symbol.xmark_circle_fill');
+  }
+  return $r('sys.symbol.doc_plaintext');
+}
+
+/** Todo / inbox status tile: tinted vector glyph on the same rounded tile as shortcut rows. */
+@ComponentV2
+export struct ItemStatusMark {
+  @Param status: string = '';
+  @Param tileSize: number = 30;
+  @Param glyphSize: number = 16;
+
+  build() {
+    Stack() {
+      SymbolGlyph(itemStatusSymbol(this.status))
+        .fontSize(this.glyphSize)
+        .fontColor([itemStatusTint(this.status)])
+    }
+    .width(this.tileSize)
+    .height(this.tileSize)
+    .borderRadius(10)
+    .backgroundColor($r('app.color.subtle'))
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .alignContent(Alignment.Center)
   }
 }
 

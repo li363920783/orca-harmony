@@ -9,10 +9,10 @@ import {
   WorkspaceRow
 } from '../../orca/app/WorkspaceModels';
 import { HomeItemReplyInfo, HomeItemRow } from '../../orca/app/homeItems';
-import { ITEM_STATUS_NEEDS_YOU, statusIcon, statusLabel } from '../../orca/app/botItemsApi';
+import { ITEM_STATUS_NEEDS_YOU, statusLabel } from '../../orca/app/botItemsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { AgentMark } from '../../orca/ui/AgentMark';
-import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
+import { CountBadge, ItemStatusMark, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import {
   BACKDROP_ID, GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT
@@ -388,15 +388,8 @@ export struct OverviewTab {
   todoLine(row: HomeItemRow) {
     Column({ space: 6 }) {
       Row({ space: 10 }) {
-        Stack() {
-          Text(statusIcon(row.status))
-            .fontSize(14)
-        }
-        .width(30)
-        .height(30)
-        .borderRadius(10)
-        .backgroundColor($r('app.color.subtle'))
-        .margin({ top: 2 })
+        ItemStatusMark({ status: row.status, tileSize: 30, glyphSize: 16 })
+          .margin({ top: 2 })
 
         Column({ space: 3 }) {
           Row({ space: 6 }) {

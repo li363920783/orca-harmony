@@ -4,8 +4,9 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import { BotConfig, readBot } from '../../orca/app/botApi';
 import {
   BotItemGroupInfo, BotItemInfo, BotItemsOptions, BotItemsPageInfo, GROUP_NEEDS_YOU,
-  isItemUnseen, markBotItemsOpened, readBotItems, statusIcon, statusLabel
+  isItemUnseen, markBotItemsOpened, readBotItems, statusLabel
 } from '../../orca/app/botItemsApi';
+import { ItemStatusMark } from '../../orca/ui/StatusDot';
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -146,16 +147,8 @@ export struct BotItemsPage {
   @Builder
   itemRow(item: BotItemInfo) {
     Row({ space: 12 }) {
-      Stack() {
-        Text(statusIcon(item.status))
-          .fontSize(17)
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(11)
-      .backgroundColor(item.status === GROUP_NEEDS_YOU ? $r('app.color.error_surface')
-        : $r('app.color.subtle'))
-      Column({ space: 3 }) {
+      ItemStatusMark({ status: item.status, tileSize: 34, glyphSize: 18 })
+      Column({ space: 4 }) {
         Row({ space: 6 }) {
           Text(item.title)
             .fontSize(15)

@@ -30,12 +30,13 @@ export struct AgentMark {
         Text(this.letter())
           .fontSize(Math.max(9, Math.round(this.markSize * 0.62)))
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.muted'))
+          .fontColor($r('app.color.on_subtle_text'))
       }
       .width(this.markSize)
       .height(this.markSize)
-      .borderRadius(Math.max(4, Math.round(this.markSize * 0.3)))
-      .backgroundColor($r('app.color.subtle'))
+      .borderRadius(Math.max(4, Math.round(this.markSize * 0.34)))
+      .backgroundColor($r('app.color.tab_selected'))
+      .border({ width: 1, color: $r('app.color.card_border') })
     }
   }
 }
