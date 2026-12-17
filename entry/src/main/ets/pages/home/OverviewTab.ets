@@ -8,6 +8,8 @@ import {
   AgentSession, BotRow, botSubtitle, collectSessions, isRecentSession, relativeTime, SessionRef, sessionFacts,
   WorkspaceRow
 } from '../../orca/app/WorkspaceModels';
+import { HomeItemReplyInfo, HomeItemRow } from '../../orca/app/homeItems';
+import { ITEM_STATUS_NEEDS_YOU, statusIcon, statusLabel } from '../../orca/app/botItemsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { AgentMark } from '../../orca/ui/AgentMark';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
@@ -95,9 +97,16 @@ function stateLabel(state: string): string {
 export struct OverviewTab {
   @Param bots: BotRow[] = [];
   @Param rows: WorkspaceRow[] = [];
+  @Param homeItems: HomeItemRow[] = [];
+  @Param homeItemsLoading: boolean = false;
+  @Param homeItemsError: string = '';
+  @Param replyingUid: string = '';
   @Param refreshing: boolean = false;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
+  @Event onOpenTodo: (row: HomeItemRow) => void = (row: HomeItemRow): void => {};
+  @Event onQuickReply: (row: HomeItemRow, decisionIndex: number, replyIndex: number) => void =
+    (row: HomeItemRow, decisionIndex: number, replyIndex: number): void => {};
   @Event onOpenBot: (bot: BotRow) => void = (bot: BotRow): void => {};
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
@@ -369,6 +378,105 @@ export struct OverviewTab {
     .onClick((): void => { this.onOpenSession(ref); })
   }
 
+  private todoKey(row: HomeItemRow): string {
+    return 'todo|' + row.uid + '|' + row.status + '|' + row.lastActivityAt + '|' + row.unseen
+      + '|' + row.summary + '|' + row.decisions.length + '|' + row.questionText;
+  }
+
+  /** Todo rows: title, latest hint, bot/time, and inline quick replies for a pending ask. */
+  @Builder
+  todoLine(row: HomeItemRow) {
+    Column({ space: 6 }) {
+      Row({ space: 10 }) {
+        Stack() {
+          Text(statusIcon(row.status))
+            .fontSize(14)
+        }
+        .width(30)
+        .height(30)
+        .borderRadius(10)
+        .backgroundColor($r('app.color.subtle'))
+        .margin({ top: 2 })
+
+        Column({ space: 3 }) {
+          Row({ space: 6 }) {
+            if (row.unseen) {
+              Circle()
+                .width(6)
+                .height(6)
+                .fill($r('app.color.danger'))
+            }
+            Text(row.title)
+              .fontSize(15)
+              .fontWeight(row.status === ITEM_STATUS_NEEDS_YOU || row.unseen ? FontWeight.Bold
+                : FontWeight.Medium)
+              .fontColor($r('app.color.ink'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text(row.summary)
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Row({ space: 6 }) {
+            Text(row.botName)
+              .fontSize(11)
+              .fontColor($r('app.color.faint'))
+            Text(statusLabel(row.status))
+              .fontSize(11)
+              .fontColor(row.status === ITEM_STATUS_NEEDS_YOU ? $r('app.color.notice_warning')
+                : $r('app.color.muted'))
+            Text(relativeTime(row.lastActivityAt))
+              .fontSize(11)
+              .fontColor($r('app.color.faint'))
+          }
+          .width('100%')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('app.color.faint')])
+          .margin({ top: 6 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+      .onClick((): void => { this.onOpenTodo(row); })
+
+      if (row.decisions.length > 0) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(row.decisions[0].replies.slice(0, 4), (reply: HomeItemReplyInfo): void => {
+            Button(reply.recommended ? reply.label + ' ✓' : reply.label)
+              .height(30)
+              .margin({ right: 8, top: 4 })
+              .padding({ left: 12, right: 12 })
+              .fontSize(12)
+              .fontColor(reply.recommended ? $r('app.color.on_primary_action')
+                : $r('app.color.primary_action'))
+              .backgroundColor(reply.recommended ? $r('app.color.primary_action')
+                : $r('app.color.subtle'))
+              .borderRadius(15)
+              .enabled(this.replyingUid.length === 0)
+              .opacity(this.replyingUid.length === 0 || this.replyingUid === row.uid ? 1 : 0.5)
+              .onClick((): void => {
+                this.onQuickReply(row, 0, row.decisions[0].replies.indexOf(reply));
+              })
+          }, (reply: HomeItemReplyInfo): string => 'hr|' + reply.label + '|' + reply.recommended)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+  }
+
   /** Shortcut row: tinted icon tile and one line of what it opens. A row with no tap does not
    *  dip under the finger, so a read-only line never pretends to be a button. */
   @Builder
@@ -504,6 +612,55 @@ export struct OverviewTab {
             .opacity(this.appear ? 1 : 0)
             .translate({ y: this.appear ? 0 : 16 })
             .animation({ duration: 340, delay: this.appear ? 0 : 0, curve: SPRING_SOFT })
+
+            // 待办：首页直达，点进详情，支持快捷审批与改状态
+            if (this.homeItems.length > 0 || this.homeItemsLoading || this.homeItemsError.length > 0
+              || this.bots.length > 0) {
+              this.sectionTitle('待办', this.homeItems.length)
+              Column() {
+                if (this.homeItems.length === 0 && this.homeItemsLoading) {
+                  Row({ space: 8 }) {
+                    LoadingProgress()
+                      .width(18)
+                      .height(18)
+                      .color($r('app.color.muted'))
+                    Text('正在读取待办…')
+                      .fontSize(13)
+                      .fontColor($r('app.color.muted'))
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+                } else if (this.homeItems.length === 0 && this.homeItemsError.length > 0) {
+                  Text(this.homeItemsError)
+                    .fontSize(12)
+                    .fontColor($r('app.color.error_text'))
+                    .width('100%')
+                    .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+                } else if (this.homeItems.length === 0) {
+                  Text('没有待办事项')
+                    .fontSize(13)
+                    .fontColor($r('app.color.muted'))
+                    .width('100%')
+                    .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+                } else {
+                  ForEach(this.homeItems, (row: HomeItemRow, index: number): void => {
+                    if (index > 0) {
+                      this.cardDivider()
+                    }
+                    this.todoLine(row)
+                  }, (row: HomeItemRow): string => this.todoKey(row))
+                }
+              }
+              .width('100%')
+              .borderRadius(20)
+              .backgroundBlurStyle(GLASS_BLUR)
+              .systemMaterial(glassSurface())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .clip(true)
+              .opacity(this.appear ? 1 : 0)
+              .translate({ y: this.appear ? 0 : 16 })
+              .animation({ duration: 340, delay: this.appear ? 30 : 0, curve: SPRING_SOFT })
+            }
 
             // 机器人：圆形头像
             if (this.bots.length > 0) {

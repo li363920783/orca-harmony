@@ -41,6 +41,10 @@ import { BotToolsPage } from './bots/BotToolsPage';
 import { BotComputerPage } from './bots/BotComputerPage';
 import { BotAgentPage } from './bots/BotAgentPage';
 import { BotItemsPage } from './bots/BotItemsPage';
+import { BotItemDetailPage } from './bots/BotItemDetailPage';
+import { BotItemInfo, commentBotItem, isOpenStatus } from '../orca/app/botItemsApi';
+import { HOME_ITEMS_LIMIT, HomeItemRow, homeReplyText, rankHomeItems, mergeBotHomeItems } from '../orca/app/homeItems';
+import { homeRowFromItem, readBotHomeItems, readHomeItems, toBotItem } from '../orca/app/homeItemsApi';
 import { BotActivityPage } from './bots/BotActivityPage';
 import { BotWebhooksPage } from './bots/BotWebhooksPage';
 import { BotLookAroundPage } from './bots/BotLookAroundPage';
@@ -63,7 +67,7 @@ import { clearHomeCache, HomeSnapshot, readHomeSnapshot, writeHomeSnapshot } fro
 import { clearChatCache, migrateLegacyChatCache } from '../orca/app/chatSnapshotCache';
 import { DemoFlags, loadDemoFlags, saveDemoMode, saveGuideSeen } from '../orca/platform/DemoStore';
 import {
-  buildDemoBots, buildDemoRepos, buildDemoRows, DEMO_AUTOMATION_LINES, DEMO_HISTORY_LINES,
+  buildDemoBots, buildDemoItems, buildDemoRepos, buildDemoRows, DEMO_AUTOMATION_LINES, DEMO_HISTORY_LINES,
   DEMO_MCP_LINES, DEMO_TASKS_LINES, DEMO_USAGE_LINES
 } from '../orca/app/demoData';
 import { GuidePage } from './GuidePage';
@@ -83,6 +87,8 @@ const STATUS_ERROR: number = 3;
 const RETRY_DELAYS: number[] = [0, 600, 1200, 2400, 4800];
 /** Home polls the host while it is the visible screen, so a badge answered elsewhere still clears. */
 const HOME_POLL_MS: number = 15000;
+/** Todos are refreshed on their own shorter timer, decoupled from the full workspace refresh. */
+const HOME_ITEMS_POLL_MS: number = 4000;
 
 /** Immersive material for the floating bar, same pair the system glass uses. */
 const GLASS_MATERIAL: SystemMaterialParams = {
@@ -138,6 +144,14 @@ struct Index {
   @Local linkStates: LinkStatus[] = [];
   @Local selected: WorkspaceRow = new WorkspaceRow();
   @Local selectedBot: BotRow = new BotRow();
+  /** Home todos across bots, shown directly on the overview tab. */
+  @Local homeItems: HomeItemRow[] = [];
+  @Local homeItemsTotal: number = 0;
+  @Local homeItemsLoading: boolean = true;
+  @Local homeItemsError: string = '';
+  @Local replyingUid: string = '';
+  @Local selectedHomeItem: BotItemInfo = new BotItemInfo();
+  @Local selectedHomeBot: BotRow = new BotRow();
   /** Which bot sub-page `bot-page` shows: identity | permissions | who-can-ask | … */
   @Local botPage: string = '';
   @Local botRoomId: string = '';
@@ -182,7 +196,12 @@ struct Index {
   private refreshInFlight: boolean = false;
   private refreshQueued: boolean = false;
   private pollTimer: number = -1;
+  private homeItemsTimer: number = -1;
   private lastAutoRefreshAt: number = 0;
+  /** Guards the todo fetch against overlap; writes bump `homeItemsEpoch` to drop stale answers. */
+  private homeItemsInFlight: boolean = false;
+  private homeItemsQueued: boolean = false;
+  private homeItemsEpoch: number = 0;
   /** Page start, for the cold-start timing log. */
   private appearedAt: number = 0;
 
@@ -207,6 +226,10 @@ struct Index {
     if (this.pollTimer !== -1) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
+    }
+    if (this.homeItemsTimer !== -1) {
+      clearInterval(this.homeItemsTimer);
+      this.homeItemsTimer = -1;
     }
     setKeepScreenOn(false);
     stopNotifications(this.service);
@@ -317,6 +340,10 @@ struct Index {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
     }
+    if (this.homeItemsTimer !== -1) {
+      clearInterval(this.homeItemsTimer);
+      this.homeItemsTimer = -1;
+    }
     stopNotifications(this.service);
     this.service.close();
     this.demoMode = true;
@@ -328,6 +355,11 @@ struct Index {
     this.rows = buildDemoRows(now);
     this.repos = buildDemoRepos();
     this.bots = buildDemoBots(now);
+    this.homeItems = rankHomeItems(buildDemoItems(now), now, HOME_ITEMS_LIMIT);
+    this.homeItemsTotal = this.homeItems.length;
+    this.homeItemsLoading = false;
+    this.homeItemsError = '';
+    this.replyingUid = '';
     this.runtimeId = '';
     this.endpoint = '';
     this.linkStates = [];
@@ -358,6 +390,11 @@ struct Index {
     this.rows = [];
     this.bots = [];
     this.repos = [];
+    this.homeItems = [];
+    this.homeItemsTotal = 0;
+    this.homeItemsLoading = true;
+    this.homeItemsError = '';
+    this.replyingUid = '';
     this.runtimeId = '';
     this.endpoint = '';
     this.linkStates = [];
@@ -507,6 +544,7 @@ struct Index {
             this.retryNote = '';
             this.status = STATUS_CONNECTED;
             this.saveHomeCache();
+            this.loadHomeItems(true);
             hilog.info(DOMAIN, TAG, 'connect phase1 applied rows=%{public}d in %{public}dms',
               partial.rows.length, Date.now() - attemptStartedAt);
           });
@@ -533,6 +571,8 @@ struct Index {
         hilog.info(DOMAIN, TAG, 'timing connect_ms=%{public}d since_page_ms=%{public}d rows=%{public}d bots=%{public}d',
           connectMs, Date.now() - this.appearedAt, result.rows.length, result.bots.bots.length);
         this.startHomePoll();
+        this.startHomeItemsPoll();
+        this.loadHomeItems(false);
         this.loadAvatars();
         this.loadAutomationCount();
         return;
@@ -889,6 +929,8 @@ struct Index {
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
       this.saveHomeCache();
+      // Todos ride their own cheap call; they must not wait on the full workspace refresh.
+      this.loadHomeItems(true);
       this.loadAvatars();
       this.loadAutomationCount();
       if (!quiet) {
@@ -923,6 +965,215 @@ struct Index {
         this.doRefresh(true);
       }
     }, HOME_POLL_MS);
+  }
+
+  /** Todos poll cheaply on their own 4s timer while the overview tab is visible. */
+  private startHomeItemsPoll(): void {
+    if (this.homeItemsTimer !== -1) {
+      return;
+    }
+    this.homeItemsTimer = setInterval((): void => {
+      if (!this.demoMode && this.wantConnection && this.status === STATUS_CONNECTED && !this.restoring
+        && this.activeTab === 0 && this.paths.size() === 0) {
+        this.loadHomeItems(true);
+      }
+    }, HOME_ITEMS_POLL_MS);
+  }
+
+  /**
+   * Reads open todos across bots. Independent of `doRefresh`: no worktree/bot ps payload, so it
+   * stays fast even when the full home refresh takes seconds. Writes bump the epoch so an answer
+   * that started before the write cannot overwrite the optimistic state.
+   */
+  private async loadHomeItems(quiet: boolean = true): Promise<void> {
+    if (this.demoMode) {
+      this.homeItems = rankHomeItems(buildDemoItems(Date.now()), Date.now(), HOME_ITEMS_LIMIT);
+      this.homeItemsTotal = this.homeItems.length;
+      this.homeItemsLoading = false;
+      this.homeItemsError = '';
+      return;
+    }
+    if (!this.service.isConnected()) {
+      if (!quiet) {
+        this.homeItemsLoading = false;
+      }
+      return;
+    }
+    if (this.homeItemsInFlight) {
+      if (!quiet) {
+        this.homeItemsQueued = true;
+      }
+      return;
+    }
+    this.homeItemsInFlight = true;
+    if (!quiet) {
+      this.homeItemsLoading = true;
+    }
+    const startedAt = Date.now();
+    const epoch = this.homeItemsEpoch;
+    try {
+      const page = await readHomeItems(this.service, this.bots);
+      if (epoch !== this.homeItemsEpoch) {
+        hilog.info(DOMAIN, TAG, 'timing home_items_stale ms=%{public}d epoch=%{public}d',
+          Date.now() - startedAt, epoch);
+        return;
+      }
+      this.homeItems = page.rows;
+      this.homeItemsTotal = page.total;
+      this.homeItemsLoading = false;
+      this.homeItemsError = page.botsFailed > 0 && page.botsOk === 0 ? '读取待办失败，下拉重试' : '';
+      hilog.info(DOMAIN, TAG, 'timing home_items_ui_ms=%{public}d rows=%{public}d total=%{public}d',
+        Date.now() - startedAt, page.rows.length, page.total);
+    } catch (err) {
+      if (epoch === this.homeItemsEpoch) {
+        this.homeItemsError = '读取待办失败：' + hostErrorText(err);
+        this.homeItemsLoading = false;
+      }
+      hilog.warn(DOMAIN, TAG, 'home items load failed: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+    } finally {
+      this.homeItemsInFlight = false;
+      this.homeItemsLoading = false;
+      if (this.homeItemsQueued) {
+        this.homeItemsQueued = false;
+        this.loadHomeItems(true);
+      }
+    }
+  }
+
+  private botForRow(row: HomeItemRow): BotRow {
+    for (let i = 0; i < this.bots.length; i++) {
+      if (this.bots[i].id === row.botId && this.bots[i].hostId === row.hostId) {
+        return this.bots[i];
+      }
+    }
+    const bot = new BotRow();
+    bot.id = row.botId;
+    bot.name = row.botName;
+    bot.hostId = row.hostId;
+    return bot;
+  }
+
+  /** One tap from the home todo row opens its detail page directly. */
+  private openHomeItem(row: HomeItemRow): void {
+    this.selectedHomeItem = toBotItem(row);
+    this.selectedHomeBot = this.botForRow(row);
+    Haptics.soft();
+    this.paths.pushPath({ name: 'home-item' });
+  }
+
+  /** Detail page pushed a local change (reply/status/snooze): update the home list immediately. */
+  private applyHomeItemChange(item: BotItemInfo, closed: boolean): void {
+    const startedAt = Date.now();
+    this.selectedHomeItem = item;
+    this.homeItemsEpoch++;
+    const now = Date.now();
+    const bot = this.selectedHomeBot;
+    const remaining: HomeItemRow[] = [];
+    let had = false;
+    for (let i = 0; i < this.homeItems.length; i++) {
+      if (this.homeItems[i].uid === item.uid) {
+        had = true;
+      } else {
+        remaining.push(this.homeItems[i]);
+      }
+    }
+    const stillOpen = !closed && isOpenStatus(item.status) && !(item.snoozedUntil > now);
+    if (stillOpen) {
+      remaining.push(homeRowFromItem(bot.id, bot.name, bot.hostId, item, false));
+    } else if (had && this.homeItemsTotal > 0) {
+      this.homeItemsTotal--;
+    }
+    this.homeItems = rankHomeItems(remaining, now, HOME_ITEMS_LIMIT);
+    this.homeItemsLoading = false;
+    hilog.info(DOMAIN, TAG, 'timing home_item_apply_ms=%{public}d status=%{public}s closed=%{public}s uid=%{public}s rows=%{public}d',
+      Date.now() - startedAt, item.status, closed ? 'true' : 'false', item.uid, this.homeItems.length);
+  }
+
+  /** Targeted single-bot todo refresh right after an action; other bots' rows stay put. */
+  private async refreshHomeItemsForBot(bot: BotRow): Promise<void> {
+    if (this.demoMode || !this.service.isConnected() || bot.id.length === 0) {
+      return;
+    }
+    const startedAt = Date.now();
+    const epoch = this.homeItemsEpoch;
+    try {
+      const rows = await readBotHomeItems(this.service, bot);
+      if (epoch !== this.homeItemsEpoch) {
+        return;
+      }
+      this.homeItems = mergeBotHomeItems(this.homeItems, bot.id, rows, Date.now(), HOME_ITEMS_LIMIT);
+      hilog.info(DOMAIN, TAG, 'timing home_items_bot_refresh_ms=%{public}d bot=%{public}s rows=%{public}d',
+        Date.now() - startedAt, bot.name, rows.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'home items bot refresh failed bot=%{public}s err=%{public}s',
+        bot.name, String(err));
+    }
+  }
+
+  /** Inline quick reply from the home row: optimistic local update, then targeted refresh. */
+  private async quickReplyFromHome(row: HomeItemRow, decisionIndex: number,
+    replyIndex: number): Promise<void> {
+    const startedAt = Date.now();
+    const text = homeReplyText(row, decisionIndex, replyIndex);
+    if (text.length === 0 || this.replyingUid.length > 0) {
+      return;
+    }
+    Haptics.soft();
+    if (this.demoMode) {
+      this.applyLocalReply(row, text, startedAt, 0);
+      return;
+    }
+    if (!this.service.isConnected()) {
+      promptAction.showToast({ message: '连接已断开，请稍后重试' });
+      return;
+    }
+    this.replyingUid = row.uid;
+    const writeStartedAt = Date.now();
+    try {
+      await commentBotItem(this.service, row.hostId, row.uid, text, row.questionId);
+      const writeMs = Date.now() - writeStartedAt;
+      this.homeItemsEpoch++;
+      this.applyLocalReply(row, text, startedAt, writeMs);
+      this.replyingUid = '';
+      promptAction.showToast({ message: '已回复' });
+      this.refreshHomeItemsForBot(this.botForRow(row));
+    } catch (err) {
+      this.replyingUid = '';
+      promptAction.showToast({ message: '发送失败：' + hostErrorText(err) });
+      hilog.warn(DOMAIN, TAG, 'home quick reply failed uid=%{public}s err=%{public}s',
+        row.uid, err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  private applyLocalReply(row: HomeItemRow, text: string, startedAt: number, writeMs: number): void {
+    const uiStartedAt = Date.now();
+    const updated = new HomeItemRow();
+    updated.uid = row.uid;
+    updated.botId = row.botId;
+    updated.botName = row.botName;
+    updated.hostId = row.hostId;
+    updated.number = row.number;
+    updated.title = row.title;
+    updated.status = row.status === 'needs_you' ? 'working' : row.status;
+    updated.waitText = row.waitText;
+    updated.description = row.description;
+    updated.doneMeans = row.doneMeans;
+    updated.closeNote = row.closeNote;
+    updated.snoozedUntil = row.snoozedUntil;
+    updated.lastActivityAt = Date.now();
+    updated.unseen = false;
+    updated.summary = '已回复：' + text;
+    const next: HomeItemRow[] = [];
+    for (let i = 0; i < this.homeItems.length; i++) {
+      if (this.homeItems[i].uid !== row.uid) {
+        next.push(this.homeItems[i]);
+      }
+    }
+    next.push(updated);
+    this.homeItems = rankHomeItems(next, Date.now(), HOME_ITEMS_LIMIT);
+    hilog.info(DOMAIN, TAG, 'timing action_ms kind=home_reply write_ms=%{public}d ui_ms=%{public}d total_ms=%{public}d uid=%{public}s',
+      writeMs, Date.now() - uiStartedAt, Date.now() - startedAt, row.uid);
   }
 
   /** Refresh only when home is the visible screen; quiet refreshes are throttled for tab churn. */
@@ -1437,6 +1688,27 @@ struct Index {
       .hideTitleBar(true)
       // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
       // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
+    } else if (name === 'home-item') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          BotItemDetailPage({
+            item: this.selectedHomeItem,
+            botName: this.selectedHomeBot.name,
+            service: this.service,
+            hostId: this.selectedHomeBot.hostId,
+            demoMode: this.demoMode,
+            onChanged: (item: BotItemInfo, closed: boolean): void => {
+              this.applyHomeItemChange(item, closed);
+            },
+            onBack: (): void => { this.popHome(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
       .backgroundColor($r('app.color.canvas'))
     } else if (name === 'bot') {
       NavDestination() {
@@ -2040,6 +2312,14 @@ struct Index {
           topInset: this.tabTopInset(),
           bots: this.bots,
           rows: this.rows,
+          homeItems: this.homeItems,
+          homeItemsLoading: this.homeItemsLoading,
+          homeItemsError: this.homeItemsError,
+          replyingUid: this.replyingUid,
+          onOpenTodo: (row: HomeItemRow): void => { this.openHomeItem(row); },
+          onQuickReply: (row: HomeItemRow, decisionIndex: number, replyIndex: number): void => {
+            this.quickReplyFromHome(row, decisionIndex, replyIndex);
+          },
           refreshing: this.refreshing,
           onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },

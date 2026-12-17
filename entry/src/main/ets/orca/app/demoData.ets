@@ -5,6 +5,7 @@
  */
 import { AgentSession, BotRow, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
 import { RepoInfo } from './ConnectionService';
+import { HomeItemDecisionInfo, HomeItemReplyInfo, HomeItemRow, homeItemSummary } from './homeItems';
 
 const MINUTE: number = 60 * 1000;
 const HOUR: number = 60 * MINUTE;
@@ -177,6 +178,59 @@ export function buildDemoBots(now: number): BotRow[] {
     '今天的项目进展汇总：2 个会话进行中，1 项等待审批。', '每天早上汇总项目进展', '',
     '~/Projects/notes-site', 'demo-home-3', 'demo-session-5');
   return [orange, dot, star];
+}
+
+function demoReply(label: string, detail: string, recommended: boolean): HomeItemReplyInfo {
+  const reply = new HomeItemReplyInfo();
+  reply.label = label;
+  reply.detail = detail;
+  reply.recommended = recommended;
+  return reply;
+}
+
+function demoItem(uid: string, botId: string, botName: string, hostId: string, number: number,
+  title: string, status: string, questionText: string, questionGist: string, waitText: string,
+  description: string, lastActivityAt: number, unseen: boolean): HomeItemRow {
+  const row = new HomeItemRow();
+  row.uid = uid;
+  row.botId = botId;
+  row.botName = botName;
+  row.hostId = hostId;
+  row.number = number;
+  row.title = title;
+  row.status = status;
+  row.questionText = questionText;
+  row.questionGist = questionGist;
+  row.waitText = waitText;
+  row.description = description;
+  row.lastActivityAt = lastActivityAt;
+  row.unseen = unseen;
+  row.summary = homeItemSummary(questionGist, questionText, waitText, description, status);
+  return row;
+}
+
+/** Three fictional todos: one needs you with quick replies, two in progress. */
+export function buildDemoItems(now: number): HomeItemRow[] {
+  const ask = demoItem('demo-item-1', 'demo-bot-1', '小橘', 'demo-host-yunshan', 12,
+    '引导页卡片间距收尾', 'needs_you', '把引导页卡片间距统一成 16，还是保持现在的 12？',
+    '引导页卡片间距统一成 16，还是保持 12？', '', '三段引导页已接入弹簧转场，间距需要你拍板。',
+    now - 3 * MINUTE, true);
+  ask.questionId = 'demo-question-1';
+  const decision = new HomeItemDecisionInfo();
+  decision.question = '卡片间距选哪个？';
+  decision.replies.push(demoReply('保持 12（推荐）', '和现有卡片一致，改动最小', true));
+  decision.replies.push(demoReply('统一成 16', '更宽松，需要回归 2 个页面', false));
+  ask.decisions.push(decision);
+
+  const working = demoItem('demo-item-2', 'demo-bot-1', '小橘', 'demo-host-yunshan', 13,
+    '替换启动图占位资源', 'working', '', '', '正在生成深色模式启动图',
+    '深色模式的启动图三件套正在生成，完成后会自动替换占位资源。', now - 8 * MINUTE, false);
+
+  const waiting = demoItem('demo-item-3', 'demo-bot-2', '墨点', 'demo-host-yunshan', 7,
+    '图标规范术语确认', 'waiting', '', '', '等你确认 2 处术语',
+    '规范里 2 处术语需要你确认后，才能同步给设计组。', now - 35 * MINUTE, false);
+
+  return [ask, working, waiting];
 }
 
 /** Six sample messages plus one pending approval, tailored with the session's own title. */

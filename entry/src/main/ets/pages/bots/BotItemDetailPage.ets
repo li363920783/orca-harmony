@@ -1,4 +1,5 @@
 /** One item: its words, the agent's ask as quick replies, its activity, and a comment box. */
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotItemDecisionInfo, BotItemDetailInfo, BotItemEventInfo, BotItemInfo, BotItemReplyInfo,
@@ -18,13 +19,60 @@ const PHASE_IDLE: string = 'idle';
 const PHASE_SENDING: string = 'sending';
 const SHEET_STATUS: string = 'status';
 const SHEET_SNOOZE: string = 'snooze';
+const DOMAIN: number = 0x0000;
+const TAG: string = 'OrcaNative';
+
+function cloneReply(src: BotItemReplyInfo): BotItemReplyInfo {
+  const reply = new BotItemReplyInfo();
+  reply.label = src.label;
+  reply.detail = src.detail;
+  reply.recommended = src.recommended;
+  return reply;
+}
+
+function cloneDecision(src: BotItemDecisionInfo): BotItemDecisionInfo {
+  const decision = new BotItemDecisionInfo();
+  decision.question = src.question;
+  decision.multi = src.multi;
+  for (let i = 0; i < src.replies.length; i++) {
+    decision.replies.push(cloneReply(src.replies[i]));
+  }
+  return decision;
+}
+
+function cloneItem(src: BotItemInfo): BotItemInfo {
+  const item = new BotItemInfo();
+  item.uid = src.uid;
+  item.number = src.number;
+  item.title = src.title;
+  item.description = src.description;
+  item.doneMeans = src.doneMeans;
+  item.closeNote = src.closeNote;
+  item.status = src.status;
+  item.questionId = src.questionId;
+  item.questionText = src.questionText;
+  item.questionGist = src.questionGist;
+  item.waitText = src.waitText;
+  item.snoozedUntil = src.snoozedUntil;
+  item.lastActivityAt = src.lastActivityAt;
+  item.othersLastEventId = src.othersLastEventId;
+  item.hasLiveWorker = src.hasLiveWorker;
+  for (let i = 0; i < src.decisions.length; i++) {
+    item.decisions.push(cloneDecision(src.decisions[i]));
+  }
+  return item;
+}
 
 @ComponentV2
 export struct BotItemDetailPage {
   @Param item: BotItemInfo = new BotItemInfo();
   @Param service: ConnectionService = new ConnectionService();
   @Param hostId: string = '';
+  @Param botName: string = '';
+  @Param demoMode: boolean = false;
   @Event onBack: () => void = (): void => {};
+  @Event onChanged: (item: BotItemInfo, closed: boolean) => void =
+    (item: BotItemInfo, closed: boolean): void => {};
 
   @Local detail: BotItemDetailInfo | undefined = undefined;
   @Local loading: boolean = true;
@@ -34,29 +82,107 @@ export struct BotItemDetailPage {
   /** One sheet, two contents: ArkUI binds only the last bindSheet on a component. */
   @Local sheetOpen: boolean = false;
   @Local sheetMode: string = SHEET_STATUS;
+  @Local waitInputOpen: boolean = false;
+  @Local waitDraft: string = '';
   @Local insets: WindowInsets = windowInsets();
+  private localEventSeq: number = 0;
 
   aboutToAppear(): void {
-    this.load();
+    this.load(false);
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
-    this.loading = true;
-    this.errorText = '';
-    try {
-      this.detail = await readBotItem(this.service, this.hostId, this.item.uid);
-    } catch (err) {
-      this.errorText = '读取事项失败：' + hostErrorText(err);
+  private makeEvent(kind: string, actorName: string, text: string, from: string, to: string,
+    at: number): BotItemEventInfo {
+    this.localEventSeq++;
+    const event = new BotItemEventInfo();
+    event.id = 'local-' + this.localEventSeq;
+    event.kind = kind;
+    event.actorName = actorName;
+    event.text = text;
+    event.from = from;
+    event.to = to;
+    event.at = at;
+    return event;
+  }
+
+  private async load(quiet: boolean): Promise<void> {
+    const startedAt = Date.now();
+    if (this.demoMode) {
+      this.loading = false;
+      this.errorText = '';
+      if (this.detail === undefined) {
+        const demoDetail = new BotItemDetailInfo();
+        demoDetail.item = cloneItem(this.item);
+        const at = demoDetail.item.lastActivityAt > 0 ? demoDetail.item.lastActivityAt : startedAt;
+        const made = this.makeEvent('made', 'Orca', '', '', '', at - 60 * 1000);
+        demoDetail.events.push(made);
+        if (demoDetail.item.questionText.length > 0) {
+          demoDetail.events.push(this.makeEvent('commented', 'Orca',
+            demoDetail.item.questionText, '', '', at));
+        } else if (demoDetail.item.waitText.length > 0) {
+          demoDetail.events.push(this.makeEvent('commented', 'Orca',
+            demoDetail.item.waitText, '', '', at));
+        }
+        this.detail = demoDetail;
+      }
+      if (!quiet) {
+        hilog.info(DOMAIN, TAG, 'timing detail_open_ms=%{public}d item=%{public}s demo=true',
+          Date.now() - startedAt, this.item.uid);
+      }
+      return;
     }
-    this.loading = false;
+    if (!quiet) {
+      this.loading = true;
+      this.errorText = '';
+    }
+    try {
+      const next = await readBotItem(this.service, this.hostId, this.item.uid, true);
+      this.detail = next;
+      if (!quiet) {
+        hilog.info(DOMAIN, TAG, 'timing detail_open_ms=%{public}d item=%{public}s events=%{public}d',
+          Date.now() - startedAt, this.item.uid, next.events.length);
+      } else {
+        hilog.info(DOMAIN, TAG, 'timing detail_refresh_ms=%{public}d item=%{public}s events=%{public}d',
+          Date.now() - startedAt, this.item.uid, next.events.length);
+      }
+      this.emitChanged();
+    } catch (err) {
+      if (!quiet) {
+        this.errorText = '读取事项失败：' + hostErrorText(err);
+      } else {
+        hilog.warn(DOMAIN, TAG, 'detail quiet refresh failed item=%{public}s err=%{public}s',
+          this.item.uid, String(err));
+      }
+    }
+    if (!quiet) {
+      this.loading = false;
+    }
   }
 
   private current(): BotItemInfo {
     return this.detail !== undefined ? this.detail.item : this.item;
+  }
+
+  private emitChanged(): void {
+    const item = this.current();
+    this.onChanged(item, !isOpenStatus(item.status));
+  }
+
+  private commitLocal(nextItem: BotItemInfo, event: BotItemEventInfo): void {
+    const detail = new BotItemDetailInfo();
+    detail.item = nextItem;
+    if (this.detail !== undefined) {
+      for (let i = 0; i < this.detail.events.length; i++) {
+        detail.events.push(this.detail.events[i]);
+      }
+    }
+    detail.events.push(event);
+    this.detail = detail;
+    this.emitChanged();
   }
 
   private canSend(): boolean {
@@ -69,15 +195,50 @@ export struct BotItemDetailPage {
     }
     this.phase = PHASE_SENDING;
     this.errorText = '';
+    const now = Date.now();
+    if (this.demoMode) {
+      const prev = this.current();
+      const next = cloneItem(prev);
+      if (questionId.length > 0 && prev.status === ITEM_STATUS_NEEDS_YOU) {
+        next.status = ITEM_STATUS_WORKING;
+      }
+      next.decisions = [];
+      next.questionId = '';
+      next.questionText = '';
+      next.questionGist = '';
+      next.lastActivityAt = now;
+      this.draft = '';
+      this.phase = PHASE_IDLE;
+      this.commitLocal(next, this.makeEvent('commented', '你', text, '', '', now));
+      promptAction.showToast({ message: '已回复' });
+      return;
+    }
+    const startedAt = Date.now();
     try {
       await commentBotItem(this.service, this.hostId, this.item.uid, text, questionId);
+      const writeMs = Date.now() - startedAt;
+      const prev = this.current();
+      const next = cloneItem(prev);
+      if (questionId.length > 0 && prev.status === ITEM_STATUS_NEEDS_YOU) {
+        next.status = ITEM_STATUS_WORKING;
+      }
+      next.decisions = [];
+      next.questionId = '';
+      next.questionText = '';
+      next.questionGist = '';
+      next.lastActivityAt = Date.now();
       this.draft = '';
-      await this.load();
+      const emitStarted = Date.now();
+      this.commitLocal(next, this.makeEvent('commented', '你', text, '', '', next.lastActivityAt));
+      hilog.info(DOMAIN, TAG, 'timing action_ms kind=comment write_ms=%{public}d emit_ms=%{public}d item=%{public}s',
+        writeMs, Date.now() - emitStarted, this.item.uid);
+      this.phase = PHASE_IDLE;
       promptAction.showToast({ message: '已发送' });
+      this.load(true);
     } catch (err) {
       this.errorText = '发送失败：' + hostErrorText(err);
+      this.phase = PHASE_IDLE;
     }
-    this.phase = PHASE_IDLE;
   }
 
   /** A quick reply answers the ask by its questionId; several questions prefix the line with its prompt. */
@@ -85,13 +246,37 @@ export struct BotItemDetailPage {
     return this.current().decisions.length > 1 ? decision.question + ' → ' + reply.label : reply.label;
   }
 
-  private async changeStatus(status: string): Promise<void> {
+  private async changeStatus(status: string, note: string = ''): Promise<void> {
     this.sheetOpen = false;
+    this.waitInputOpen = false;
+    this.waitDraft = '';
     this.errorText = '';
-    try {
-      await setBotItemStatus(this.service, this.hostId, [this.item.uid], status, '');
-      await this.load();
+    const now = Date.now();
+    if (this.demoMode) {
+      const prev = this.current();
+      const next = cloneItem(prev);
+      next.status = status;
+      next.waitText = status === ITEM_STATUS_WAITING ? note : '';
+      next.lastActivityAt = now;
+      this.commitLocal(next, this.makeEvent('status', '你', note, prev.status, status, now));
       promptAction.showToast({ message: '状态已改为' + statusLabel(status) });
+      return;
+    }
+    const startedAt = Date.now();
+    try {
+      await setBotItemStatus(this.service, this.hostId, [this.item.uid], status, note);
+      const writeMs = Date.now() - startedAt;
+      const prev = this.current();
+      const next = cloneItem(prev);
+      next.status = status;
+      next.waitText = status === ITEM_STATUS_WAITING ? note : '';
+      next.lastActivityAt = Date.now();
+      const emitStarted = Date.now();
+      this.commitLocal(next, this.makeEvent('status', '你', note, prev.status, status, next.lastActivityAt));
+      hilog.info(DOMAIN, TAG, 'timing action_ms kind=status write_ms=%{public}d emit_ms=%{public}d item=%{public}s status=%{public}s',
+        writeMs, Date.now() - emitStarted, this.item.uid, status);
+      promptAction.showToast({ message: '状态已改为' + statusLabel(status) });
+      this.load(true);
     } catch (err) {
       this.errorText = '改状态失败：' + hostErrorText(err);
     }
@@ -103,23 +288,55 @@ export struct BotItemDetailPage {
     this.errorText = '';
     const now = Date.now();
     const until = preset.length === 0 ? null : snoozeUntil(preset, now);
-    try {
-      await snoozeBotItem(this.service, this.hostId, this.current(), until);
-      await this.load();
+    const untilMs = until === null ? 0 : until;
+    if (this.demoMode) {
+      const next = cloneItem(this.current());
+      next.snoozedUntil = untilMs;
+      this.commitLocal(next, this.makeEvent(preset.length === 0 ? 'unsnoozed' : 'snoozed',
+        '你', '', '', '', now));
       promptAction.showToast({ message: until === null ? '已取消延后'
         : '延后到 ' + snoozeUntilLabel(until, now) });
+      return;
+    }
+    const startedAt = Date.now();
+    try {
+      await snoozeBotItem(this.service, this.hostId, this.current(), until);
+      const writeMs = Date.now() - startedAt;
+      const next = cloneItem(this.current());
+      next.snoozedUntil = untilMs;
+      const emitStarted = Date.now();
+      this.commitLocal(next, this.makeEvent(preset.length === 0 ? 'unsnoozed' : 'snoozed',
+        '你', '', '', '', Date.now()));
+      hilog.info(DOMAIN, TAG, 'timing action_ms kind=snooze write_ms=%{public}d emit_ms=%{public}d item=%{public}s',
+        writeMs, Date.now() - emitStarted, this.item.uid);
+      promptAction.showToast({ message: until === null ? '已取消延后'
+        : '延后到 ' + snoozeUntilLabel(until, now) });
+      this.load(true);
     } catch (err) {
       this.errorText = '延后失败：' + hostErrorText(err);
     }
   }
 
   private openSheet(mode: string): void {
+    this.waitInputOpen = false;
     this.sheetMode = mode;
     this.sheetOpen = true;
   }
 
   private snoozed(): boolean {
     return isOpenStatus(this.current().status) && this.current().snoozedUntil > Date.now();
+  }
+
+  /** Newest activity first; the show RPC returns events oldest first. */
+  private newestEvents(): BotItemEventInfo[] {
+    const out: BotItemEventInfo[] = [];
+    if (this.detail === undefined) {
+      return out;
+    }
+    for (let i = this.detail.events.length - 1; i >= 0; i--) {
+      out.push(this.detail.events[i]);
+    }
+    return out;
   }
 
   private eventLine(event: BotItemEventInfo): string {
@@ -134,6 +351,9 @@ export struct BotItemDetailPage {
     } else if (event.kind === 'status') {
       body = event.actorName + ' 把状态从「' + statusLabel(event.from) + '」改为「'
         + statusLabel(event.to) + '」';
+      if (event.text.length > 0) {
+        body += '：' + event.text;
+      }
     } else if (event.kind === 'linked') {
       body = event.actorName + ' 关联了内容';
     } else if (event.kind === 'snoozed') {
@@ -207,7 +427,14 @@ export struct BotItemDetailPage {
     .width('100%')
     .height(46)
     .padding({ left: 4, right: 4 })
-    .onClick((): void => { this.changeStatus(status); })
+    .onClick((): void => {
+      if (status === ITEM_STATUS_WAITING && this.current().status !== ITEM_STATUS_WAITING) {
+        this.waitInputOpen = true;
+        this.waitDraft = this.current().waitText;
+        return;
+      }
+      this.changeStatus(status);
+    })
   }
 
   @Builder
@@ -234,6 +461,30 @@ export struct BotItemDetailPage {
       this.statusOption('待你处理', ITEM_STATUS_NEEDS_YOU)
       this.statusOption('已完成', ITEM_STATUS_DONE)
       this.statusOption('已取消', ITEM_STATUS_CANCELED)
+      if (this.waitInputOpen) {
+        Text('在等什么？（必填，一行）')
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .margin({ top: 6 })
+        TextInput({ text: this.waitDraft, placeholder: '例如：等 CI 跑完 / 等账号绑定' })
+          .fontSize(14)
+          .height(42)
+          .width('100%')
+          .backgroundColor($r('app.color.subtle'))
+          .borderRadius(12)
+          .onChange((value: string): void => { this.waitDraft = value; })
+        Button('设为等待中')
+          .width('100%')
+          .height(42)
+          .fontSize(14)
+          .fontColor($r('app.color.on_primary_action'))
+          .backgroundColor($r('app.color.primary_action'))
+          .borderRadius(12)
+          .enabled(this.waitDraft.trim().length > 0)
+          .opacity(this.waitDraft.trim().length > 0 ? 1 : 0.4)
+          .onClick((): void => { this.changeStatus(ITEM_STATUS_WAITING, this.waitDraft.trim()); })
+      }
     }
     .width('100%')
     .padding({ left: 18, right: 18, top: 16, bottom: 24 })
@@ -299,7 +550,8 @@ export struct BotItemDetailPage {
 
         Column({ space: 10 }) {
           Row({ space: 8 }) {
-            Text('#' + this.current().number)
+            Text(this.botName.length > 0 ? '#' + this.current().number + ' · ' + this.botName
+              : '#' + this.current().number)
               .fontSize(12)
               .fontColor($r('app.color.faint'))
             Blank()
@@ -395,9 +647,9 @@ export struct BotItemDetailPage {
         }
 
         Column({ space: 8 }) {
-          this.sectionLabel('动态')
+          this.sectionLabel('动态 · 最新在上')
           if (this.detail !== undefined && this.detail.events.length > 0) {
-            ForEach(this.detail.events, (event: BotItemEventInfo): void => {
+            ForEach(this.newestEvents(), (event: BotItemEventInfo): void => {
               Row({ space: 8 }) {
                 Circle().width(6).height(6).fill($r('app.color.faint'))
                 Text(event.kind === 'commented' && event.text.length > 0
@@ -471,14 +723,14 @@ export struct BotItemDetailPage {
         actionBusy: this.loading,
         actionEnabled: !this.loading,
         onBack: this.onBack,
-        onAction: (): void => { this.load(); }
+        onAction: (): void => { this.load(false); }
       })
       this.bodyView()
     }
     .width('100%')
     .height('100%')
     .bindSheet($$this.sheetOpen, this.sheetBody(), {
-      height: this.sheetMode === SHEET_SNOOZE ? 320 : 420,
+      height: this.sheetMode === SHEET_SNOOZE ? 320 : (this.waitInputOpen ? 620 : 420),
       dragBar: true,
       backgroundColor: $r('app.color.dialog')
     })

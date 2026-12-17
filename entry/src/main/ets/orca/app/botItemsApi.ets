@@ -468,6 +468,7 @@ class OwnerListRequest {
 
 class OwnerShowRequest {
   item: string = '';
+  newest?: boolean;
 }
 
 class OwnerCommentRequest {
@@ -481,6 +482,7 @@ class OwnerStatusRequest {
   items: string[] = [];
   status: string = '';
   comment?: string;
+  note?: string;
 }
 
 // ---- reads ----
@@ -545,9 +547,12 @@ export async function readBotItems(service: ConnectionService, hostId: string, b
 
 /** One item and its event page (oldest first). */
 export async function readBotItem(service: ConnectionService, hostId: string,
-  itemUid: string): Promise<BotItemDetailInfo> {
+  itemUid: string, newest: boolean = false): Promise<BotItemDetailInfo> {
   const request = new OwnerShowRequest();
   request.item = itemUid;
+  if (newest) {
+    request.newest = true;
+  }
   const result = await itemsCall<ShowSource>(service, hostId, 'bots.items.owner.show', request);
   const detail = new BotItemDetailInfo();
   detail.item = parseBotItem(result.item);
@@ -562,12 +567,12 @@ export async function readBotItem(service: ConnectionService, hostId: string,
 
 /** Changes one or many items' status; a Cancel needs a reason, Needs you may carry a comment. */
 export async function setBotItemStatus(service: ConnectionService, hostId: string,
-  uids: string[], status: string, comment: string): Promise<void> {
+  uids: string[], status: string, note: string): Promise<void> {
   const request = new OwnerStatusRequest();
   request.items = uids;
   request.status = status;
-  if (comment.length > 0) {
-    request.comment = comment;
+  if (note.length > 0) {
+    request.note = note;
   }
   await itemsCall<StatusReplySource>(service, hostId, 'bots.items.owner.status', request);
 }

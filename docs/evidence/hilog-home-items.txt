@@ -1,0 +1,184 @@
+12-17 18:02:07.648 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=1841 bots_ms=1211 total_ms=3052 rows=43 bots=1
+12-17 18:02:08.133 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=primary rows_ms=2964 bots_ms=573 total_ms=3537 rows=319 bots=6
+12-17 18:02:08.151 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing connect fetch_ms=3555 hosts=2 rows=362 bots=7
+12-17 18:02:08.165 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing connect_ms=14581 since_page_ms=14952 rows=362 bots=7
+12-17 18:02:08.857 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=708 items=7 total=7
+12-17 18:02:08.869 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=362 bots=7
+12-17 18:02:08.879 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=362 bots=7
+12-17 18:02:09.566 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1416 items=5 total=5
+12-17 18:02:09.896 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1747 items=37 total=37
+12-17 18:02:10.080 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1931 items=12 total=12
+12-17 18:02:10.473 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2324 items=21 total=21
+12-17 18:02:10.479 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2329 items=0 total=0
+12-17 18:02:10.866 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2716 items=16 total=16
+12-17 18:02:10.866 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2718 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:10.866 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2718 rows=8 total=98
+12-17 18:02:11.397 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=531 items=7 total=7
+12-17 18:02:12.097 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1230 items=37 total=37
+12-17 18:02:12.264 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1396 items=5 total=5
+12-17 18:02:12.641 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=1774 items=21 total=21
+12-17 18:02:12.765 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1898 items=12 total=12
+12-17 18:02:12.769 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=1901 items=0 total=0
+12-17 18:02:13.179 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2311 items=16 total=16
+12-17 18:02:13.179 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2313 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:13.179 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2313 rows=8 total=98
+12-17 18:02:13.748 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=567 items=7 total=7
+12-17 18:02:14.225 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1043 items=5 total=5
+12-17 18:02:14.564 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1383 items=37 total=37
+12-17 18:02:14.684 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1502 items=12 total=12
+12-17 18:02:14.688 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=1506 items=0 total=0
+12-17 18:02:15.067 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=1886 items=21 total=21
+12-17 18:02:15.476 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2294 items=16 total=16
+12-17 18:02:15.476 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2295 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:15.476 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2295 rows=8 total=98
+12-17 18:02:18.080 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=889 items=5 total=5
+12-17 18:02:18.120 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=936 items=7 total=7
+12-17 18:02:18.913 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1727 items=37 total=37
+12-17 18:02:19.482 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2294 items=21 total=21
+12-17 18:02:19.601 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2412 items=12 total=12
+12-17 18:02:19.605 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2415 items=0 total=0
+12-17 18:02:20.002 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2813 items=16 total=16
+12-17 18:02:20.002 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2818 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:20.002 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2818 rows=8 total=98
+12-17 18:02:22.063 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=860 items=5 total=5
+12-17 18:02:22.103 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=909 items=7 total=7
+12-17 18:02:22.988 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1792 items=37 total=37
+12-17 18:02:23.110 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1911 items=12 total=12
+12-17 18:02:23.114 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=1912 items=0 total=0
+12-17 18:02:23.519 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2322 items=21 total=21
+12-17 18:02:23.916 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2716 items=16 total=16
+12-17 18:02:23.916 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2722 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:23.916 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2722 rows=8 total=98
+12-17 18:02:25.986 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=939 bots_ms=1128 total_ms=2067 rows=43 bots=1
+12-17 18:02:26.480 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=primary rows_ms=2055 bots_ms=507 total_ms=2562 rows=319 bots=6
+12-17 18:02:26.480 20772 20772 I A00000/dev.orca.harmony/OrcaNative: refreshAll ok, 362 workspaces, 7 bots
+12-17 18:02:26.480 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refreshAll total_ms=2562 rows=362 bots=7
+12-17 18:02:26.508 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refresh_ms=2590 quiet=true rows=362 bots=7
+12-17 18:02:26.553 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=579 items=7 total=7
+12-17 18:02:26.891 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=912 items=5 total=5
+12-17 18:02:27.254 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1279 items=37 total=37
+12-17 18:02:27.368 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1390 items=12 total=12
+12-17 18:02:27.372 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=1394 items=0 total=0
+12-17 18:02:27.854 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=1876 items=21 total=21
+12-17 18:02:28.240 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2262 items=16 total=16
+12-17 18:02:28.240 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2266 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:28.240 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2266 rows=8 total=98
+12-17 18:02:28.385 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing detail_open_ms=1436 item=ac14d146-5b98-4d0c-a919-c82289b7f341 events=50
+12-17 18:02:28.386 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_item_apply_ms=1 status=working closed=false uid=ac14d146-5b98-4d0c-a919-c82289b7f341 rows=8
+12-17 18:02:28.631 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=362 bots=7
+12-17 18:02:44.166 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=883 bots_ms=2240 total_ms=3123 rows=43 bots=1
+12-17 18:02:44.989 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=3007 items=7 total=7
+12-17 18:02:45.326 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=3343 items=37 total=37
+12-17 18:02:45.441 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=3457 items=12 total=12
+12-17 18:02:45.447 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=3462 items=0 total=0
+12-17 18:02:45.591 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=3605 items=5 total=5
+12-17 18:02:45.979 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=3996 items=21 total=21
+12-17 18:02:46.397 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=4413 items=16 total=16
+12-17 18:02:46.397 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=4415 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:46.397 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=4415 rows=8 total=98
+12-17 18:02:47.219 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=primary rows_ms=3906 bots_ms=2273 total_ms=6179 rows=319 bots=6
+12-17 18:02:47.220 20772 20772 I A00000/dev.orca.harmony/OrcaNative: refreshAll ok, 362 workspaces, 7 bots
+12-17 18:02:47.220 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refreshAll total_ms=6180 rows=362 bots=7
+12-17 18:02:47.237 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refresh_ms=6197 quiet=true rows=362 bots=7
+12-17 18:02:47.666 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=362 bots=7
+12-17 18:02:48.668 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=1433 items=7 total=7
+12-17 18:02:49.832 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=2596 items=37 total=37
+12-17 18:02:49.959 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2723 items=12 total=12
+12-17 18:02:49.965 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2728 items=0 total=0
+12-17 18:02:51.162 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=3926 items=21 total=21
+12-17 18:02:51.560 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=4324 items=16 total=16
+12-17 18:02:54.092 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=6855 items=5 total=5
+12-17 18:02:54.093 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=6858 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:02:54.093 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=6858 rows=8 total=98
+12-17 18:02:57.710 20772 20772 I A00000/dev.orca.harmony/OrcaNative: demo mode entered rows=5 bots=3
+12-17 18:02:59.323 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing detail_open_ms=0 item=demo-item-1 demo=true
+12-17 18:03:06.471 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_item_apply_ms=0 status=working closed=false uid=demo-item-1 rows=3
+12-17 18:04:36.586 20772 20772 I A00000/dev.orca.harmony/OrcaNative: demo mode exited
+12-17 18:04:36.623 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing restore store_ms=37 links=2
+12-17 18:04:41.457 20772 20772 I A00000/dev.orca.harmony/OrcaNative: connected to L-hermes (primary), 447 capabilities
+12-17 18:04:48.347 20772 20772 I A00000/dev.orca.harmony/OrcaNative: connected to MacBook Pro (runtime:995be222-2d5c-4188-a2b3-660455dd0abf), 499 capabilities
+12-17 18:04:51.455 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=1968 bots_ms=1139 total_ms=3107 rows=43 bots=1
+12-17 18:04:52.092 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=primary rows_ms=3103 bots_ms=641 total_ms=3744 rows=317 bots=6
+12-17 18:04:52.113 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing connect fetch_ms=3765 hosts=2 rows=360 bots=7
+12-17 18:04:52.128 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing connect_ms=14852 since_page_ms=178915 rows=360 bots=7
+12-17 18:04:52.804 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=360 bots=7
+12-17 18:04:52.818 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=360 bots=7
+12-17 18:04:52.891 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=781 items=7 total=7
+12-17 18:04:53.826 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1715 items=37 total=37
+12-17 18:04:54.078 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1966 items=5 total=5
+12-17 18:04:54.577 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2466 items=21 total=21
+12-17 18:04:54.692 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2581 items=12 total=12
+12-17 18:04:54.772 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2660 items=0 total=0
+12-17 18:04:55.177 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=3065 items=16 total=16
+12-17 18:04:55.177 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=3067 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:04:55.177 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=3067 rows=8 total=98
+12-17 18:04:55.861 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=683 items=7 total=7
+12-17 18:04:56.567 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1389 items=37 total=37
+12-17 18:04:56.726 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1547 items=5 total=5
+12-17 18:04:56.850 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=1672 items=12 total=12
+12-17 18:04:56.855 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=1676 items=0 total=0
+12-17 18:04:57.232 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2054 items=21 total=21
+12-17 18:04:57.618 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2439 items=16 total=16
+12-17 18:04:57.618 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2440 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:04:57.618 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2440 rows=8 total=98
+12-17 18:05:01.082 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=943 items=5 total=5
+12-17 18:05:01.125 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=995 items=7 total=7
+12-17 18:05:02.038 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1907 items=37 total=37
+12-17 18:05:02.161 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2027 items=12 total=12
+12-17 18:05:02.541 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2408 items=21 total=21
+12-17 18:05:02.545 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2408 items=0 total=0
+12-17 18:05:02.963 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2827 items=16 total=16
+12-17 18:05:02.964 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2833 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:02.964 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2835 rows=8 total=98
+12-17 18:05:05.094 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=952 items=7 total=7
+12-17 18:05:06.362 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=2219 items=37 total=37
+12-17 18:05:06.483 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2339 items=12 total=12
+12-17 18:05:06.486 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2341 items=0 total=0
+12-17 18:05:07.094 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2951 items=21 total=21
+12-17 18:05:07.494 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=3348 items=16 total=16
+12-17 18:05:08.655 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=4509 items=5 total=5
+12-17 18:05:08.656 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=4514 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:08.656 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=4515 rows=8 total=98
+12-17 18:05:09.821 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=1359 bots_ms=966 total_ms=2325 rows=43 bots=1
+12-17 18:05:10.695 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=primary rows_ms=2322 bots_ms=877 total_ms=3199 rows=317 bots=6
+12-17 18:05:10.695 20772 20772 I A00000/dev.orca.harmony/OrcaNative: refreshAll ok, 360 workspaces, 7 bots
+12-17 18:05:10.695 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refreshAll total_ms=3199 rows=360 bots=7
+12-17 18:05:10.715 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing refresh_ms=3219 quiet=true rows=360 bots=7
+12-17 18:05:11.302 20772 20772 I A00000/dev.orca.harmony/OrcaNative: home cache saved rows=360 bots=7
+12-17 18:05:11.401 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=688 items=7 total=7
+12-17 18:05:12.075 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1361 items=5 total=5
+12-17 18:05:12.421 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1708 items=37 total=37
+12-17 18:05:12.949 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2236 items=21 total=21
+12-17 18:05:13.148 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2434 items=12 total=12
+12-17 18:05:13.152 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2438 items=0 total=0
+12-17 18:05:13.548 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2834 items=16 total=16
+12-17 18:05:13.549 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2836 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:13.549 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2836 rows=8 total=98
+12-17 18:05:17.333 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=906 items=7 total=7
+12-17 18:05:17.897 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1458 items=5 total=5
+12-17 18:05:18.241 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1811 items=37 total=37
+12-17 18:05:18.730 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2296 items=12 total=12
+12-17 18:05:18.734 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2296 items=0 total=0
+12-17 18:05:19.119 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2687 items=21 total=21
+12-17 18:05:19.517 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=3081 items=16 total=16
+12-17 18:05:19.517 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=3090 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:19.518 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=3091 rows=8 total=98
+12-17 18:05:21.160 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=714 items=7 total=7
+12-17 18:05:21.833 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1377 items=5 total=5
+12-17 18:05:22.260 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1810 items=37 total=37
+12-17 18:05:22.653 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2202 items=21 total=21
+12-17 18:05:22.771 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2318 items=12 total=12
+12-17 18:05:22.775 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2320 items=0 total=0
+12-17 18:05:23.171 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2717 items=16 total=16
+12-17 18:05:23.171 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2725 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:23.171 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2725 rows=8 total=98
+12-17 18:05:25.607 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=小崔 host=primary ms=1149 items=7 total=7
+12-17 18:05:25.944 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老四 host=primary ms=1483 items=37 total=37
+12-17 18:05:26.104 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老五 host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf ms=1636 items=5 total=5
+12-17 18:05:26.487 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=一诺随访 host=primary ms=2025 items=21 total=21
+12-17 18:05:26.607 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=兰大一 host=primary ms=2143 items=12 total=12
+12-17 18:05:26.613 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=牡丹江 host=primary ms=2146 items=0 total=0
+12-17 18:05:27.011 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_bot_items bot=老七 host=primary ms=2545 items=16 total=16
+12-17 18:05:27.011 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items ms=2553 bots=7 ok=7 failed=0 rows=8 total=98 needs=0
+12-17 18:05:27.011 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing home_items_ui_ms=2553 rows=8 total=98
+12-17 18:05:27.013 20772 20772 I A00000/dev.orca.harmony/OrcaNative: timing host=runtime:995be222-2d5c-4188-a2b3-660455dd0abf rows_ms=1592 bots_ms=2247 total_ms=3839 rows=43 bots=1
