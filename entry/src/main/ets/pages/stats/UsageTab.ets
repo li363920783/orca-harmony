@@ -18,7 +18,7 @@ import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE,
   SPRING_SOFT } from '../../orca/ui/Chrome';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 
-/** One range chip; `key` matches the host range contract (`today` is derived locally). */
+/** One range chip; `key` maps to the host range contract (`1d` / `7d` / `30d`). */
 class RangeOption {
   key: string = '';
   label: string = '';
@@ -476,12 +476,7 @@ export struct UsageTab {
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.ink'))
           .width('100%')
-        if (!this.usage.modelsSupported) {
-          Text('宿主目前只提供 7 天 / 一个月等区间的模型分布，今日总量由按天数据汇总，暂无法按模型拆分。')
-            .fontSize(12)
-            .fontColor($r('app.color.muted'))
-            .width('100%')
-        } else if (this.usage.modelsProblem.length > 0) {
+        if (this.usage.modelsProblem.length > 0) {
           Text('读取模型分布失败：' + this.usage.modelsProblem)
             .fontSize(12)
             .fontColor($r('app.color.muted'))

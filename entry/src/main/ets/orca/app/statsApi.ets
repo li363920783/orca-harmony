@@ -11,13 +11,9 @@ import { OrcaRpcClient } from '../protocol/rpc';
 import {
   assembleUsageReport,
   hostRangeFor,
-  localDayOf,
   ProviderUsageInput,
   providerSummaryTokens,
-  RANGE_TODAY,
-  todayTokensFromDaily,
   UsageBreakdownSource,
-  UsageDailySource,
   UsageReport,
   usageProviders,
   UsageProviderRef,
@@ -265,22 +261,6 @@ async function readProviderUsage(client: OrcaRpcClient, executionHost: string | 
   input.id = provider.id;
   input.label = provider.label;
   const range = hostRangeFor(rangeKey);
-  if (rangeKey === RANGE_TODAY) {
-    // No host "today" range: sum the `7d` daily series for the phone's local calendar day.
-    try {
-      const daily = await usageCall<UsageDailySource[]>(client, executionHost,
-        provider.prefix + ':getDaily', new UsageBasicQuery(range));
-      if (daily === undefined || daily === null || !Array.isArray(daily)) {
-        input.totalError = '返回数据为空。';
-        return input;
-      }
-      input.totalAnswered = true;
-      input.totalTokens = todayTokensFromDaily(provider.id, daily, localDayOf(new Date()));
-    } catch (err) {
-      input.totalError = usageProblemOf(err);
-    }
-    return input;
-  }
   try {
     const summary = await usageCall<UsageSummarySource>(client, executionHost,
       provider.prefix + ':getSummary', new UsageBasicQuery(range));
@@ -311,7 +291,6 @@ async function readProviderUsage(client: OrcaRpcClient, executionHost: string | 
 function failedUsageReport(rangeKey: string, problem: string): UsageReport {
   const report = new UsageReport();
   report.rangeKey = rangeKey;
-  report.modelsSupported = rangeKey !== RANGE_TODAY;
   report.problem = problem;
   return report;
 }

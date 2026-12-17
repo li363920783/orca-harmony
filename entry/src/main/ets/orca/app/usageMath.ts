@@ -1,17 +1,16 @@
 /**
  * Pure token-usage aggregation for the phone's 使用情况 tab, plus its Node check.
  *
- * Definitions mirror the desktop renderer so the two always agree:
- * - Claude has no `totalTokens`: its total is input + output + cacheRead + cacheWrite
- *   (`usage-provider-normalization.ts` `createClaudeProvider`).
- * - Codex / OpenCode / Muse carry `totalTokens` on summary, daily and breakdown rows.
- * - Model rows use the provider detail page's token count: Claude is input + output
- *   (`ClaudeUsageDetails.tsx`), the others are `totalTokens`.
- * - Host ranges are local-calendar days, both ends inclusive: `7d` is today and the
- *   6 days before it, `30d` is today and the 29 days before it
+ * Definitions mirror the host `usage.call` contract (host commit 149ae1e4220):
+ * - Every provider sends `totalTokens` on summary and breakdown rows; Claude's is
+ *   input + output + cacheRead + cacheWrite (`claude-usage-report-aggregation.ts`).
+ *   Older hosts lacked Claude's `totalTokens`, so Claude falls back to the component
+ *   sum (summary: all four fields; breakdown: input + output as before).
+ * - Host ranges are local-calendar days, both ends inclusive: `1d` is today only,
+ *   `7d` is today and the 6 days before it, `30d` is today and the 29 days before it
  *   (`usage-calendar-range.ts` `getUsageRangeCutoff`).
- * - The host has no "today" range; today's total is a local filter over a `7d` daily
- *   series, and per-model usage for today is not available from the host.
+ * - Model breakdown supports every range, including `1d`; the host sorts its rows
+ *   by `totalTokens` descending and the client re-sorts after merging providers.
  */
 
 export const RANGE_TODAY: string = 'today';
@@ -55,15 +54,6 @@ export interface UsageSummarySource {
   totalTokens?: number | null;
 }
 
-export interface UsageDailySource {
-  day?: string | null;
-  inputTokens?: number | null;
-  outputTokens?: number | null;
-  cacheReadTokens?: number | null;
-  cacheWriteTokens?: number | null;
-  totalTokens?: number | null;
-}
-
 export interface UsageBreakdownSource {
   key?: string | null;
   label?: string | null;
@@ -88,8 +78,6 @@ export class UsageReport {
   totalTokens: number = 0;
   /** True when at least one provider answered the total query (0 is a valid answer). */
   answered: boolean = false;
-  /** False for today: the host cannot slice model breakdown to a single day. */
-  modelsSupported: boolean = true;
   modelRows: ModelUsageRow[] = [];
   /** Non-empty only when nothing answered; the card shows this instead of a number. */
   problem: string = '';
@@ -126,92 +114,48 @@ export function textOr(value: string | null | undefined, fallback: string): stri
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
-/** Local calendar day as `YYYY-MM-DD`, matching the host's `getLocalUsageDay`. */
-export function localDayOf(date: Date): string {
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  return '' + date.getFullYear()
-    + '-' + (month < 10 ? '0' : '') + month
-    + '-' + (day < 10 ? '0' : '') + day;
+function hasNumber(value: number | null | undefined): boolean {
+  return value !== undefined && value !== null && !Number.isNaN(value) && Number.isFinite(value);
 }
 
-/** The local calendar day `offsetDays` away from `nowMs` (negative = past). */
-export function localDayAtOffset(nowMs: number, offsetDays: number): string {
-  const now = new Date(nowMs);
-  const shifted = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
-  return localDayOf(shifted);
-}
-
-/**
- * Whether a host-local `YYYY-MM-DD` day belongs to the selected range.
- * Matches host cutoffs: 7d includes today-6..today, 30d includes today-29..today.
- */
-export function isDayInRange(day: string, rangeKey: string, nowMs: number): boolean {
-  const today = localDayOf(new Date(nowMs));
-  if (day > today) {
-    return false;
-  }
-  if (rangeKey === RANGE_7D) {
-    return day >= localDayAtOffset(nowMs, -6);
-  }
-  if (rangeKey === RANGE_30D) {
-    return day >= localDayAtOffset(nowMs, -29);
-  }
-  return day === today;
-}
-
-/** Host `range` parameter for a phone range chip. Today reuses `7d` and filters locally. */
+/** Host `range` parameter for a phone range chip: today is the host's `1d` range. */
 export function hostRangeFor(rangeKey: string): string {
   if (rangeKey === RANGE_30D) {
     return '30d';
   }
-  return '7d';
+  if (rangeKey === RANGE_7D) {
+    return '7d';
+  }
+  return '1d';
 }
 
 export function isClaudeProvider(providerId: string): boolean {
   return providerId === PROVIDER_CLAUDE;
 }
 
-/** Summary total: Claude is input + output + cacheRead + cacheWrite; others use totalTokens. */
+/** Summary total: prefer the host's `totalTokens`; old Claude hosts only send components. */
 export function providerSummaryTokens(providerId: string,
   summary: UsageSummarySource): number {
+  if (hasNumber(summary.totalTokens)) {
+    return numOrZero(summary.totalTokens);
+  }
   if (isClaudeProvider(providerId)) {
     return numOrZero(summary.inputTokens) + numOrZero(summary.outputTokens)
       + numOrZero(summary.cacheReadTokens) + numOrZero(summary.cacheWriteTokens);
   }
-  return numOrZero(summary.totalTokens);
+  return 0;
 }
 
-/** Daily point total, same definitions as the summary. */
-export function providerDailyTokens(providerId: string, point: UsageDailySource): number {
-  if (isClaudeProvider(providerId)) {
-    return numOrZero(point.inputTokens) + numOrZero(point.outputTokens)
-      + numOrZero(point.cacheReadTokens) + numOrZero(point.cacheWriteTokens);
-  }
-  return numOrZero(point.totalTokens);
-}
-
-/** Model row tokens, matching each desktop provider detail page. */
+/** Model row tokens: prefer the host's `totalTokens`; old Claude rows only sent input + output. */
 export function providerBreakdownTokens(providerId: string,
   row: UsageBreakdownSource): number {
+  if (hasNumber(row.totalTokens)) {
+    return numOrZero(row.totalTokens);
+  }
   if (isClaudeProvider(providerId)) {
     return numOrZero(row.inputTokens) + numOrZero(row.outputTokens);
   }
-  return numOrZero(row.totalTokens);
-}
-
-/** Sum one provider's daily points that fall on today's local calendar day. */
-export function todayTokensFromDaily(providerId: string, daily: UsageDailySource[],
-  todayDay: string): number {
-  let total = 0;
-  for (let i = 0; i < daily.length; i++) {
-    const point = daily[i];
-    if (textOr(point.day, '') !== todayDay) {
-      continue;
-    }
-    total += providerDailyTokens(providerId, point);
-  }
-  return total;
+  return 0;
 }
 
 export function sanitizeModelName(label: string | null | undefined): string {
@@ -285,7 +229,6 @@ export function assembleUsageReport(rangeKey: string,
   inputs: ProviderUsageInput[]): UsageReport {
   const report = new UsageReport();
   report.rangeKey = rangeKey;
-  report.modelsSupported = rangeKey !== RANGE_TODAY;
   let answeredCount = 0;
   const totalErrors: string[] = [];
   const breakdownErrors: string[] = [];
@@ -300,9 +243,6 @@ export function assembleUsageReport(rangeKey: string,
     } else if (input.totalError.length > 0) {
       pushUnique(totalErrors, input.totalError);
       pushUnique(report.warnings, input.label + '：' + input.totalError);
-    }
-    if (!report.modelsSupported) {
-      continue;
     }
     if (input.breakdownAnswered) {
       breakdownAnsweredCount++;
@@ -320,9 +260,6 @@ export function assembleUsageReport(rangeKey: string,
     report.problem = totalErrors.length > 0
       ? totalErrors.join('；')
       : '没有可读取的 token 用量数据。';
-    return report;
-  }
-  if (!report.modelsSupported) {
     return report;
   }
   if (breakdownAnsweredCount > 0) {
