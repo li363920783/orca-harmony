@@ -1,6 +1,9 @@
 /** Sessions tab: sub-agent rows grouped by status by default, with a native filter sheet. */
-import { AgentSession, relativeTime, SessionRef, WorkspaceRow, collectSessions } from '../../orca/app/WorkspaceModels';
+import {
+  AgentSession, relativeTime, SessionRef, sessionFacts, WorkspaceRow, collectSessions
+} from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
+import { AgentMark } from '../../orca/ui/AgentMark';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 
@@ -44,30 +47,6 @@ function isDone(state: string): boolean {
 
 function isIdle(state: string): boolean {
   return !isNeeds(state) && !isRunning(state) && !isDone(state);
-}
-
-/** Stable agent colour: the same agent name always gets the same left-hand accent bar. */
-function agentTint(agent: AgentSession): ResourceColor {
-  const key: string = agent.agent.length > 0 ? agent.agent
-    : (agent.agentType.length > 0 ? agent.agentType : 'agent');
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 33 + key.charCodeAt(i)) % 9973;
-  }
-  const pick = hash % 5;
-  if (pick === 0) {
-    return $r('app.color.running');
-  }
-  if (pick === 1) {
-    return $r('app.color.transitioning');
-  }
-  if (pick === 2) {
-    return $r('app.color.active_dot');
-  }
-  if (pick === 3) {
-    return $r('app.color.session_accent');
-  }
-  return $r('app.color.notice_warning');
 }
 
 @ComponentV2
@@ -247,11 +226,6 @@ export struct SessionsTab {
   @Builder
   sessionRow(ref: SessionRef) {
     Row({ space: 11 }) {
-      Column()
-        .width(2)
-        .height(30)
-        .borderRadius(1)
-        .backgroundColor(agentTint(ref.agent))
       StateMark({ state: ref.agent.state, diameter: 9 })
       Column({ space: 2 }) {
         Text(agentTitle(ref.agent))
@@ -260,11 +234,20 @@ export struct SessionsTab {
           .fontColor($r('app.color.ink'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(ref.workspaceName + (ref.agent.agentType.length > 0 ? ' · ' + ref.agent.agentType : ''))
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 5 }) {
+          AgentMark({
+            agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
+            markSize: 13
+          })
+          Text(sessionFacts(ref, agentTitle(ref.agent)))
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)

@@ -7,9 +7,12 @@ import { curves } from '@kit.ArkUI';
 import { ChatMessageView } from '../../orca/app/chatApi';
 import { Haptics } from '../../orca/platform/Haptics';
 import { GLASS_BLUR_THIN, glassThin } from '../../orca/ui/Chrome';
+import { AgentMark } from '../../orca/ui/AgentMark';
 import { MarkdownView } from './Markdown';
 import {
   BODY_SIZE,
+  ItemMail,
+  MailLine,
   META_SIZE,
   REASON_LINE,
   REASON_SIZE,
@@ -17,6 +20,8 @@ import {
   clockText,
   copyText,
   flattenText,
+  looksLikeMail,
+  parseItemMail,
   previewLine,
   toolGlyph
 } from './ChatTheme';
@@ -30,6 +35,225 @@ const FLUID_FADE_MS: number = 180;
 const FLUID_SETTLE_MS: number = 320;
 /** 工具分组展开时内部行的错峰间隔。 */
 const TOOL_STAGGER_MS: number = 12;
+
+const MAIL_FOLD_CHARS: number = 140;
+
+/** Orchestration mail banner (ORCA:ITEMS etc.) as a native card: header, item title, quoted body, raw toggle. */
+@ComponentV2
+export struct ItemMailCard {
+  @Param message: ChatMessageView = new ChatMessageView();
+  @Local bodyOpen: boolean = false;
+  @Local rawOpen: boolean = false;
+
+  private mail(): ItemMail {
+    const parsed = parseItemMail(this.message.text);
+    return parsed !== null ? parsed : new ItemMail();
+  }
+
+  private totalChars(mail: ItemMail): number {
+    let total = 0;
+    for (let i = 0; i < mail.lines.length; i++) {
+      total += mail.lines[i].text.length;
+    }
+    return total;
+  }
+
+  private canFold(mail: ItemMail): boolean {
+    return mail.lines.length > 3 || this.totalChars(mail) > MAIL_FOLD_CHARS;
+  }
+
+  /** First lines up to MAIL_FOLD_CHARS, so a single long paragraph also folds. */
+  private foldedLines(lines: MailLine[]): MailLine[] {
+    const out: MailLine[] = [];
+    let budget = MAIL_FOLD_CHARS;
+    for (let i = 0; i < lines.length; i++) {
+      if (budget <= 0) {
+        break;
+      }
+      const source = lines[i];
+      const copy = new MailLine();
+      copy.quoted = source.quoted;
+      copy.meta = source.meta;
+      if (source.text.length <= budget) {
+        copy.text = source.text;
+        budget -= source.text.length + 1;
+      } else {
+        copy.text = source.text.substring(0, budget) + '…';
+        budget = 0;
+      }
+      out.push(copy);
+    }
+    return out;
+  }
+
+  private shownLines(mail: ItemMail): MailLine[] {
+    if (this.bodyOpen || !this.canFold(mail)) {
+      return mail.lines;
+    }
+    return this.foldedLines(mail.lines);
+  }
+
+  @Builder
+  actions() {
+    Menu() {
+      MenuItem({ content: '复制原文' })
+        .onClick((): void => { copyText(this.message.text, this.getUIContext()); })
+    }
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      Row({ space: 6 }) {
+        Stack() {
+          SymbolGlyph($r('sys.symbol.bell'))
+            .fontSize(11)
+            .fontColor([$r('app.color.session_accent_text')])
+        }
+        .width(20)
+        .height(20)
+        .borderRadius(6)
+        .backgroundColor($r('app.color.subtle'))
+
+        Text(this.mail().source)
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.session_accent_text'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        if (this.mail().kind.length > 0) {
+          Text(this.mail().kind)
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.muted'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(8)
+            .backgroundColor($r('app.color.subtle'))
+        }
+        Text(clockText(this.message.timeMs))
+          .fontSize(META_SIZE)
+          .fontColor($r('app.color.faint'))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.mail().headline.length > 0) {
+        Text(this.mail().headline)
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .lineHeight(20)
+          .width('100%')
+      }
+
+      if (this.mail().eventLabel.length > 0 || this.mail().itemNumber.length > 0) {
+        Row({ space: 6 }) {
+          if (this.mail().itemNumber.length > 0) {
+            Text('#' + this.mail().itemNumber)
+              .fontSize(10.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.session_accent_text'))
+              .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+              .borderRadius(6)
+              .backgroundColor($r('app.color.subtle'))
+          }
+          if (this.mail().eventLabel.length > 0) {
+            Text(this.mail().eventLabel)
+              .fontSize(11.5)
+              .fontColor($r('app.color.muted'))
+              .layoutWeight(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      if (this.mail().lines.length > 0) {
+        Column({ space: 3 }) {
+          ForEach(this.shownLines(this.mail()), (line: MailLine, index: number): void => {
+            if (line.quoted) {
+              Row() {
+                Text(line.text.length > 0 ? line.text : ' ')
+                  .fontSize(13)
+                  .lineHeight(19)
+                  .fontColor($r('app.color.ink_soft'))
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.subtle'))
+              .border({ width: { left: 2.5 }, color: $r('app.color.session_accent_text') })
+              .borderRadius(6)
+            } else {
+              Text(line.text.length > 0 ? line.text : ' ')
+                .fontSize(13)
+                .lineHeight(19)
+                .fontColor(line.meta ? $r('app.color.faint') : $r('app.color.ink_soft'))
+                .width('100%')
+                .padding({ left: 2 })
+            }
+          }, (line: MailLine, index: number): string => index + '|' + (line.quoted ? 'q' : 'p') + '|' + line.text.length)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      Row({ space: 14 }) {
+        if (this.canFold(this.mail())) {
+          Text(this.bodyOpen ? '收起正文' : '展开正文')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.session_accent_text'))
+            .onClick((): void => {
+              Haptics.soft();
+              this.bodyOpen = !this.bodyOpen;
+            })
+        }
+        Blank()
+        Text(this.rawOpen ? '收起原文' : '查看原文')
+          .fontSize(11.5)
+          .fontColor($r('app.color.muted'))
+          .onClick((): void => {
+            Haptics.soft();
+            this.rawOpen = !this.rawOpen;
+          })
+      }
+      .width('100%')
+      .padding({ top: 2 })
+
+      if (this.rawOpen) {
+        Scroll() {
+          Text(this.message.text)
+            .fontSize(11)
+            .lineHeight(16)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.ink_soft'))
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .width('100%')
+        .padding(10)
+        .borderRadius(10)
+        .backgroundColor($r('app.color.code_surface'))
+        .border({ width: 1, color: $r('app.color.code_border') })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(14)
+    .backgroundColor($r('app.color.raised'))
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .shadow({ radius: 12, color: $r('app.color.shadow'), offsetY: 2 })
+    .bindContextMenu(this.actions(), ResponseType.LongPress)
+  }
+}
 
 @ComponentV2
 export struct UserRow {
@@ -55,52 +279,60 @@ export struct UserRow {
   }
 
   build() {
-    Column({ space: 4 }) {
-      Row() {
-        Blank()
-        Column({ space: 6 }) {
-          ForEach(this.message.images, (uri: string): void => {
-            Image(uri)
-              .width(190)
-              .constraintSize({ maxHeight: 240 })
-              .objectFit(ImageFit.Contain)
-              .borderRadius(12)
-              .backgroundColor($r('app.color.subtle'))
-              .interpolation(ImageInterpolation.High)
-          }, (uri: string): string => uri)
-          if (this.message.text.length > 0) {
-            // No copyOption: text selection would swallow long-press and the row menu would never open.
-            Text(this.message.text)
-              .fontSize(BODY_SIZE)
-              .lineHeight(22)
-              .fontColor($r('app.color.on_primary_action'))
+    if (looksLikeMail(this.message.text)) {
+      Column() {
+        ItemMailCard({ message: this.message })
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 2 })
+    } else {
+      Column({ space: 4 }) {
+        Row() {
+          Blank()
+          Column({ space: 6 }) {
+            ForEach(this.message.images, (uri: string): void => {
+              Image(uri)
+                .width(190)
+                .constraintSize({ maxHeight: 240 })
+                .objectFit(ImageFit.Contain)
+                .borderRadius(12)
+                .backgroundColor($r('app.color.subtle'))
+                .interpolation(ImageInterpolation.High)
+            }, (uri: string): string => uri)
+            if (this.message.text.length > 0) {
+              // No copyOption: text selection would swallow long-press and the row menu would never open.
+              Text(this.message.text)
+                .fontSize(BODY_SIZE)
+                .lineHeight(22)
+                .fontColor($r('app.color.on_primary_action'))
+            }
           }
+          .alignItems(HorizontalAlign.End)
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .constraintSize({ maxWidth: USER_MAX_WIDTH })
+          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
+          .backgroundColor($r('app.color.primary_action'))
         }
-        .alignItems(HorizontalAlign.End)
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .constraintSize({ maxWidth: USER_MAX_WIDTH })
-        .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
-        .backgroundColor($r('app.color.primary_action'))
-      }
-      .width('100%')
+        .width('100%')
 
-      Row({ space: 6 }) {
-        Blank()
-        if (this.isPending()) {
-          LoadingProgress()
-            .width(11)
-            .height(11)
-            .color($r('app.color.faint'))
+        Row({ space: 6 }) {
+          Blank()
+          if (this.isPending()) {
+            LoadingProgress()
+              .width(11)
+              .height(11)
+              .color($r('app.color.faint'))
+          }
+          Text(this.isPending() ? '发送中' : clockText(this.message.timeMs))
+            .fontSize(META_SIZE)
+            .fontColor($r('app.color.faint'))
         }
-        Text(this.isPending() ? '发送中' : clockText(this.message.timeMs))
-          .fontSize(META_SIZE)
-          .fontColor($r('app.color.faint'))
+        .width('100%')
       }
       .width('100%')
+      .padding({ top: 4, bottom: 2 })
+      .bindContextMenu(this.actions(), ResponseType.LongPress)
     }
-    .width('100%')
-    .padding({ top: 4, bottom: 2 })
-    .bindContextMenu(this.actions(), ResponseType.LongPress)
   }
 }
 
@@ -136,21 +368,12 @@ export struct AgentRow {
   build() {
     Column({ space: 7 }) {
       Row({ space: 7 }) {
-        // A small identity chip makes the agent side read as a speaker, not as page text.
-        Stack() {
-          Text(this.agentLabel.substring(0, 1))
-            .fontSize(10)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.on_primary_action'))
-        }
-        .width(18)
-        .height(18)
-        .borderRadius(6)
-        .backgroundColor($r('app.color.session_accent'))
+        // Speaker mark: shared AgentMark (Claude = orange brand glyph, no tile; Android size 14).
+        AgentMark({ agent: this.agentLabel, markSize: 14 })
         Text(this.agentLabel)
           .fontSize(11.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.session_accent_text'))
+          .fontColor($r('app.color.muted'))
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -190,17 +413,11 @@ export struct AgentRow {
 export struct ReasoningRow {
   @Param message: ChatMessageView = new ChatMessageView();
   @Param thinkMs: number = 0;
-  /** The newest group while the agent is still working stays open, like the desktop's live row. */
-  @Param live: boolean = false;
   @Local open: boolean = false;
   /** 0 = 完全清晰；撑开瞬间先给一个模糊量，再随高度落位淡掉。 */
   @Local fluidBlur: number = 0;
   @Local fluidAlpha: number = 1;
   private collapseTimer: number = -1;
-
-  aboutToAppear(): void {
-    this.open = this.live;
-  }
 
   aboutToDisappear(): void {
     if (this.collapseTimer !== -1) {
@@ -304,13 +521,8 @@ export struct ReasoningRow {
 @ComponentV2
 export struct ToolRow {
   @Param message: ChatMessageView = new ChatMessageView();
-  /** The newest group while the agent is still working stays open, like the desktop's live row. */
-  @Param live: boolean = false;
+  /** Default collapsed (Android ToolRun's `useMobileNativeChatDisclosure(runKey, false)`); tap opens detail. */
   @Local open: boolean = false;
-
-  aboutToAppear(): void {
-    this.open = this.live;
-  }
 
   private summary(): string {
     return flattenText(this.message.toolSummary);
@@ -493,13 +705,8 @@ export struct ToolRow {
 @ComponentV2
 export struct ToolGroupRow {
   @Param message: ChatMessageView = new ChatMessageView();
-  /** The newest group while the agent is still working stays open, like the desktop's live row. */
-  @Param live: boolean = false;
+  /** Default collapsed; the group label is the one-line summary, tap opens the members. */
   @Local open: boolean = false;
-
-  aboutToAppear(): void {
-    this.open = this.live;
-  }
 
   private label(): string {
     return this.message.groupLabel.length > 0 ? this.message.groupLabel : '已运行工具';
@@ -603,20 +810,28 @@ export struct SystemRow {
   }
 
   build() {
-    Row() {
-      Text(this.message.text)
-        .fontSize(this.isError() || this.isWarning() ? 12 : 11.5)
-        .lineHeight(17)
-        .fontColor(this.isError() ? $r('app.color.error_text')
-          : (this.isWarning() ? $r('app.color.notice_warning') : $r('app.color.muted')))
-        .textAlign(TextAlign.Center)
-        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-        .borderRadius(10)
-        .backgroundColor(this.isError() ? $r('app.color.error_surface') : $r('app.color.subtle'))
-        .copyOption(CopyOptions.LocalDevice)
+    if (looksLikeMail(this.message.text)) {
+      Column() {
+        ItemMailCard({ message: this.message })
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 4 })
+    } else {
+      Row() {
+        Text(this.message.text)
+          .fontSize(this.isError() || this.isWarning() ? 12 : 11.5)
+          .lineHeight(17)
+          .fontColor(this.isError() ? $r('app.color.error_text')
+            : (this.isWarning() ? $r('app.color.notice_warning') : $r('app.color.muted')))
+          .textAlign(TextAlign.Center)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(10)
+          .backgroundColor(this.isError() ? $r('app.color.error_surface') : $r('app.color.subtle'))
+          .copyOption(CopyOptions.LocalDevice)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .padding({ top: 4, bottom: 4 })
     }
-    .width('100%')
-    .justifyContent(FlexAlign.Center)
-    .padding({ top: 4, bottom: 4 })
   }
 }

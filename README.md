@@ -25,9 +25,16 @@ Orca 桌面的**原生 ArkTS / ArkUI** 手机客户端。不包 ArkWeb、不复�
 
 ### 1. 桌面端准备
 
-Orca 桌面 → 设置 → 配对/运行环境 → **复制 Web 客户端配对链接**。
-链接形如 `http://<host>:6768/...?pairing=<一次性票据>`，只能使用一次；过期就重新复制。
-（同一台电脑重复添加旧链接会失败，添新电脑时重新生成即可。）
+在桌面上跑：
+
+```bash
+orca pair --mobile          # 打印二维码 + orca://pair?code=<base64url> 链接
+orca pair --mobile --relay  # 走 Orca Cloud 中转（跨网/NAT 场景）
+```
+
+链接形如 `orca://pair?code=<base64url>`，一次性票据，过期重新执行上面的命令。
+加 `--relay` 的链接会带中转凭据，客户端首次连上后自动安装 30 天有效的 resume 凭据，
+之后不再需要新链接。
 
 ### 2. 构建安装
 

@@ -164,6 +164,160 @@ export function prepareChatRows(rows: ChatMessageView[]): ChatMessageView[] {
   return out;
 }
 
+/** One display line of a structured mail body; quoted lines came from a `<<< >>>` block. */
+export class MailLine {
+  text: string = '';
+  quoted: boolean = false;
+  /** Bracketed host guidance ([Payload], [Reply], [Supported action]) renders lighter. */
+  meta: boolean = false;
+}
+
+/** A parsed orchestration mail banner (host `formatMessageBanner`: From / Subject / body / Payload). */
+export class ItemMail {
+  source: string = '';
+  handle: string = '';
+  kind: string = '';
+  subject: string = '';
+  /** Item title from `Subject: … (item N "title")`, else the subject itself. */
+  headline: string = '';
+  /** Event summary before `(item N …)`, e.g. "Your owner canceled it". */
+  eventLabel: string = '';
+  itemNumber: string = '';
+  lines: MailLine[] = [];
+  payload: string = '';
+}
+
+/** Cheap check before parsing every row; the real parse still validates the structure. */
+export function looksLikeMail(text: string): boolean {
+  return text.indexOf('──── From:') >= 0 && text.indexOf('Subject: ') >= 0;
+}
+
+function parseFromField(field: string, mail: ItemMail): void {
+  let rest = field.trim();
+  const kindMatch = /\(([^()]+)\)\s*$/.exec(rest);
+  if (kindMatch !== null) {
+    mail.kind = kindMatch[1].trim();
+    rest = rest.substring(0, kindMatch.index).trim();
+  }
+  const handleMatch = /\(([^()]+)\)\s*$/.exec(rest);
+  if (handleMatch !== null) {
+    mail.handle = handleMatch[1].trim();
+    rest = rest.substring(0, handleMatch.index).trim();
+  }
+  const tag = rest.indexOf(' [');
+  if (tag > 0) {
+    rest = rest.substring(0, tag).trim();
+  }
+  mail.source = rest.length > 0 ? rest : 'MAIL';
+}
+
+function parseSubject(subject: string, mail: ItemMail): void {
+  mail.subject = subject;
+  const item = /^(.*?)\s*\(item\s+(\d+)\s+"([\s\S]*)"\)\s*$/.exec(subject);
+  if (item !== null) {
+    mail.eventLabel = item[1].trim();
+    mail.itemNumber = item[2];
+    mail.headline = item[3];
+    return;
+  }
+  mail.headline = subject;
+}
+
+function pushLine(lines: MailLine[], text: string, quoted: boolean, meta: boolean): void {
+  const line = new MailLine();
+  line.text = text;
+  line.quoted = quoted;
+  line.meta = meta;
+  lines.push(line);
+}
+
+/** Parse a host mail banner; null when the text is not one (ordinary chat text). */
+export function parseItemMail(text: string): ItemMail | null {
+  const rawLines = text.split('\n');
+  let start = -1;
+  for (let i = 0; i < rawLines.length; i++) {
+    if (rawLines[i].trim().length > 0) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) {
+    return null;
+  }
+  const header = rawLines[start].trim();
+  if (header.indexOf('──── From:') !== 0) {
+    return null;
+  }
+  let subjectIndex = -1;
+  for (let i = start + 1; i < rawLines.length; i++) {
+    const probe = rawLines[i].trim();
+    if (probe.indexOf('────') === 0) {
+      break;
+    }
+    if (probe.indexOf('Subject: ') === 0) {
+      subjectIndex = i;
+      break;
+    }
+  }
+  if (subjectIndex < 0) {
+    return null;
+  }
+  const mail = new ItemMail();
+  const fromField = header.replace(/^─+\s*From:\s*/, '').replace(/\s*─+$/, '');
+  parseFromField(fromField, mail);
+  parseSubject(rawLines[subjectIndex].trim().substring('Subject: '.length).trim(), mail);
+
+  let inQuote = false;
+  for (let i = subjectIndex + 1; i < rawLines.length; i++) {
+    const raw = rawLines[i];
+    const trimmed = raw.trim();
+    if (trimmed.indexOf('────') === 0) {
+      break;
+    }
+    if (trimmed.indexOf('[Payload: ') === 0 && trimmed.endsWith(']')) {
+      mail.payload = trimmed.substring('[Payload: '.length, trimmed.length - 1);
+      continue;
+    }
+    if (inQuote) {
+      const close = trimmed.indexOf('>>>');
+      if (close >= 0) {
+        const content = trimmed.substring(0, close).trim();
+        if (content.length > 0) {
+          pushLine(mail.lines, content, true, false);
+        }
+        inQuote = false;
+      } else {
+        pushLine(mail.lines, raw, true, false);
+      }
+      continue;
+    }
+    if (trimmed.indexOf('<<<') === 0) {
+      const openEnd = trimmed.indexOf('<<<') + 3;
+      const rest = trimmed.substring(openEnd);
+      const close = rest.indexOf('>>>');
+      if (close >= 0) {
+        pushLine(mail.lines, rest.substring(0, close).trim(), true, false);
+      } else {
+        inQuote = true;
+        const content = rest.trim();
+        if (content.length > 0) {
+          pushLine(mail.lines, content, true, false);
+        }
+      }
+      continue;
+    }
+    const meta = trimmed.indexOf('[') === 0 && trimmed.endsWith(']');
+    pushLine(mail.lines, raw, false, meta);
+  }
+  while (mail.lines.length > 0 && mail.lines[0].text.trim().length === 0) {
+    mail.lines.shift();
+  }
+  while (mail.lines.length > 0 && mail.lines[mail.lines.length - 1].text.trim().length === 0) {
+    mail.lines.pop();
+  }
+  return mail;
+}
+
 export function clockText(ms: number): string {
   if (ms <= 0) {
     return '';

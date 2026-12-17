@@ -2,6 +2,7 @@
 import { SessionTab } from '../../orca/app/WorkspaceModels';
 import { GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { LensGlass } from '../../orca/ui/LensGlass';
+import { AgentMark } from '../../orca/ui/AgentMark';
 
 const TAB_HEIGHT: number = 32;
 const ADD_WIDTH: number = 34;
@@ -21,7 +22,7 @@ export struct SessionTabsBar {
 
   private glyph(tab: SessionTab): string {
     if (tab.type === 'agent-session') {
-      return '✳';
+      return '›_';
     }
     if (tab.type === 'browser') {
       return '◎';
@@ -30,6 +31,10 @@ export struct SessionTabsBar {
       return '▤';
     }
     return '›_';
+  }
+
+  private showsAgent(tab: SessionTab): boolean {
+    return tab.type === 'agent-session' || tab.agent.length > 0;
   }
 
   /** `session.tabs.activate` may answer only `activeTabId`, so the explicit id wins over the row flag. */
@@ -55,9 +60,13 @@ export struct SessionTabsBar {
   @Builder
   tabChip(tab: SessionTab) {
     Row({ space: 6 }) {
-      Text(this.glyph(tab))
-        .fontSize(10)
-        .fontColor(this.isActive(tab) ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+      if (this.showsAgent(tab)) {
+        AgentMark({ agent: tab.agent, markSize: 12 })
+      } else {
+        Text(this.glyph(tab))
+          .fontSize(10)
+          .fontColor(this.isActive(tab) ? $r('app.color.on_primary_action') : $r('app.color.faint'))
+      }
       Text(tab.title.length > 0 ? tab.title : tab.type)
         .fontSize(12)
         .fontWeight(this.isActive(tab) ? FontWeight.Medium : FontWeight.Normal)

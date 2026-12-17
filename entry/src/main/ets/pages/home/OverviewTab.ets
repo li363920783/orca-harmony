@@ -5,9 +5,10 @@
  */
 import { curves } from '@kit.ArkUI';
 import {
-  AgentSession, BotRow, botSubtitle, collectSessions, relativeTime, SessionRef, WorkspaceRow
+  AgentSession, BotRow, botSubtitle, collectSessions, relativeTime, SessionRef, sessionFacts, WorkspaceRow
 } from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
+import { AgentMark } from '../../orca/ui/AgentMark';
 import { CountBadge, StateMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import {
@@ -49,30 +50,6 @@ function feedSessions(rows: WorkspaceRow[]): SessionRef[] {
   return recent;
 }
 
-/** Stable per-agent colour, the same hash the 会话 tab uses for its accent bar. */
-function agentTint(agent: AgentSession): ResourceColor {
-  const key: string = agent.agent.length > 0 ? agent.agent
-    : (agent.agentType.length > 0 ? agent.agentType : 'agent');
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 33 + key.charCodeAt(i)) % 9973;
-  }
-  const pick = hash % 5;
-  if (pick === 0) {
-    return $r('app.color.running');
-  }
-  if (pick === 1) {
-    return $r('app.color.transitioning');
-  }
-  if (pick === 2) {
-    return $r('app.color.active_dot');
-  }
-  if (pick === 3) {
-    return $r('app.color.session_accent');
-  }
-  return $r('app.color.notice_warning');
-}
-
 function agentTitle(agent: AgentSession): string {
   if (agent.title.length > 0) {
     return agent.title;
@@ -86,23 +63,28 @@ function agentTitle(agent: AgentSession): string {
  * title too, not just against the agent type.
  */
 function sessionSubtitle(ref: SessionRef): string {
-  const place = ref.workspaceName.length > 0 ? ref.workspaceName : ref.repo;
-  const kind = ref.agent.agentType;
-  const title = agentTitle(ref.agent);
-  if (place.length === 0) {
-    return kind === title ? '' : kind;
-  }
-  if (place === title) {
-    return kind === title ? '' : kind;
-  }
-  if (kind.length === 0 || kind === place) {
-    return place;
-  }
-  return place + ' · ' + kind;
+  return sessionFacts(ref, agentTitle(ref.agent));
 }
 
 function needsState(state: string): boolean {
   return state === 'blocked' || state === 'permission';
+}
+
+/** Readable state next to the mark, same words the bot hub and 会话 tab use. */
+function stateLabel(state: string): string {
+  if (state === 'working') {
+    return '工作中';
+  }
+  if (state === 'waiting') {
+    return '等待中';
+  }
+  if (needsState(state)) {
+    return '需要你';
+  }
+  if (state === 'done') {
+    return '已完成';
+  }
+  return '空闲';
 }
 
 @ComponentV2
@@ -118,6 +100,10 @@ export struct OverviewTab {
   @Event onNewWorkspace: () => void = (): void => {};
   @Event onOpenTasks: () => void = (): void => {};
   @Event onOpenHistory: () => void = (): void => {};
+  /** Tapping the 待你处理 number lands on the bots list, needs-you first. */
+  @Event onOpenInbox: () => void = (): void => {};
+  /** 查看全部 / 活跃 Agent lands on the 会话 list, 进行中 grouped like Android's Agents tab. */
+  @Event onOpenSessions: () => void = (): void => {};
   @Event onScrollY: (offset: number) => void = (offset: number): void => {};
   /** Status-bar height in vp, handed down from the window insets. */
   @Param topInset: number = 0;
@@ -151,6 +137,20 @@ export struct OverviewTab {
     return n;
   }
 
+  /**
+   * Red number = asks not yet opened. The number stays the honest count of unanswered asks (the
+   * host drops one only when it is answered or goes stale), so reading the inbox clears the red,
+   * not the to-do — the same rule the desktop dots follow.
+   */
+  private hasNewNeedsYou(): boolean {
+    for (let i = 0; i < this.bots.length; i++) {
+      if (this.bots[i].needsYouNew) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   aboutToAppear(): void {
     setTimeout((): void => { this.appear = true; }, 80);
     setTimeout((): void => { this.fabIn = true; }, 260);
@@ -169,7 +169,7 @@ export struct OverviewTab {
   }
 
   @Builder
-  sectionTitle(title: string, count: number) {
+  sectionTitle(title: string, count: number, more: string = '') {
     Row({ space: 8 }) {
       Text(title)
         .fontSize(12)
@@ -183,6 +183,13 @@ export struct OverviewTab {
           .padding({ left: 6, right: 6, top: 1, bottom: 1 })
           .borderRadius(8)
           .backgroundColor($r('app.color.subtle'))
+      }
+      if (more.length > 0) {
+        Text(more)
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .padding({ left: 4, top: 4, bottom: 4 })
+          .onClick((): void => { this.onOpenSessions(); })
       }
     }
     .width('100%')
@@ -222,6 +229,7 @@ export struct OverviewTab {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 16 })
+      .onClick((): void => { this.onOpenSessions(); })
 
       Divider()
         .vertical(true)
@@ -232,7 +240,7 @@ export struct OverviewTab {
         Text('' + this.needsYouCount())
           .fontSize(24)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.needsYouCount() > 0 ? $r('app.color.danger') : $r('app.color.faint'))
+          .fontColor(this.hasNewNeedsYou() ? $r('app.color.danger') : $r('app.color.faint'))
         Text('待你处理')
           .fontSize(11)
           .fontColor($r('app.color.muted'))
@@ -240,6 +248,7 @@ export struct OverviewTab {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 16 })
+      .onClick((): void => { this.onOpenInbox(); })
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 16, bottom: 16 })
@@ -268,7 +277,7 @@ export struct OverviewTab {
       .layoutWeight(1)
 
       Column({ space: 4 }) {
-        CountBadge({ count: bot.needsYou })
+        CountBadge({ count: bot.needsYou, fresh: bot.needsYouNew })
         Text(relativeTime(bot.lastActivityAt))
           .fontSize(10)
           .fontColor($r('app.color.faint'))
@@ -295,17 +304,12 @@ export struct OverviewTab {
   }
 
   /**
-   * Session rows: a tinted bar in the agent's own colour plus a state mark, no face. The bar is
-   * what tells a session apart from a bot at a glance.
+   * Session rows: state mark on the left, then title and a footer line with the shared agent
+   * mark (Android MobileAgentListRows: 13px icon before place text).
    */
   @Builder
   sessionLine(ref: SessionRef) {
     Row({ space: 11 }) {
-      Column()
-        .width(3)
-        .height(32)
-        .borderRadius(1.5)
-        .backgroundColor(agentTint(ref.agent))
       StateMark({ state: ref.agent.state, diameter: 9 })
       Column({ space: 3 }) {
         Text(agentTitle(ref.agent))
@@ -314,17 +318,33 @@ export struct OverviewTab {
           .fontColor($r('app.color.ink'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(sessionSubtitle(ref))
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 5 }) {
+          AgentMark({
+            agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
+            markSize: 13
+          })
+          Text(sessionSubtitle(ref))
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Text(relativeTime(ref.agent.updatedAt))
-        .fontSize(10)
-        .fontColor($r('app.color.faint'))
+      Column({ space: 4 }) {
+        Text(stateLabel(ref.agent.state))
+          .fontSize(10)
+          .fontColor(needsState(ref.agent.state) ? $r('app.color.notice_warning')
+            : $r('app.color.muted'))
+        Text(relativeTime(ref.agent.updatedAt))
+          .fontSize(10)
+          .fontColor($r('app.color.faint'))
+      }
+      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
     .constraintSize({ minHeight: 58 })
@@ -490,7 +510,8 @@ export struct OverviewTab {
                     this.cardDivider()
                   }
                   this.botLine(bot)
-                }, (bot: BotRow): string => 'b|' + bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+                }, (bot: BotRow): string => 'b|' + bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew
+                  + '|' + bot.lastActivityAt)
               }
               .width('100%')
               .borderRadius(20)
@@ -503,9 +524,10 @@ export struct OverviewTab {
               .animation({ duration: 340, delay: this.appear ? 60 : 0, curve: SPRING_SOFT })
             }
 
-            // 活跃会话：色条 + 状态点
+            // 进行中：进行中的任务置顶，红点/数量直接看得到；无进行中时退回最近会话。
             if (feedSessions(this.rows).length > 0) {
-              this.sectionTitle('对话', feedSessions(this.rows).length)
+              this.sectionTitle(this.activeCount() > 0 ? '进行中' : '最近会话',
+                this.activeCount() > 0 ? this.activeCount() : feedSessions(this.rows).length, '查看全部')
               Column() {
                 ForEach(feedSessions(this.rows), (ref: SessionRef, index: number): void => {
                   if (index > 0) {

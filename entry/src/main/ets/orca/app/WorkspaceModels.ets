@@ -110,6 +110,12 @@ export class BotRow {
   specialty: string = '';
   homeId: string = '';
   needsYou: number = 0;
+  /**
+   * Whether those asks hold anything the owner has not looked at yet: the newest others' event
+   * on them is past this bot's seen mark. A host too old to say counts as new, so its asks still
+   * show. Same predicate as the desktop inbox dot.
+   */
+  needsYouNew: boolean = false;
   lastActivityAt: number = 0;
   /** Place in the computer's Manual bot order; -1 when the host never placed this bot. */
   sidebarOrder: number = -1;
@@ -233,12 +239,29 @@ export function isEmptyId(id: string): boolean {
   return id.length === 0;
 }
 
+/** Last path segment; a trailing slash is ignored. */
+export function dirBasename(path: string): string {
+  if (path.length === 0) {
+    return '';
+  }
+  const trimmed: string = path.charAt(path.length - 1) === '/' ? path.substring(0, path.length - 1) : path;
+  const slash: number = trimmed.lastIndexOf('/');
+  return slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+}
+
+/** Project label for session rows: repo name first, else the directory's basename. */
+export function projectLabel(repo: string, path: string): string {
+  return repo.length > 0 ? repo : dirBasename(path);
+}
+
 /** One agent row and the workspace it lives in, for the sessions tab. */
 export class SessionRef {
   workspaceId: string = '';
   workspaceName: string = '';
   hostId: string = '';
   repo: string = '';
+  /** Workspace directory; only read when repo is empty, to fall back to its basename. */
+  path: string = '';
   agent: AgentSession = new AgentSession();
   /** Text the chat opens with in its box (an Up-next suggestion's ask); empty is no draft. */
   draft: string = '';
@@ -271,6 +294,19 @@ export function groupProjects(rows: WorkspaceRow[]): ProjectGroup[] {
   return groups;
 }
 
+/** Row facts under the title: project, workspace, agent — deduped and never the title again. */
+export function sessionFacts(ref: SessionRef, title: string): string {
+  const parts: string[] = [];
+  const candidates: string[] = [projectLabel(ref.repo, ref.path), ref.workspaceName, ref.agent.agentType];
+  for (let i = 0; i < candidates.length; i++) {
+    const value = candidates[i];
+    if (value.length > 0 && value !== title && parts.indexOf(value) < 0) {
+      parts.push(value);
+    }
+  }
+  return parts.join(' · ');
+}
+
 /** Every agent row once, newest first; empty sessions filtered. */
 export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
   const out: SessionRef[] = [];
@@ -286,6 +322,7 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
       ref.workspaceName = rowTitle(row);
       ref.hostId = row.hostId;
       ref.repo = row.repo;
+      ref.path = row.path;
       ref.agent = agent;
       out.push(ref);
     }

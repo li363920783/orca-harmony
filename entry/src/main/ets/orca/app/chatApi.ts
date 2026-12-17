@@ -223,6 +223,7 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
         call.isTool = true;
         call.toolName = block.name !== undefined ? block.name : 'tool';
         call.toolSummary = summarizeInput(block.input);
+        call.detail = fullInput(block.input);
         call.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
         out.push(call);
       } else if (block.type === 'tool-result') {
@@ -231,7 +232,9 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
         result.role = block.isError === true ? 'tool-error' : 'tool-result';
         result.isTool = true;
         result.toolName = block.isError === true ? '错误结果' : '结果';
-        result.toolSummary = truncate(block.output !== undefined ? block.output : '');
+        const output = block.output !== undefined ? block.output : '';
+        result.toolSummary = truncate(output);
+        result.detail = output;
         result.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
         out.push(result);
       }
@@ -241,11 +244,16 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
 }
 
 function summarizeInput(input: Object | undefined): string {
+  return truncate(fullInput(input));
+}
+
+/** Untruncated input for the expanded row body; the one-line summary stays clipped. */
+function fullInput(input: Object | undefined): string {
   if (input === undefined) {
     return '';
   }
   try {
-    return truncate(JSON.stringify(input));
+    return JSON.stringify(input);
   } catch (err) {
     return '';
   }

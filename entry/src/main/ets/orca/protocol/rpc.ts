@@ -74,6 +74,8 @@ export interface OrcaRequest {
   params?: Object
   /** Top-level routing field: the host forwards the call to this relayed server. */
   executionHost?: string
+  /** Orchestration methods must state the wire contract version; the host rejects mutations without it. */
+  orchestrationContractVersion?: number
 }
 
 export interface OrcaRpcClientOptions {
@@ -95,6 +97,8 @@ export interface OrcaRpcClientOptions {
 
 /** A host that stops answering must surface as an error so the page can retry. */
 const CALL_TIMEOUT_MS: number = 15000;
+/** Must match the host's `ORCHESTRATION_CONTRACT_VERSION`; v1 is the current mutation contract. */
+const ORCHESTRATION_CONTRACT_VERSION: number = 1;
 /** A relayed call is two hops (desktop -> server); it needs more room than a local one. */
 const RELAY_TIMEOUT_MS: number = 25000;
 /**
@@ -286,6 +290,9 @@ export class OrcaRpcClient {
     }
     if (executionHost !== undefined && executionHost.length > 0) {
       request.executionHost = executionHost
+    }
+    if (method.startsWith('orchestration.')) {
+      request.orchestrationContractVersion = ORCHESTRATION_CONTRACT_VERSION
     }
     return request
   }

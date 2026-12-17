@@ -28,6 +28,8 @@ export struct BotItemsPage {
   @Local insets: WindowInsets = windowInsets();
   /** The inbox marks itself read once per visit; the dots stay until the next refresh. */
   private markedOpened: boolean = false;
+  /** The seen-mark call in flight; leaving the page waits for it so the home refresh sees it. */
+  private markPromise: Promise<void> | undefined = undefined;
 
   aboutToAppear(): void {
     this.load();
@@ -70,7 +72,7 @@ export struct BotItemsPage {
       if (!this.markedOpened && page.seenEventId.length > 0) {
         this.markedOpened = true;
         // Best effort, like the desktop: a failed mark only leaves the dots for next time.
-        markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId)
+        this.markPromise = markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId)
           .catch((): void => {});
       }
     } catch (err) {
@@ -125,6 +127,20 @@ export struct BotItemsPage {
   private closeDetail(): void {
     this.detail = undefined;
     this.load();
+  }
+
+  /** Back out only after the seen-mark RPC lands: the caller refreshes the home badge on pop. */
+  private async leave(): Promise<void> {
+    const pending = this.markPromise;
+    if (pending !== undefined) {
+      this.markPromise = undefined;
+      try {
+        await pending;
+      } catch (err) {
+        // Best effort: the dots clear on the next visit.
+      }
+    }
+    this.onBack();
   }
 
   @Builder
@@ -225,7 +241,7 @@ export struct BotItemsPage {
         actionLabel: '刷新',
         actionBusy: this.loading,
         actionEnabled: !this.loading,
-        onBack: this.onBack,
+        onBack: (): void => { this.leave(); },
         onAction: (): void => { this.load(); }
       })
       Scroll() {

@@ -10,7 +10,10 @@ import {
 } from '../orca/app/chatApi';
 import { hostErrorText } from '../orca/app/hostErrors';
 import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
-import { PendingChatImage, pickPhotoUris, readUriBase64, uploadClipboardImage } from '../orca/app/clipboardImageApi';
+import {
+  PickedDocument, PendingChatImage, pickCameraPhotoUri, pickDocuments, pickPhotoUris,
+  readUriBase64, uploadClipboardImage
+} from '../orca/app/clipboardImageApi';
 import {
   ApprovalOption, cancelSession, closeStructuredSession, QuestionAnswer, QuestionPrompt,
   respondToApproval, respondToQuestion, StructuredEvent, StructuredItem, subscribeStructuredSession
@@ -26,6 +29,7 @@ import { ComposerSheet } from './chat/ComposerSheet';
 import { ImageChips } from './chat/ImageChips';
 import { SessionTabsBar } from './chat/SessionTabsBar';
 import { IconButton } from '../orca/ui/HomeHeader';
+import { AgentMark } from '../orca/ui/AgentMark';
 import { stateColor } from '../orca/ui/StatusDot';
 import { AgentRow, ReasoningRow, SystemRow, ToolGroupRow, ToolRow, UserRow } from './chat/ChatRows';
 import {
@@ -53,19 +57,9 @@ const FADE_STOPS: Array<[ResourceColor, number]> = [
 ];
 /** Collapsed approval detail: wide enough for one shell command, short enough for three lines. */
 const APPROVAL_PREVIEW_MAX: number = 220;
-/** Skeleton breathing: one 1.2s cycle, cut the moment the snapshot lands. */
-const SKELETON_PULSE_MS: number = 1200;
-const SKELETON_ALPHA_LOW: number = 0.45;
-const SKELETON_ALPHA_HIGH: number = 0.8;
-/** Shims under the real rows until the rest lands; [width%, rightAligned, heightVp]. */
-const SKELETON_SHIMS: number[][] = [
-  [64, 1, 42], [78, 0, 58], [52, 1, 34], [84, 0, 66], [70, 1, 46], [58, 0, 40]
-];
-/** Shims drift up from below by this much as they fade in. */
-const SKELETON_SHIM_LIFT: number = 8;
 /**
- * A warm host answers the snapshot in ~120ms — faster than the page-slide-in finishes, which
- * made the rows pop in mid-flight. Hold the skeleton until the transition has landed instead.
+ * A warm host answers the snapshot in ~120ms — faster than the page slide-in finishes, which
+ * made content pop in mid-flight. Hold the centered loading until the transition has landed.
  */
 const SKELETON_HOLD_MS: number = 260;
 
@@ -90,6 +84,8 @@ export struct ChatPage {
   @Param executionHost: string = '';
   /** The workspace whose tab strip sits under the header; empty hides the strip. */
   @Param worktreeId: string = '';
+  /** Project name or directory basename behind the session; empty hides it. */
+  @Param project: string = '';
   /** Text the page opens with in its box (an Up-next suggestion's ask); empty is no draft. */
   @Param draft: string = '';
   @Event onBack: () => void = (): void => {};
@@ -98,6 +94,8 @@ export struct ChatPage {
     (terminal: string, title: string, agent: string): void => {};
   /** A chat tab was picked: the page is replaced with that session's chat. */
   @Event onOpenChatTab: (tab: SessionTab) => void = (tab: SessionTab): void => {};
+  /** A prompt was answered or changed state: the home badge/list should re-read. */
+  @Event onAnswered: () => void = (): void => {};
 
   @Local messages: ChatMessageView[] = [];
   /** Optimistic sends not yet echoed by the host; rendered after server rows. */
@@ -113,8 +111,6 @@ export struct ChatPage {
   @Local loading: boolean = true;
   /** Drives the placeholder branch: on until the slide-in lands and the transcript is in. */
   @Local skeletonVisible: boolean = true;
-  /** Skeleton breathing alpha; the pulse loop reads it and stops once the transcript lands. */
-  @Local skeletonAlpha: number = SKELETON_ALPHA_LOW;
   /** The composer is focused: it grows and rounds under SPRING_SOFT. */
   @Local composerFocused: boolean = false;
   @Local refreshing: boolean = false;
@@ -123,6 +119,13 @@ export struct ChatPage {
   @Local approvalBusy: boolean = false;
   @Local approvalError: string = '';
   @Local approvalExpanded: boolean = false;
+  /** Which decision button is in flight: DECISION_ALLOW / DECISION_DENY / ''. */
+  @Local approvalPending: string = '';
+  /** The answered approval stays locked on screen until its host retires it (Android parity). */
+  @Local approvalAnsweredId: string = '';
+  @Local approvalAnsweredLabel: string = '';
+  /** Ticks the expiry countdown on the approval card. */
+  @Local approvalNow: number = Date.now();
   /** This chat's own agent waiting on a permission prompt, with the answers it offers. */
   @Local structuredApprovalTitle: string = '';
   @Local structuredApprovalDetail: string = '';
@@ -133,6 +136,8 @@ export struct ChatPage {
   @Local structuredApprovalExpanded: boolean = false;
   @Local structuredBusy: boolean = false;
   @Local structuredError: string = '';
+  /** The structured option currently in flight; other options stay disabled meanwhile. */
+  @Local structuredPendingId: string = '';
   /** The pending question card: prompts, the picks (`index|optionId`) and typed answers. */
   @Local structuredQuestions: QuestionPrompt[] = [];
   @Local structuredQuestionItemId: string = '';
@@ -171,6 +176,10 @@ export struct ChatPage {
   @Local acceptsImages: boolean = false;
   /** 会话 tab 胶囊的透镜抓图键；滚动停下来时 +1。 */
   @Local lensKey: number = 0;
+  /** 进场进度：0 在屏外，1 就位。挂载后弹到 1，走根 Column 上的 SPRING 隐式动画。 */
+  @Local enterT: number = 0;
+  /** 列表是否贴着最新一行。用户往上翻历史后为 false，新消息就不再抢走滚动位置。 */
+  @Local atBottom: boolean = true;
 
   private scroller: Scroller = new Scroller();
   private streamId: string = '';
@@ -201,6 +210,8 @@ export struct ChatPage {
   /** The transcript is in; the skeleton lifts once the slide-in has landed. */
   private transcriptReady: boolean = false;
   private skeletonHoldTimer: number = -1;
+  private approvalClock: number = -1;
+  private approvalDoneTimer: number = -1;
   /** When the page was pushed; the skeleton hold is measured from here. */
   private appearedAt: number = 0;
 
@@ -221,6 +232,13 @@ export struct ChatPage {
     this.startSkeletonPulse();
     this.restoredListener = (): void => { this.handleRestored(); };
     this.service.onRestored(this.restoredListener);
+    this.approvalClock = setInterval((): void => {
+      if (this.workerApprovals.length > 0 || this.approvalAnsweredId.length > 0) {
+        this.approvalNow = Date.now();
+      }
+    }, 1000);
+    // 挂载后一帧再弹进场，让首帧先落在屏外，根 Column 上的隐式 SPRING 才有起点。
+    setTimeout((): void => { this.enterT = 1; }, 16);
   }
 
   aboutToDisappear(): void {
@@ -228,6 +246,14 @@ export struct ChatPage {
     if (this.skeletonHoldTimer !== -1) {
       clearTimeout(this.skeletonHoldTimer);
       this.skeletonHoldTimer = -1;
+    }
+    if (this.approvalClock !== -1) {
+      clearInterval(this.approvalClock);
+      this.approvalClock = -1;
+    }
+    if (this.approvalDoneTimer !== -1) {
+      clearTimeout(this.approvalDoneTimer);
+      this.approvalDoneTimer = -1;
     }
     this.service.offRestored(this.restoredListener);
     this.closeStream();
@@ -278,7 +304,8 @@ export struct ChatPage {
 
   private subtitle(): string {
     const host = this.executionHost.length > 0 ? ' · 服务器' : '';
-    return this.agentLabel() + ' · ' + (this.live ? '实时' : '快照') + ' · '
+    const project = this.project.length > 0 ? this.project + ' · ' : '';
+    return project + this.agentLabel() + ' · ' + (this.live ? '实时' : '快照') + ' · '
       + stateLabel(this.session.state) + host;
   }
 
@@ -454,18 +481,17 @@ export struct ChatPage {
     this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
   }
 
-  // ---- skeleton ----
+  // ---- loading ----
 
-  /** Starts the breathing loop; it re-arms itself and self-stops once the transcript lands. */
+  /** 开始计时：加载态至少留到进场动画落地，避免一份快照就闪一下。 */
   private startSkeletonPulse(): void {
     this.skeletonStopped = false;
     this.appearedAt = Date.now();
-    this.pulseSkeleton();
   }
 
   /**
-   * The transcript is in. Lift the skeleton only after the slide-in has had its time, so the
-   * rows never pop in mid-flight; a slow snapshot just keeps the skeleton up until it lands.
+   * The transcript is in. 收起居中 loading 只在进场动画落地之后，避免内容在半途弹出；
+   * 慢快照就让 loading 一直挂着直到它落地。
    */
   private settleSkeleton(): void {
     if (this.transcriptReady) {
@@ -478,29 +504,11 @@ export struct ChatPage {
       if (this.skeletonStopped) {
         return;
       }
-      this.skeletonAlpha = SKELETON_ALPHA_HIGH;
       this.skeletonVisible = false;
       this.loading = false;
       hilog.info(DOMAIN, TAG, 'chat skeleton removed in %{public}dms since entry',
         Date.now() - this.appearedAt);
     }, wait);
-  }
-
-  private pulseSkeleton(): void {
-    if (this.skeletonStopped || !this.skeletonVisible) {
-      // Settle at full opacity so a half-faded skeleton never flashes before it is removed.
-      this.skeletonAlpha = SKELETON_ALPHA_HIGH;
-      return;
-    }
-    const target: number = this.skeletonAlpha === SKELETON_ALPHA_LOW
-      ? SKELETON_ALPHA_HIGH : SKELETON_ALPHA_LOW;
-    this.getUIContext().animateTo({
-      duration: SKELETON_PULSE_MS / 2,
-      curve: Curve.EaseInOut,
-      onFinish: (): void => { this.pulseSkeleton(); }
-    }, (): void => {
-      this.skeletonAlpha = target;
-    });
   }
 
   // ---- workspace tab strip ----
@@ -564,7 +572,9 @@ export struct ChatPage {
   }
 
   private async pickTab(tab: SessionTab): Promise<void> {
-    if (this.tabBusy || tab.id === this.activeTabId || !this.service.isConnected()) {
+    // Don't skip on tab.id === activeTabId: the host's active tab can differ from the session
+    // this page was opened with, and then picking the host-active tab must still switch over.
+    if (this.tabBusy || !this.service.isConnected()) {
       return;
     }
     this.tabBusy = true;
@@ -670,9 +680,45 @@ export struct ChatPage {
 
   /** No caret tracking in ArkUI TextInput; the pick appends at the end like Android's menu tap. */
   private insertToken(token: string): void {
-    const base = this.input;
+    const base = this.withoutTrigger(this.input);
     const lead = base.length === 0 || base.slice(-1) === ' ' || base.slice(-1) === '\n' ? '' : ' ';
     this.input = base + lead + token + ' ';
+  }
+
+  /** Drops the bare `@` / `/` that auto-opened the panel; a real typed token is left alone. */
+  private withoutTrigger(base: string): string {
+    const last = base.slice(-1);
+    if (last !== '@' && last !== '/') {
+      return base;
+    }
+    const before = base.length > 1 ? base.slice(-2, -1) : '';
+    return before.length === 0 || before === ' ' || before === '\n' ? base.slice(0, -1) : base;
+  }
+
+  /** Typing `@` or `/` keeps its button-less capability: the matching panel opens by itself. */
+  private onComposerChange(value: string): void {
+    if (!this.canType() || this.menuMode.length > 0 || value.length === 0) {
+      return;
+    }
+    const typed = value.slice(-1);
+    if (typed === '@') {
+      this.openFilesMenu();
+    } else if (typed === '/') {
+      this.openCommandsMenu();
+    }
+  }
+
+  /** 拍照 / 相册 / 文件：one attachment button, three doors. */
+  @Builder
+  attachMenu() {
+    Menu() {
+      MenuItem({ content: '拍照' })
+        .onClick((): void => { this.pickCamera(); })
+      MenuItem({ content: '相册' })
+        .onClick((): void => { this.pickImages(); })
+      MenuItem({ content: '文件' })
+        .onClick((): void => { this.pickFiles(); })
+    }
   }
 
   private openFilesMenu(): void {
@@ -948,7 +994,7 @@ export struct ChatPage {
       this.rebuildMessages();
       this.absorbEchoes(this.messages);
       this.statusText = '';
-      this.scrollToBottom();
+      this.followNewRows();
       return;
     }
     const lines: ChatLine[] = snapshot.lines;
@@ -965,7 +1011,7 @@ export struct ChatPage {
     this.statusText = rows.length > 0
       ? (snapshot.hasMore ? '仅显示最近 ' + rows.length + ' 条' : '')
       : '';
-    this.scrollToBottom();
+    this.followNewRows();
   }
 
   private subscribe(): void {
@@ -1013,7 +1059,23 @@ export struct ChatPage {
       const client = this.service.rpcClient(this.executionHost);
       this.approvalStreamId = subscribeWorkerApprovals(client, party,
         (open: WorkerApprovalInfo[]): void => {
-          this.workerApprovals = open;
+          if (this.approvalAnsweredId.length === 0) {
+            this.workerApprovals = open;
+            return;
+          }
+          // Hold the answered card locked until the host retires it, like the Android client.
+          const kept: WorkerApprovalInfo[] = [];
+          let stillOpen = false;
+          for (let i = 0; i < open.length; i++) {
+            if (open[i].approvalId === this.approvalAnsweredId) {
+              stillOpen = true;
+            }
+            kept.push(open[i]);
+          }
+          this.workerApprovals = kept;
+          if (!stillOpen) {
+            this.clearAnsweredApproval();
+          }
         },
         (message: string): void => {
           this.approvalStreamId = '';
@@ -1030,6 +1092,9 @@ export struct ChatPage {
   private closeApprovals(): void {
     this.workerApprovals = [];
     this.approvalError = '';
+    this.approvalPending = '';
+    this.structuredPendingId = '';
+    this.clearAnsweredApproval();
     if (this.approvalStreamId.length === 0) {
       return;
     }
@@ -1043,6 +1108,40 @@ export struct ChatPage {
 
   private allows(approval: WorkerApprovalInfo, decision: string): boolean {
     return approval.allowedActions.indexOf(decision) >= 0;
+  }
+
+  private clearAnsweredApproval(): void {
+    this.approvalAnsweredId = '';
+    this.approvalAnsweredLabel = '';
+    if (this.approvalDoneTimer !== -1) {
+      clearTimeout(this.approvalDoneTimer);
+      this.approvalDoneTimer = -1;
+    }
+  }
+
+  /** Android wording: what is being allowed, for which worker; host title is the fallback. */
+  private approvalHeadline(approval: WorkerApprovalInfo): string {
+    const worker = approval.workerLabel.length > 0 ? approval.workerLabel : approval.workerHandle;
+    if (approval.tool.length > 0 && worker.length > 0) {
+      return '允许 ' + worker + ' 使用 ' + approval.tool + '？';
+    }
+    if (approval.title.length > 0) {
+      return approval.title;
+    }
+    return 'Agent 请求继续';
+  }
+
+  private approvalCountdown(approval: WorkerApprovalInfo): string {
+    if (approval.expiresAt <= 0) {
+      return '';
+    }
+    const left = Math.floor((approval.expiresAt - this.approvalNow) / 1000);
+    if (left <= 0) {
+      return '已过期';
+    }
+    const minutes = Math.floor(left / 60);
+    const seconds = left % 60;
+    return '剩余 ' + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
   }
 
   private approvalMeta(approval: WorkerApprovalInfo): string {
@@ -1059,27 +1158,44 @@ export struct ChatPage {
   }
 
   private async answerApproval(approval: WorkerApprovalInfo, decision: string): Promise<void> {
-    if (this.approvalBusy || !this.service.isConnected()) {
+    if (this.approvalBusy || this.approvalAnsweredId.length > 0 || !this.service.isConnected()) {
       return;
     }
     this.approvalBusy = true;
+    this.approvalPending = decision;
     this.approvalError = '';
     try {
       await answerWorkerApproval(this.service, this.executionHost, approval, decision);
-      const kept: WorkerApprovalInfo[] = [];
-      for (let i = 0; i < this.workerApprovals.length; i++) {
-        if (this.workerApprovals[i].approvalId !== approval.approvalId) {
-          kept.push(this.workerApprovals[i]);
-        }
-      }
-      this.workerApprovals = kept;
+      const label = decision === DECISION_ALLOW ? '已允许' : '已拒绝';
       this.approvalExpanded = false;
-      this.getUIContext().getPromptAction().showToast({
-        message: decision === DECISION_ALLOW ? '已允许' : '已拒绝'
-      });
+      this.approvalPending = '';
+      this.approvalAnsweredId = approval.approvalId;
+      this.approvalAnsweredLabel = label;
+      // Fallback retire in case the host stream does not emit the removal.
+      if (this.approvalDoneTimer !== -1) {
+        clearTimeout(this.approvalDoneTimer);
+      }
+      this.approvalDoneTimer = setTimeout((): void => {
+        this.approvalDoneTimer = -1;
+        if (this.approvalAnsweredId !== approval.approvalId) {
+          return;
+        }
+        const kept: WorkerApprovalInfo[] = [];
+        for (let i = 0; i < this.workerApprovals.length; i++) {
+          if (this.workerApprovals[i].approvalId !== approval.approvalId) {
+            kept.push(this.workerApprovals[i]);
+          }
+        }
+        this.workerApprovals = kept;
+        this.approvalAnsweredId = '';
+        this.approvalAnsweredLabel = '';
+      }, 2500);
+      this.getUIContext().getPromptAction().showToast({ message: label });
       Haptics.success();
+      this.onAnswered();
     } catch (err) {
       const reason = hostErrorText(err);
+      this.approvalPending = '';
       this.approvalError = '应答失败：' + reason;
       this.getUIContext().getPromptAction().showToast({ message: '应答失败：' + reason });
       hilog.error(DOMAIN, TAG, 'orchestration.approvalAnswer failed: %{public}s', reason);
@@ -1117,7 +1233,7 @@ export struct ChatPage {
     }
     this.rebuildMessages();
     this.absorbEchoes(this.messages);
-    this.scrollToBottom();
+    this.followNewRows();
   }
 
   private upsertItem(item: StructuredItem): void {
@@ -1187,17 +1303,20 @@ export struct ChatPage {
       return;
     }
     this.structuredBusy = true;
+    this.structuredPendingId = option.id;
     this.structuredError = '';
     const outcome = await respondToApproval(this.service.rpcClient(this.executionHost),
       this.session.sessionId, this.fence, this.structuredApprovalItemId,
       this.structuredApprovalRevision, option.id, this.executionHost);
     this.structuredBusy = false;
+    this.structuredPendingId = '';
     if (!outcome.ok) {
       this.structuredError = outcome.message;
       Haptics.soft();
       return;
     }
     Haptics.success();
+    this.onAnswered();
     this.refresh();
   }
 
@@ -1302,6 +1421,7 @@ export struct ChatPage {
       return;
     }
     Haptics.success();
+    this.onAnswered();
     this.refresh();
   }
 
@@ -1360,7 +1480,7 @@ export struct ChatPage {
       this.statusText = '';
       this.absorbEchoes(merged);
     }
-    this.scrollToBottom();
+    this.followNewRows();
   }
 
   /** A server row with the same user text retires our optimistic copy. */
@@ -1409,24 +1529,10 @@ export struct ChatPage {
     return prepareChatRows(this.displayMessages());
   }
 
-  /** The agent is mid-turn: the newest reasoning/tool group reads as live and stays expanded. */
+  /** The agent is mid-turn: spinner/state reads as working. */
   private isWorking(): boolean {
     return this.sending || this.turnActive ||
       this.session.state === 'working' || this.session.state === 'active';
-  }
-
-  /** Index of the last tool/reasoning row, i.e. the group the running agent is writing into. */
-  private liveRowIndex(): number {
-    if (!this.isWorking()) {
-      return -1;
-    }
-    const rows = this.groupedMessages();
-    for (let i = rows.length - 1; i >= 0; i--) {
-      if (rows[i].isTool || rows[i].role === 'reasoning') {
-        return i;
-      }
-    }
-    return -1;
   }
 
   /** The newest assistant prose row: retrying anything older would re-ask a stale prompt. */
@@ -1450,10 +1556,30 @@ export struct ChatPage {
     Haptics.soft();
   }
 
+  /**
+   * Opening a chat needs no jump: the list rests on the newest row (`stackFromEnd`). This is for
+   * landing on a row appended after the list is already up (a send, a live frame).
+   */
   private scrollToBottom(): void {
     setTimeout((): void => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 60);
+  }
+
+  /**
+   * 新行到达：贴着底部才跟随；用户往上翻过历史就原地不动，绝不把正在看的位置抢走。
+   * 判断用 `atBottom`（由 onDidScroll 依 `scroller.isAtEnd()` 维护），不是 appending 后临时算的。
+   */
+  private followNewRows(): void {
+    if (this.atBottom) {
+      this.scrollToBottom();
+    }
+  }
+
+  /** 「回到底部」：scrollEdge 的初速让回落是滑下去而不是瞬移；落底后 onDidScroll 把 atBottom 翻回 true。 */
+  private returnToNewest(): void {
+    this.scroller.scrollEdge(Edge.Bottom, { velocity: 1800 });
+    Haptics.soft();
   }
 
   private async send(): Promise<void> {
@@ -1520,6 +1646,8 @@ export struct ChatPage {
     this.pending = this.pending.concat([local]);
     this.sending = true;
     this.sendError = '';
+    // 自己发出去的消息一定要看到：无论之前翻到哪，都贴回最新。
+    this.atBottom = true;
     this.scrollToBottom();
     Haptics.soft();
 
@@ -1537,6 +1665,7 @@ export struct ChatPage {
         next.push(row);
       }
       this.pending = next;
+      this.atBottom = true;
       this.scrollToBottom();
       if (!usesBlocks) {
         this.getUIContext().getPromptAction().showToast({
@@ -1591,6 +1720,71 @@ export struct ChatPage {
     } catch (err) {
       this.sendError = '图片上传失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'composer image upload failed');
+    }
+    this.imageBusy = false;
+  }
+
+  /** 拍照：the system camera UI returns one media URI, then the same upload path as the album. */
+  private async pickCamera(): Promise<void> {
+    if (this.imageBusy || this.sending || !this.canType() || this.images.length >= 9) {
+      return;
+    }
+    this.imageBusy = true;
+    this.sendError = '';
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const uri = await pickCameraPhotoUri(context);
+      if (uri === undefined) {
+        this.imageBusy = false;
+        return;
+      }
+      const client = this.service.rpcClient(this.executionHost);
+      const path = await uploadClipboardImage(client, readUriBase64(uri), this.executionHost);
+      const image = new PendingChatImage();
+      this.imageSeq++;
+      image.id = 'img-' + this.imageSeq;
+      image.path = path;
+      image.previewUri = uri;
+      this.imagePreviews.set(path, uri);
+      this.images = this.images.concat([image]);
+      Haptics.soft();
+    } catch (err) {
+      this.sendError = '照片上传失败：' + hostErrorText(err);
+      hilog.error(DOMAIN, TAG, 'composer camera upload failed');
+    }
+    this.imageBusy = false;
+  }
+
+  /**
+   * 文件：the picked document goes through the same clipboard temp-file RPC (which keeps the
+   * picked name) and lands in the composer as an `@path` token — the desktop composer's own way
+   * of pointing an agent at a file. Non-images cannot ride in an image block, so no chip.
+   */
+  private async pickFiles(): Promise<void> {
+    if (this.imageBusy || this.sending || !this.canType()) {
+      return;
+    }
+    this.imageBusy = true;
+    this.sendError = '';
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const picked = await pickDocuments(context, 5);
+      const client = this.service.rpcClient(this.executionHost);
+      const tokens: string[] = [];
+      for (let i = 0; i < picked.length; i++) {
+        const doc: PickedDocument = picked[i];
+        const path = await uploadClipboardImage(client, doc.base64, this.executionHost, doc.name);
+        tokens.push(this.fileToken(path));
+      }
+      for (let i = 0; i < tokens.length; i++) {
+        this.insertToken(tokens[i]);
+      }
+      if (tokens.length > 0) {
+        Haptics.soft();
+      }
+    } catch (err) {
+      this.sendError = '文件上传失败：' + hostErrorText(err);
+      hilog.error(DOMAIN, TAG, 'composer file upload failed');
     }
     this.imageBusy = false;
   }
@@ -1692,13 +1886,18 @@ export struct ChatPage {
         onTap: this.onBack
       })
       Column({ space: 2 }) {
-        Text(this.title())
-          .fontSize(16)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink'))
-          .width('100%')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 6 }) {
+          AgentMark({ agent: this.agentLabel(), markSize: 16 })
+          Text(this.title())
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink'))
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
         Row({ space: 5 }) {
           Circle({ width: 7, height: 7 })
             .fill(this.headerDot())
@@ -1744,69 +1943,32 @@ export struct ChatPage {
     .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
   }
 
+  /**
+   * 加载态与首页一致：渐变底上居中一个 LoadingProgress + 一行文案，替代原先的骨架屏。
+   * 快照到达（settleSkeleton 的 hold 结束后）平滑切到消息列表。
+   */
   @Builder
   loadingState() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       LoadingProgress()
-        .width(30)
-        .height(30)
-        .color($r('app.color.session_accent'))
-      Text('正在读取会话…')
-        .fontSize(13)
+        .width(40)
+        .height(40)
+        .color($r('app.color.ink'))
+      Text('正在加载会话…')
+        .fontSize(12)
         .fontColor($r('app.color.muted'))
+        .textAlign(TextAlign.Center)
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
   }
 
-  /**
-   * Real rows paint the moment they land; these shims only fill the gap under them and drop
-   * away one per arrived row. Each fades in and drifts up 8vp — no whole-screen grey flash.
-   * [width%, isRightAligned, heightVp]
-   */
-  private shims(): number[][] {
-    const want: number = Math.max(0, SKELETON_SHIMS.length - this.groupedMessages().length);
-    const out: number[][] = [];
-    for (let i = 0; i < want; i++) {
-      out.push(SKELETON_SHIMS[i]);
-    }
-    return out;
-  }
-
-  @Builder
-  skeletonState() {
-    Column({ space: ROW_GAP }) {
-      ForEach(this.shims(), (shim: number[], index: number): void => {
-        Row() {
-          if (shim[1] === 1) {
-            Blank()
-          }
-          Column()
-            .width(shim[0] + '%')
-            .height(shim[2])
-            .borderRadius(16)
-            .backgroundColor($r('app.color.subtle'))
-            .border({ width: 1, color: $r('app.color.card_border') })
-        }
-        .width('100%')
-        .opacity(this.skeletonAlpha)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: SPRING_SOFT })
-          .combine(TransitionEffect.translate({ y: SKELETON_SHIM_LIFT })
-            .animation({ duration: 220, curve: SPRING_SOFT })))
-      }, (shim: number[], index: number): string => 'shim-' + index + '-' + shim[0])
-    }
-    .width('100%')
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   @Builder
   emptyState() {
     Column() {
       Stack() {
-        Text('✳')
-          .fontSize(30)
-          .fontColor($r('app.color.session_accent_text'))
+        AgentMark({ agent: this.agentLabel(), markSize: 34 })
       }
       .width(64)
       .height(64)
@@ -1889,11 +2051,15 @@ export struct ChatPage {
     .padding({ left: 40, right: 40 })
   }
 
+  /**
+   * `stackFromEnd` is the whole point: the newest row is the first frame, so opening a long chat
+   * never paints from the top and then jolts down to the bottom.
+   */
   @Builder
   transcript() {
-    Scroll(this.scroller) {
-      Column({ space: ROW_GAP }) {
-        if (this.statusText.length > 0) {
+    List({ scroller: this.scroller, space: ROW_GAP }) {
+      if (this.statusText.length > 0) {
+        ListItem() {
           Row() {
             Text(this.statusText)
               .fontSize(11)
@@ -1906,13 +2072,16 @@ export struct ChatPage {
           .width('100%')
           .justifyContent(FlexAlign.Center)
         }
-        ForEach(this.groupedMessages(), (row: ChatMessageView, index: number): void => {
+      }
+      // 列表钉在最新一行：真行一落就在眼前，下方不再留占位；空会话的骨架走 build 里的单独分支。
+      ForEach(this.groupedMessages(), (row: ChatMessageView, index: number): void => {
+        ListItem() {
           if (row.role === TOOL_GROUP_ROLE) {
-            ToolGroupRow({ message: row, live: index === this.liveRowIndex() })
+            ToolGroupRow({ message: row })
           } else if (row.isTool) {
-            ToolRow({ message: row, live: index === this.liveRowIndex() })
+            ToolRow({ message: row })
           } else if (row.role === 'reasoning') {
-            ReasoningRow({ message: row, thinkMs: row.thinkMs, live: index === this.liveRowIndex() })
+            ReasoningRow({ message: row, thinkMs: row.thinkMs })
           } else if (row.role === 'user') {
             UserRow({
               message: row,
@@ -1929,23 +2098,28 @@ export struct ChatPage {
               onRetry: (): void => { this.retryFrom(row); }
             })
           }
-        }, (row: ChatMessageView): string => rowKey(row))
-        // 真实行先画，未到的部分在下方留会呼吸的占位，逐行被顶掉。
-        if (this.skeletonVisible) {
-          this.skeletonState()
         }
-        Row().height(4)
+      }, (row: ChatMessageView): string => rowKey(row))
+      // Bottom air is a tail spacer, not List padding, so it scrolls with the rows like before.
+      ListItem() {
+        Row().height(64)
       }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 10, bottom: 64 })
     }
-    .align(Alignment.Top)
     .width('100%')
     .height('100%')
+    .padding({ left: 14, right: 14, top: 10 })
+    .stackFromEnd(true)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     // 滚动停下来才让透镜重抓一次底纹；滚动中不抓，避免逐帧 getSync。
     .onScrollStop((): void => { this.lensKey++; })
+    // 贴底与否只在这里翻转，新消息到达时据此决定跟不跟随，避免抢走用户正在看的历史。
+    .onDidScroll((): void => {
+      const at: boolean = this.scroller.isAtEnd();
+      if (at !== this.atBottom) {
+        this.atBottom = at;
+      }
+    })
   }
 
   /** Above the composer: an answerable worker prompt first, else this chat's own agent prompt. */
@@ -1970,21 +2144,22 @@ export struct ChatPage {
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.notice_warning'))
-        Text(this.approvalMeta(approval))
-          .fontSize(10)
-          .fontColor($r('app.color.faint'))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.workerApprovals.length > 1) {
-          Text('另有 ' + (this.workerApprovals.length - 1) + ' 条')
+          Text('共 ' + this.workerApprovals.length + ' 条待处理')
             .fontSize(10)
             .fontColor($r('app.color.faint'))
+        }
+        Blank()
+        if (this.approvalCountdown(approval).length > 0) {
+          Text(this.approvalCountdown(approval))
+            .fontSize(10)
+            .fontColor(this.approvalCountdown(approval) === '已过期'
+              ? $r('app.color.error_text') : $r('app.color.faint'))
         }
       }
       .width('100%')
 
-      Text(approval.title.length > 0 ? approval.title : 'Agent 请求继续')
+      Text(this.approvalHeadline(approval))
         .fontSize(14)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.ink'))
@@ -1992,12 +2167,31 @@ export struct ChatPage {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
+      if (this.approvalMeta(approval).length > 0) {
+        Text(this.approvalMeta(approval))
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
+      if (approval.reason.length > 0) {
+        Text(approval.reason)
+          .fontSize(11.5)
+          .lineHeight(17)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
       if (approval.detail.length > 0) {
         Row({ space: 6 }) {
           Text(this.approvalExpanded ? approval.detail : previewLine(approval.detail, 120))
             .fontSize(11.5)
             .lineHeight(17)
-            .fontColor($r('app.color.muted'))
+            .fontColor($r('app.color.faint'))
             .layoutWeight(1)
             .maxLines(this.approvalExpanded ? 12 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2018,31 +2212,66 @@ export struct ChatPage {
           .width('100%')
       }
 
-      Row({ space: 10 }) {
-        Button(this.approvalBusy ? '处理中…' : '拒绝')
+      if (this.approvalAnsweredId === approval.approvalId) {
+        Row({ space: 8 }) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color($r('app.color.muted'))
+          Text(this.approvalAnsweredLabel + '，等待电脑端确认…')
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ top: 2, bottom: 2 })
+      } else {
+        Row({ space: 10 }) {
+          Button() {
+            Row({ space: 6 }) {
+              if (this.approvalPending === DECISION_DENY) {
+                LoadingProgress()
+                  .width(14)
+                  .height(14)
+                  .color($r('app.color.error_text'))
+              }
+              Text(this.approvalPending === DECISION_DENY ? '拒绝中…' : '拒绝')
+                .fontSize(13)
+                .fontColor($r('app.color.error_text'))
+            }
+          }
           .layoutWeight(1)
           .height(38)
-          .fontSize(13)
-          .fontColor($r('app.color.error_text'))
           .backgroundColor($r('app.color.subtle'))
           .border({ width: 1, color: $r('app.color.card_border') })
           .borderRadius(19)
           .enabled(!this.approvalBusy && this.allows(approval, DECISION_DENY))
           .opacity(this.allows(approval, DECISION_DENY) ? 1 : 0.4)
           .onClick((): void => { this.answerApproval(approval, DECISION_DENY); })
-        Button(this.approvalBusy ? '处理中…' : '允许')
+          Button() {
+            Row({ space: 6 }) {
+              if (this.approvalPending === DECISION_ALLOW) {
+                LoadingProgress()
+                  .width(14)
+                  .height(14)
+                  .color($r('app.color.on_primary_action'))
+              }
+              Text(this.approvalPending === DECISION_ALLOW ? '允许中…' : '允许')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.on_primary_action'))
+            }
+          }
           .layoutWeight(1)
           .height(38)
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.on_primary_action'))
           .backgroundColor($r('app.color.primary_action'))
           .borderRadius(19)
           .enabled(!this.approvalBusy && this.allows(approval, DECISION_ALLOW))
           .opacity(this.allows(approval, DECISION_ALLOW) ? 1 : 0.4)
           .onClick((): void => { this.answerApproval(approval, DECISION_ALLOW); })
+        }
+        .width('100%')
       }
-      .width('100%')
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
@@ -2235,21 +2464,32 @@ export struct ChatPage {
       if (this.structuredApprovalOptions.length > 0) {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           ForEach(this.structuredApprovalOptions, (option: ApprovalOption): void => {
-            Button(this.structuredBusy ? '处理中…' : option.label)
+            Button() {
+              Row({ space: 6 }) {
+                if (this.structuredPendingId === option.id) {
+                  LoadingProgress()
+                    .width(14)
+                    .height(14)
+                    .color(option.intent.indexOf('allow') === 0
+                      ? $r('app.color.on_primary_action') : $r('app.color.error_text'))
+                }
+                Text(this.structuredPendingId === option.id ? '处理中…' : option.label)
+                  .fontSize(13)
+                  .fontWeight(option.intent.indexOf('allow') === 0 ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(option.intent.indexOf('allow') === 0
+                    ? $r('app.color.on_primary_action') : $r('app.color.error_text'))
+              }
+            }
               .height(38)
-              .fontSize(13)
-              .fontWeight(option.intent.indexOf('allow') === 0 ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(option.intent.indexOf('allow') === 0
-                ? $r('app.color.on_primary_action') : $r('app.color.error_text'))
               .backgroundColor(option.intent.indexOf('allow') === 0
                 ? $r('app.color.primary_action') : $r('app.color.subtle'))
               .border({ width: option.intent.indexOf('allow') === 0 ? 0 : 1, color: $r('app.color.card_border') })
               .borderRadius(19)
               .padding({ left: 18, right: 18 })
               .enabled(!this.structuredBusy)
-              .opacity(this.structuredBusy ? 0.5 : 1)
+              .opacity(this.structuredBusy ? (this.structuredPendingId === option.id ? 0.85 : 0.5) : 1)
               .onClick((): void => { this.answerStructured(option); })
-          }, (option: ApprovalOption): string => option.id)
+          }, (option: ApprovalOption): string => option.id + '|' + this.structuredPendingId)
         }
         .width('100%')
       } else {
@@ -2344,76 +2584,29 @@ export struct ChatPage {
           .animation({ curve: SPRING_SOFT })
           .onFocus((): void => { this.composerFocused = true; })
           .onBlur((): void => { this.composerFocused = false; })
+          .onChange((value: string): void => { this.onComposerChange(value); })
 
         Row({ space: 6 }) {
-          Text('@')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.menuMode === 'files'
-                ? $r('app.color.on_primary_action') : $r('app.color.muted'))
-              .textAlign(TextAlign.Center)
-              .width(28)
-              .height(24)
-              .borderRadius(12)
-              .backgroundColor(this.menuMode === 'files'
-                ? $r('app.color.primary_action') : $r('app.color.subtle'))
-              .scale({ x: this.pressedAction === 'files' ? PRESS_SCALE : 1,
-                y: this.pressedAction === 'files' ? PRESS_SCALE : 1 })
-              .animation({ curve: SPRING_SOFT })
-              .enabled(this.canType())
-              .onTouch((event: TouchEvent): void => {
-                if (event.type === TouchType.Down) {
-                  this.pressedAction = 'files';
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.pressedAction = '';
-                }
-              })
-              .onClick((): void => { this.openFilesMenu(); })
-            Text('/')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.menuMode === 'commands'
-                ? $r('app.color.on_primary_action') : $r('app.color.muted'))
-              .textAlign(TextAlign.Center)
-              .width(28)
-              .height(24)
-              .borderRadius(12)
-              .backgroundColor(this.menuMode === 'commands'
-                ? $r('app.color.primary_action') : $r('app.color.subtle'))
-              .scale({ x: this.pressedAction === 'commands' ? PRESS_SCALE : 1,
-                y: this.pressedAction === 'commands' ? PRESS_SCALE : 1 })
-              .animation({ curve: SPRING_SOFT })
-              .enabled(this.canType())
-              .onTouch((event: TouchEvent): void => {
-                if (event.type === TouchType.Down) {
-                  this.pressedAction = 'commands';
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.pressedAction = '';
-                }
-              })
-              .onClick((): void => { this.openCommandsMenu(); })
-            Text('图')
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.imageBusy
-                ? $r('app.color.faint') : $r('app.color.muted'))
-              .textAlign(TextAlign.Center)
+          // One attachment button for 拍照 / 相册 / 文件; @ and / open their panels from the text field.
+          SymbolGlyph($r('sys.symbol.paperclip'))
+              .fontSize(16)
+              .fontColor([this.imageBusy ? $r('app.color.faint') : $r('app.color.muted')])
               .width(28)
               .height(24)
               .borderRadius(12)
               .backgroundColor($r('app.color.subtle'))
-              .scale({ x: this.pressedAction === 'images' ? PRESS_SCALE : 1,
-                y: this.pressedAction === 'images' ? PRESS_SCALE : 1 })
+              .scale({ x: this.pressedAction === 'attach' ? PRESS_SCALE : 1,
+                y: this.pressedAction === 'attach' ? PRESS_SCALE : 1 })
               .animation({ curve: SPRING_SOFT })
               .enabled(this.canType() && !this.imageBusy)
               .onTouch((event: TouchEvent): void => {
                 if (event.type === TouchType.Down) {
-                  this.pressedAction = 'images';
+                  this.pressedAction = 'attach';
                 } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
                   this.pressedAction = '';
                 }
               })
-              .onClick((): void => { this.pickImages(); })
+              .bindMenu(this.attachMenu())
             // The chip keeps to the tool row; the send/stop button owns the right edge.
             Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
               .fontSize(11)
@@ -2562,7 +2755,7 @@ export struct ChatPage {
         if (this.errorText.length > 0 && this.displayMessages().length === 0) {
           this.errorState()
         } else if (this.displayMessages().length === 0 && this.skeletonVisible) {
-          this.skeletonState()
+          this.loadingState()
         } else if (this.displayMessages().length === 0) {
           this.emptyState()
         } else {
@@ -2572,6 +2765,32 @@ export struct ChatPage {
             .height(56)
             .linearGradient({ angle: 180, colors: FADE_STOPS })
             .hitTestBehavior(HitTestMode.None)
+          // 用户往上翻历史、不在底部时的「回到底部」：轻量玻璃icon按钮，点了才回去。
+          if (!this.atBottom) {
+            Column() {
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .fontSize(18)
+                  .fontColor([$r('app.color.ink')])
+              }
+              .width(40)
+              .height(40)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(20)
+              .backgroundBlurStyle(GLASS_BLUR_THIN)
+              .systemMaterial(glassThin())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .shadow({ radius: 14, color: $r('app.color.shadow'), offsetY: 6 })
+              .onClick((): void => { this.returnToNewest(); })
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.End)
+            .padding({ right: 16, bottom: 18 })
+            .hitTestBehavior(HitTestMode.None)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
+          }
         }
       }
       .width('100%')
@@ -2583,6 +2802,9 @@ export struct ChatPage {
     }
     .width('100%')
     .height('100%')
+    // 进场：从右侧一点滑入 + 淡入，走 SPRING 隐式动画；替代系统整页平移那种硬切感。
+    .opacity(this.enterT)
+    .translate({ x: (1 - this.enterT) * 56 })
     .animation({ curve: curves.springMotion(0.5, 0.85) })
   }
 }

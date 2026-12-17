@@ -174,7 +174,7 @@ export struct BotsTab {
       .animation({ curve: TILT_SPRING })
 
       Column({ space: 6 }) {
-        CountBadge({ count: bot.needsYou })
+        CountBadge({ count: bot.needsYou, fresh: bot.needsYouNew })
         Text(relativeTime(bot.lastActivityAt))
           .fontSize(11)
           .fontColor($r('app.color.faint'))
@@ -311,14 +311,14 @@ export struct BotsTab {
                   ListItem() {
                     this.botRow(bot);
                   }
-                }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou)
+                }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew)
               }, (label: string): string => 'host|' + label)
             } else {
               ForEach(sortBots(this.bots), (bot: BotRow, index: number): void => {
                 ListItem() {
                   this.botRow(bot);
                 }
-              }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.lastActivityAt)
+              }, (bot: BotRow): string => bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew + '|' + bot.lastActivityAt)
             }
           }
           .width('100%')

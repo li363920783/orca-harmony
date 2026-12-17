@@ -1,15 +1,16 @@
 import { common } from '@kit.AbilityKit';
 import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HdsNavigation, hdsMaterial, HdsTabs, SystemMaterialParams } from '@kit.UIDesignKit';
+import { HdsNavigation, hdsMaterial, HdsTabs, HdsTabsController, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
-import { SessionRef, SessionTab } from '../orca/app/WorkspaceModels';
+import { SessionRef, SessionTab, projectLabel } from '../orca/app/WorkspaceModels';
 import { openBotChat } from '../orca/app/botApi';
-import { startNotifications, stopNotifications } from '../orca/app/notificationApi';
+import { startNotifications, stopNotifications, takeNotificationTap, NotificationTap } from '../orca/app/notificationApi';
 import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT, BACKDROP_ID, CHAT_BACKDROP_ID } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
+import { setKeepScreenOn } from '../orca/platform/KeepScreen';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
 import { ChatPage } from './ChatPage';
@@ -69,6 +70,8 @@ const STATUS_ERROR: number = 3;
 
 /** Bounded exponential retry ladder: first failure waits 600ms, final wait 4.8s. */
 const RETRY_DELAYS: number[] = [0, 600, 1200, 2400, 4800];
+/** Home polls the host while it is the visible screen, so a badge answered elsewhere still clears. */
+const HOME_POLL_MS: number = 15000;
 
 /** Immersive material for the floating bar, same pair the system glass uses. */
 const GLASS_MATERIAL: SystemMaterialParams = {
@@ -99,6 +102,8 @@ struct Index {
   @Local repos: RepoInfo[] = [];
   @Local connectPressed: boolean = false;
   @Local activeTab: number = 0;
+  /** Lets the 待你处理 number on 总览 jump to the bot list it counts. */
+  private tabsController: HdsTabsController = new HdsTabsController();
   @Local drift: number = 0;
   @Local refreshing: boolean = false;
   @Local showCreate: boolean = false;
@@ -114,6 +119,8 @@ struct Index {
   @Local botPage: string = '';
   @Local botRoomId: string = '';
   @Local botRoomName: string = '';
+  /** The computer the open room lives on; a tapped notification opens a room without a selected bot. */
+  @Local botRoomHost: string = '';
   @Local detailSessions: AgentSession[] = [];
   @Local detailTerminals: TerminalInfo[] = [];
   @Local detailLoading: boolean = false;
@@ -123,6 +130,8 @@ struct Index {
   @Local chatHost: string = '';
   /** Workspace behind the chat page's tab strip; empty hides the strip. */
   @Local chatWorktreeId: string = '';
+  /** Project name or directory basename shown in the chat header; empty hides it. */
+  @Local chatProject: string = '';
   /** Text the chat page opens with in its box; empty is no draft. */
   @Local chatDraft: string = '';
   @Local terminalHost: string = '';
@@ -139,9 +148,21 @@ struct Index {
   private savedLinks: string[] = [];
   private wantConnection: boolean = false;
   private dropCount: number = 0;
+  /** One connect at a time: a silent rebind no longer parks `status` on CONNECTING. */
+  private connecting: boolean = false;
   private foregroundHandler: () => void = (): void => {};
+  private tapHandler: () => void = (): void => {};
+  /** A silent rebind is in flight: the pill says the link is being re-dialed, not that it hung. */
+  @Local rebinding: boolean = false;
+  private refreshInFlight: boolean = false;
+  private refreshQueued: boolean = false;
+  private pollTimer: number = -1;
+  private lastAutoRefreshAt: number = 0;
+  /** Page start, for the cold-start timing log. */
+  private appearedAt: number = 0;
 
   aboutToAppear(): void {
+    this.appearedAt = Date.now();
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.context = ctx;
     this.store = new OfferStore(ctx);
@@ -150,20 +171,30 @@ struct Index {
     this.service.onDrop = (): void => { this.handleDrop(); };
     this.foregroundHandler = (): void => { this.handleForeground(); };
     ctx.eventHub.on('orca.foreground', this.foregroundHandler);
+    // A tapped notification while the app is up lands here; a cold-start tap is read after connect.
+    this.tapHandler = (): void => { this.openPendingTap(); };
+    ctx.eventHub.on('orca.notificationTap', this.tapHandler);
     this.restore();
   }
 
   aboutToDisappear(): void {
     this.wantConnection = false;
+    if (this.pollTimer !== -1) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+    setKeepScreenOn(false);
     stopNotifications(this.service);
     if (this.context !== undefined) {
       this.context.eventHub.off('orca.foreground', this.foregroundHandler);
+      this.context.eventHub.off('orca.notificationTap', this.tapHandler);
     }
     this.service.close();
   }
 
   private async restore(): Promise<void> {
     const startedAt = Date.now();
+    const restoreAt = Date.now();
     let saved: string[] = [];
     if (this.context !== undefined) {
       await migrateLegacyChatCache(this.context);
@@ -171,6 +202,8 @@ struct Index {
     if (this.store !== undefined) {
       saved = await this.store.loadAll();
     }
+    hilog.info(DOMAIN, TAG, 'timing restore store_ms=%{public}d links=%{public}d',
+      Date.now() - restoreAt, saved.length);
     if (saved.length > 0 && this.context !== undefined) {
       const cached = await readHomeSnapshot(this.context, saved);
       if (cached !== null) {
@@ -188,13 +221,24 @@ struct Index {
         return;
       }
     }
-    this.restoring = false;
-    if (saved.length > 0) {
-      this.input = saved[0];
-      this.savedLinks = saved;
-      this.wantConnection = true;
-      await this.connectWithRetry(saved);
+    if (saved.length === 0) {
+      this.restoring = false;
+      return;
     }
+    // Hold the loading state across the whole first connect: a paired phone must never be sent
+    // back to the pairing page just because the dial is still in flight. The page only falls
+    // through to pairView when every retry has failed (status becomes STATUS_ERROR).
+    this.savedLinks = saved;
+    this.wantConnection = true;
+    await this.connectWithRetry(saved);
+    if (this.status !== STATUS_CONNECTED && saved.length > 0) {
+      // Every retry failed: the pairing page comes back, with the last link pre-filled so the
+      // 连接 button is one tap instead of a re-paste.
+      this.input = saved[0];
+    }
+    this.restoring = false;
+    hilog.info(DOMAIN, TAG, 'timing restore done total_ms=%{public}d since_page_ms=%{public}d status=%{public}d',
+      Date.now() - restoreAt, Date.now() - this.appearedAt, this.status);
   }
 
   private applyHomeSnapshot(snapshot: HomeSnapshot): void {
@@ -216,8 +260,34 @@ struct Index {
       .then((): void => {}, (): void => {});
   }
 
-  /** Bounded backoff; a drop or a cold start both land here. */
-  private async connectWithRetry(links: string[]): Promise<void> {
+  /**
+   * Bounded backoff; a drop or a cold start both land here.
+   *
+   * `silent` is the drop path: on this phone the TCP under the socket is torn every ~180 s by the
+   * system VPN app retaking its tun, with no WebSocket close frame (`lws reason 75` → `code 0`).
+   * That is an expected transport fault, not a user-visible outage, so the rebind runs under the
+   * existing CONNECTED state — no status change, no note, no haptic, no timer. Status only leaves
+   * CONNECTED if every attempt fails, because then the link really is down.
+   *
+   * A silent rebind no longer flips `status`, so it cannot rely on STATUS_CONNECTING to keep a
+   * second caller (foreground probe, manual retry) from starting a racing connect; this flag does.
+   */
+  private async connectWithRetry(links: string[], silent: boolean = false): Promise<void> {
+    if (this.connecting) {
+      return;
+    }
+    this.connecting = true;
+    try {
+      // The tear takes every TCP socket on the device at once, so re-dialing the whole fleet is the
+      // right granularity here, not a per-host patch-up. Cost is ~1-2 s of socket downtime per
+      // cycle, hidden by the silent UI; revisit only if a call starts failing inside that window.
+      await this.runConnect(links, silent);
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private async runConnect(links: string[], silent: boolean): Promise<void> {
     this.savedLinks = links;
     let lastError: string = '';
     for (let attempt = 0; attempt < RETRY_DELAYS.length; attempt++) {
@@ -225,14 +295,18 @@ struct Index {
         return;
       }
       if (RETRY_DELAYS[attempt] > 0) {
-        this.retryNote = '第 ' + attempt + ' 次连接失败，' + Math.round(RETRY_DELAYS[attempt] / 1000) + ' 秒后自动重试…';
-        this.status = STATUS_CONNECTING;
+        if (!silent) {
+          this.retryNote = '第 ' + attempt + ' 次连接失败，' + Math.round(RETRY_DELAYS[attempt] / 1000) + ' 秒后自动重试…';
+          this.status = STATUS_CONNECTING;
+        }
         await sleep(RETRY_DELAYS[attempt]);
         if (!this.wantConnection) {
           return;
         }
       }
-      this.status = STATUS_CONNECTING;
+      if (!silent) {
+        this.status = STATUS_CONNECTING;
+      }
       const attemptStartedAt = Date.now();
       try {
         const result: ConnectResult = await this.service.connect(links,
@@ -246,17 +320,29 @@ struct Index {
             hilog.info(DOMAIN, TAG, 'connect phase1 applied rows=%{public}d in %{public}dms',
               partial.rows.length, Date.now() - attemptStartedAt);
           });
+        const connectMs = Date.now() - attemptStartedAt;
         this.linkStates = this.service.linkStatuses();
         this.applyResult(result);
         this.saveHomeCache();
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
+        this.rebinding = false;
+        // The phone is showing live state now; the point of this screen is to be readable at a glance.
+        setKeepScreenOn(true);
         // Pages that streamed before the drop re-read their fence and resubscribe.
         this.service.notifyRestored();
-        Haptics.success();
+        if (!silent) {
+          Haptics.success();
+        }
         startNotifications(this.service, this.getUIContext().getHostContext() as common.UIAbilityContext);
-        hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots, full connect in %{public}dms',
-          result.rows.length, result.bots.bots.length, Date.now() - attemptStartedAt);
+        // A tap that launched (or woke) the app can only be opened once rows and the link are here.
+        this.openPendingTap();
+        hilog.info(DOMAIN, TAG, silent ? 'silent rebind: %{public}d workspaces, %{public}d bots'
+          : 'render: %{public}d workspaces, %{public}d bots',
+          result.rows.length, result.bots.bots.length);
+        hilog.info(DOMAIN, TAG, 'timing connect_ms=%{public}d since_page_ms=%{public}d rows=%{public}d bots=%{public}d',
+          connectMs, Date.now() - this.appearedAt, result.rows.length, result.bots.bots.length);
+        this.startHomePoll();
         this.loadAvatars();
         this.loadAutomationCount();
         return;
@@ -268,7 +354,10 @@ struct Index {
       }
     }
     this.status = STATUS_ERROR;
+    this.rebinding = false;
     this.retryNote = '多次自动重连失败，请检查桌面端是否在运行';
+    // The link really is gone: nothing on this screen is live, so let the system lock again.
+    setKeepScreenOn(false);
   }
 
   private applyResult(result: ConnectResult): void {
@@ -337,20 +426,28 @@ struct Index {
     return out;
   }
 
-  /** Uploaded faces are read one RPC at a time, only when the row needs one. */
+  /** Uploaded faces read in parallel, only for rows that need one; one failure keeps the row face-less. */
   private async loadAvatars(): Promise<void> {
+    const jobs: Promise<void>[] = [];
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
       if (bot.avatar.indexOf('upload:') === 0 && !bot.pngLoaded) {
-        try {
-          bot.png = await this.service.readBotAvatar(bot.id, bot.hostId);
-          bot.pngLoaded = true;
-        } catch (err) {
-          hilog.warn(DOMAIN, TAG, 'bots.avatar.read failed for %{public}s', bot.id);
-        }
+        jobs.push(this.loadAvatar(bot));
       }
     }
-    this.bots = this.bots.slice();
+    await Promise.all(jobs);
+    if (jobs.length > 0) {
+      this.bots = this.bots.slice();
+    }
+  }
+
+  private async loadAvatar(bot: BotRow): Promise<void> {
+    try {
+      bot.png = await this.service.readBotAvatar(bot.id, bot.hostId);
+      bot.pngLoaded = true;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bots.avatar.read failed for %{public}s', bot.id);
+    }
   }
 
   /** The settings entry only appears when the paired desktop has automations. */
@@ -363,19 +460,21 @@ struct Index {
     }
   }
 
+  /**
+   * A socket died. The tear is expected on this platform (VPN app retaking its tun every ~180 s,
+   * no close frame), so rebind silently: the UI stays CONNECTED, pages resubscribe off the
+   * restore notification, and only a rebound failure escalates to CONNECTING/ERROR.
+   */
   private handleDrop(): void {
     if (!this.wantConnection) {
       return;
     }
     this.dropCount++;
-    hilog.warn(DOMAIN, TAG, 'connection dropped, reconnecting (%{public}d)', this.dropCount);
-    // Open pages stay put: their streams die with the socket, and the restore notification
-    // makes the chat re-read its fence and resubscribe once the retry succeeds.
-    this.status = STATUS_CONNECTING;
-    this.retryNote = '连接中断，正在自动重连…';
+    hilog.warn(DOMAIN, TAG, 'connection dropped, silent rebind (%{public}d)', this.dropCount);
     this.detailLoading = false;
-    Haptics.soft();
-    this.connectWithRetry(this.savedLinks);
+    // The rebind keeps `status` on CONNECTED, so this pill is the only thing saying it is re-dialing.
+    this.rebinding = true;
+    this.connectWithRetry(this.savedLinks, true);
   }
 
   /**
@@ -387,11 +486,14 @@ struct Index {
       return;
     }
     if (this.service.isConnected()) {
+      // onBackground released the wake lock; the live screen gets it back.
+      setKeepScreenOn(true);
       const probeStartedAt = Date.now();
       this.service.probeNow((): void => {
         hilog.info(DOMAIN, TAG, 'foreground decisive probe ok in %{public}dms',
           Date.now() - probeStartedAt);
-        this.doRefresh();
+        this.lastAutoRefreshAt = 0;
+        this.refreshHome(true);
       });
       return;
     }
@@ -488,12 +590,27 @@ struct Index {
     return out;
   }
 
-  private async doRefresh(): Promise<void> {
+  /**
+   * Re-read every host. `quiet` skips the spinner and haptic for background refreshes (poll,
+   * returning to home, answering a prompt); concurrent quiet calls collapse into one follow-up
+   * pass so a refresh that raced a write cannot land stale.
+   */
+  private async doRefresh(quiet: boolean = false): Promise<void> {
     if (!this.service.isConnected()) {
       this.refreshing = false;
       return;
     }
-    this.refreshing = true;
+    if (this.refreshInFlight) {
+      if (quiet) {
+        this.refreshQueued = true;
+      }
+      return;
+    }
+    this.refreshInFlight = true;
+    if (!quiet) {
+      this.refreshing = true;
+    }
+    const startedAt = Date.now();
     try {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
@@ -501,11 +618,58 @@ struct Index {
       this.saveHomeCache();
       this.loadAvatars();
       this.loadAutomationCount();
-      Haptics.soft();
+      if (!quiet) {
+        Haptics.soft();
+      }
+      hilog.info(DOMAIN, TAG, 'timing refresh_ms=%{public}d quiet=%{public}s rows=%{public}d bots=%{public}d',
+        Date.now() - startedAt, quiet ? 'true' : 'false', snapshot.rows.length, snapshot.bots.bots.length);
     } catch (err) {
-      this.errorText = '刷新失败';
+      if (!quiet) {
+        this.errorText = '刷新失败';
+      }
+      hilog.warn(DOMAIN, TAG, 'refresh failed: %{public}s', err instanceof Error ? err.message : 'unknown');
     }
-    this.refreshing = false;
+    this.refreshInFlight = false;
+    if (!quiet) {
+      this.refreshing = false;
+    }
+    if (this.refreshQueued) {
+      this.refreshQueued = false;
+      this.doRefresh(true);
+    }
+  }
+
+  /** Poll only while home is the visible screen; the timer starts once a link is live. */
+  private startHomePoll(): void {
+    if (this.pollTimer !== -1) {
+      return;
+    }
+    this.pollTimer = setInterval((): void => {
+      if (this.wantConnection && this.status === STATUS_CONNECTED && !this.restoring
+        && this.paths.size() === 0) {
+        this.doRefresh(true);
+      }
+    }, HOME_POLL_MS);
+  }
+
+  /** Refresh only when home is the visible screen; quiet refreshes are throttled for tab churn. */
+  private refreshHome(quiet: boolean = true): void {
+    if (this.status !== STATUS_CONNECTED || this.paths.size() > 0) {
+      return;
+    }
+    const now = Date.now();
+    if (quiet && now - this.lastAutoRefreshAt < 1500) {
+      return;
+    }
+    this.lastAutoRefreshAt = now;
+    this.doRefresh(quiet);
+  }
+
+  /** Every destination's back arrow lands here: pop, and refresh the home lists if it is exposed. */
+  private popHome(): void {
+    this.paths.pop();
+    this.lastAutoRefreshAt = 0;
+    this.refreshHome(true);
   }
 
   private async openWorkspace(row: WorkspaceRow): Promise<void> {
@@ -543,10 +707,66 @@ struct Index {
   }
 
   /** A room pushes on top of the rooms list, so back returns to the list. */
-  private openBotRoom(groupId: string, groupName: string): void {
+  private openBotRoom(groupId: string, groupName: string, hostId: string = ''): void {
     this.botRoomId = groupId;
     this.botRoomName = groupName;
+    this.botRoomHost = hostId;
     this.paths.pushPath({ name: 'bot-room' });
+  }
+
+  /**
+   * A tapped notification names the chat or bot room it came from. Cold start parks the target in
+   * `notificationApi` until the first connect lands; a warm tap arrives after rows are already here.
+   */
+  private openPendingTap(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    const tap: NotificationTap | undefined = takeNotificationTap();
+    if (tap === undefined) {
+      return;
+    }
+    const roomPrefix = 'bot-group-room:';
+    if (tap.paneKey.startsWith(roomPrefix)) {
+      const groupId = tap.paneKey.substring(roomPrefix.length);
+      if (groupId.length > 0) {
+        this.openBotRoom(groupId, '', tap.executionHost);
+        return;
+      }
+    }
+    const chatPrefix = 'structured-agent-session-';
+    if (tap.paneKey.startsWith(chatPrefix)) {
+      // `<sessionId>:<leaf>` — the id is everything between the prefix and the last colon.
+      const rest = tap.paneKey.substring(chatPrefix.length);
+      const cut = rest.lastIndexOf(':');
+      const sessionId = cut > 0 ? rest.substring(0, cut) : rest;
+      if (sessionId.length > 0) {
+        const agent = new AgentSession();
+        agent.sessionId = sessionId;
+        agent.state = 'structured';
+        agent.structured = true;
+        this.selectedChat = agent;
+        this.chatHost = tap.executionHost;
+        this.chatWorktreeId = tap.worktreeId;
+        this.chatProject = '';
+        for (let i = 0; i < this.rows.length; i++) {
+          if (this.rows[i].id === tap.worktreeId) {
+            this.chatProject = projectLabel(this.rows[i].repo, this.rows[i].path);
+            break;
+          }
+        }
+        this.chatDraft = '';
+        this.paths.pushPath({ name: 'chat' });
+        return;
+      }
+    }
+    // Any other alert names a workspace: open its detail when the row is here.
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].id === tap.worktreeId) {
+        this.openWorkspace(this.rows[i]);
+        return;
+      }
+    }
   }
 
   /** New bot lives off the Bots tab, not under one bot; the created row opens its hub. */
@@ -565,32 +785,42 @@ struct Index {
     this.selectedChat = ref.agent;
     this.chatHost = ref.hostId;
     this.chatWorktreeId = ref.workspaceId;
+    this.chatProject = projectLabel(ref.repo, ref.path);
     this.chatDraft = ref.draft;
     this.paths.pushPath({ name: 'chat' });
   }
 
   /** From Activity's Up next: opens the bot's Home Chat with the ask already in the box. */
   private async openBotChatWith(ask: string): Promise<void> {
+    await this.openBotHome(this.selectedBot, ask);
+  }
+
+  /**
+   * Home bot row: opens the bot's Home Chat session directly, like Android's feed opens
+   * openBotHome. Bot settings stay one tap away from the 机器人 tab instead.
+   */
+  private async openBotHome(bot: BotRow, ask: string = ''): Promise<void> {
     if (!this.service.isConnected()) {
       return;
     }
     try {
-      const sessionId = await openBotChat(this.service, this.selectedBot.hostId, this.selectedBot.id);
+      const sessionId = await openBotChat(this.service, bot.hostId, bot.id);
       if (sessionId.length === 0) {
         return;
       }
       const agent = new AgentSession();
-      agent.agent = this.selectedBot.agent;
+      agent.agent = bot.agent;
       agent.agentType = agent.agent;
       agent.sessionId = sessionId;
-      agent.title = this.selectedBot.name;
+      agent.title = bot.name;
       agent.state = 'structured';
       agent.structured = true;
       const ref = new SessionRef();
-      const folderId = this.selectedBot.folderWorkspaceId;
+      const folderId = bot.folderWorkspaceId;
       ref.workspaceId = folderId.length > 0 ? 'folder:' + folderId : '';
-      ref.workspaceName = this.selectedBot.name;
-      ref.hostId = this.selectedBot.hostId;
+      ref.workspaceName = bot.name;
+      ref.path = bot.folder;
+      ref.hostId = bot.hostId;
       ref.agent = agent;
       ref.draft = ask;
       this.openSession(ref);
@@ -611,6 +841,7 @@ struct Index {
     // paired desktop and a server session looks empty.
     this.chatHost = this.selected.hostId;
     this.chatWorktreeId = this.selected.id;
+    this.chatProject = projectLabel(this.selected.repo, this.selected.path);
     this.chatDraft = '';
     this.paths.pushPath({ name: 'chat' });
   }
@@ -624,7 +855,8 @@ struct Index {
     session.state = 'structured';
     session.structured = true;
     this.selectedChat = session;
-    this.paths.replacePath({ name: 'chat' });
+    // 每个会话用独立 destination 名，切会话重新挂载 ChatPage，不沿用上一会话的本地状态。
+    this.paths.replacePath({ name: 'chat:' + session.sessionId });
   }
 
   private openChatTerminal(terminal: string, title: string, agent: string): void {
@@ -773,6 +1005,16 @@ struct Index {
     this.detailLoading = false;
   }
 
+  /** The pill only exists once there is content behind it; a first connect has its own screen. */
+  private linkPillVisible(): boolean {
+    return (this.status === STATUS_CONNECTED || this.rows.length > 0)
+      && (this.rebinding || this.status === STATUS_ERROR);
+  }
+
+  private linkPillText(): string {
+    return this.status === STATUS_ERROR ? '连接已断开，点此重试' : '重新连接…';
+  }
+
   private statusText(): string {
     if (this.status === STATUS_CONNECTING) {
       return this.retryNote.length > 0 ? this.retryNote : '正在连接…';
@@ -819,14 +1061,16 @@ struct Index {
             onOpenFiles: (): void => { this.openFiles(); },
             onOpenSourceControl: (): void => { this.openSourceControl(); },
             onDelete: (): void => { this.deleteSelected(); },
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'bot') {
       NavDestination() {
         Stack() {
@@ -839,14 +1083,16 @@ struct Index {
             onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
             onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
             onOpenPage: (page: string): void => { this.openBotPage(page); },
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'bot-new') {
       NavDestination() {
         Stack() {
@@ -854,7 +1100,7 @@ struct Index {
           BotNewPage({
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.paths.pop(); },
+            onBack: (): void => { this.popHome(); },
             onCreated: (bot: BotRow): void => { this.onBotCreated(bot); }
           })
         }
@@ -862,7 +1108,9 @@ struct Index {
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'bot-page') {
       NavDestination() {
         Stack() {
@@ -870,102 +1118,105 @@ struct Index {
           if (this.botPage === 'items') {
             BotItemsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              // BotItemsPage already waited for its seen-mark RPC before calling this.
+              onBack: (): void => {
+                this.popHome();
+              }
             })
           } else if (this.botPage === 'activity') {
             BotActivityPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); },
+              onBack: (): void => { this.popHome(); },
               onAsk: (ask: string): void => { this.openBotChatWith(ask); }
             })
           } else if (this.botPage === 'webhooks') {
             BotWebhooksPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); },
+              onBack: (): void => { this.popHome(); },
               onAsk: (ask: string): void => { this.openBotChatWith(ask); }
             })
           } else if (this.botPage === 'identity') {
             BotIdentityPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'permissions') {
             BotPermissionsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'who-can-ask') {
             BotWhoCanAskPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'connectors') {
             BotConnectorsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'tools') {
             BotToolsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'computer') {
             BotComputerPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'look-around') {
             BotLookAroundPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'tidy-up') {
             BotTidyUpPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'memory') {
             BotMemoryPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'soul') {
             BotSoulPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'notifications') {
             BotNotificationsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'skills') {
             BotSkillsPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'stale') {
             BotStalePage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else if (this.botPage === 'groups') {
             BotGroupsPage({
               bots: this.bots, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); },
+              onBack: (): void => { this.popHome(); },
               onOpenGroup: (group: BotGroupInfo): void => {
-                this.openBotRoom(group.id, group.name);
+                this.openBotRoom(group.id, group.name, this.selectedBot.hostId);
               }
             })
           } else if (this.botPage === 'share') {
             BotSharingPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           } else {
             BotAgentPage({
               bot: this.selectedBot, service: this.service, hostId: this.selectedBot.hostId,
-              onBack: (): void => { this.paths.pop(); }
+              onBack: (): void => { this.popHome(); }
             })
           }
         }
@@ -973,7 +1224,9 @@ struct Index {
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'bot-room') {
       NavDestination() {
         Stack() {
@@ -982,15 +1235,17 @@ struct Index {
             groupId: this.botRoomId,
             groupName: this.botRoomName,
             service: this.service,
-            hostId: this.selectedBot.hostId,
-            onBack: (): void => { this.paths.pop(); }
+            hostId: this.botRoomHost,
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'settings') {
       NavDestination() {
         Stack() {
@@ -1013,14 +1268,16 @@ struct Index {
             onOpenAutomations: (): void => { this.openAutomations(); },
             onOpenMcp: (): void => { this.openMcp(); },
             onOpenOptics: (): void => { this.openOptics(); },
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'automations') {
       NavDestination() {
         Stack() {
@@ -1028,14 +1285,16 @@ struct Index {
           AutomationsPage({
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'mcp') {
       NavDestination() {
         Stack() {
@@ -1043,25 +1302,29 @@ struct Index {
           McpServersPage({
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'optics') {
       NavDestination() {
         Stack() {
           OrcaBackdrop()
-          OpticsLabPage({ onBack: (): void => { this.paths.pop(); } })
+          OpticsLabPage({ onBack: (): void => { this.popHome(); } })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'agent-history') {
       NavDestination() {
         Stack() {
@@ -1069,14 +1332,16 @@ struct Index {
           AgentHistoryPage({
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'terminal') {
       NavDestination() {
         Stack() {
@@ -1086,15 +1351,17 @@ struct Index {
             title: this.selectedTerminal.title,
             executionHost: this.terminalHost,
             service: this.service,
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
-    } else if (name === 'chat') {
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
+    } else if (name === 'chat' || name.indexOf('chat:') === 0) {
       NavDestination() {
         Stack() {
           OrcaBackdrop()
@@ -1103,9 +1370,11 @@ struct Index {
             session: this.selectedChat,
             executionHost: this.chatHost,
             worktreeId: this.chatWorktreeId,
+            project: this.chatProject,
             draft: this.chatDraft,
             service: this.service,
-            onBack: (): void => { this.paths.pop(); },
+            onBack: (): void => { this.popHome(); },
+            onAnswered: (): void => { this.doRefresh(true); },
             onOpenChatTab: (tab: SessionTab): void => { this.openChatTab(tab); },
             onOpenTerminal: (terminal: string, title: string, agent: string): void => {
               this.openChatTerminal(terminal, title, agent);
@@ -1116,9 +1385,11 @@ struct Index {
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
-      // The transcript takes ~1s to arrive; slide the page in so the wait reads as motion, not a stall.
-      .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
+      // 进场交给 ChatPage 自己（弹簧滑入 + 淡入）；系统整页平移在这里显得生硬。
+      .systemTransition(NavigationSystemTransitionType.NONE)
     } else if (name === 'files') {
       NavDestination() {
         Stack() {
@@ -1131,14 +1402,16 @@ struct Index {
             onOpenFile: (relativePath: string, fileName: string): void => {
               this.openFile(relativePath, fileName);
             },
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'source-control') {
       NavDestination() {
         Stack() {
@@ -1149,14 +1422,16 @@ struct Index {
               this.selected.name,
             executionHost: this.selected.hostId,
             service: this.service,
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'preview') {
       NavDestination() {
         Stack() {
@@ -1167,14 +1442,16 @@ struct Index {
             fileName: this.previewName,
             executionHost: this.selected.hostId,
             service: this.service,
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'tasks') {
       NavDestination() {
         Stack() {
@@ -1183,14 +1460,16 @@ struct Index {
             service: this.service,
             hostId: '',
             onOpenIssue: (issue: LinearIssueInfo): void => { this.openTaskDetail(issue); },
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'task-detail') {
       NavDestination() {
         Stack() {
@@ -1199,14 +1478,16 @@ struct Index {
             issue: this.taskIssue,
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.paths.pop(); }
+            onBack: (): void => { this.popHome(); }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
-      .backgroundColor(Color.Transparent)
+      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
+      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
+      .backgroundColor($r('app.color.canvas'))
     }
   }
 
@@ -1354,7 +1635,7 @@ struct Index {
 
   @Builder
   tabsView() {
-    HdsTabs({ barPosition: BarPosition.End }) {
+    HdsTabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
       TabContent() {
         OverviewTab({
           topInset: this.topInset(),
@@ -1363,7 +1644,7 @@ struct Index {
           refreshing: this.refreshing,
           onRefresh: (): void => { this.doRefresh(); },
           onSettings: (): void => { this.openSettings(); },
-          onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
+          onOpenBot: (bot: BotRow): void => { this.openBotHome(bot); },
           onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
           onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
           onNewWorkspace: (): void => {
@@ -1372,6 +1653,17 @@ struct Index {
           },
           onOpenTasks: (): void => { this.openTasks(); },
           onOpenHistory: (): void => { this.openHistory(); },
+          // 待你处理 counts bot asks, so it lands where they live: 机器人, needs-you first.
+          onOpenInbox: (): void => {
+            Haptics.soft();
+            this.tabsController.changeIndex(1);
+            this.doRefresh();
+          },
+          onOpenSessions: (): void => {
+            Haptics.soft();
+            this.tabsController.changeIndex(2);
+            this.doRefresh();
+          },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
@@ -1449,7 +1741,11 @@ struct Index {
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     .safeAreaPadding({ bottom: 0 })
     .onChange((index: number): void => {
+      const changed = this.activeTab !== index;
       this.activeTab = index;
+      if (changed) {
+        this.refreshHome(true);
+      }
     })
     .width('100%')
     .height('100%')
@@ -1557,14 +1853,53 @@ struct Index {
         .height('100%')
         .id(BACKDROP_ID)
         if (this.restoring) {
-          LoadingProgress()
-            .width(40)
-            .height(40)
-            .color($r('app.color.ink'))
+          // 有保存的链接就只停留在加载态：绝不能在中转/直连还没回来时把人拽回配对页。
+          Column({ space: 12 }) {
+            LoadingProgress()
+              .width(40)
+              .height(40)
+              .color($r('app.color.ink'))
+            Text(this.retryNote.length > 0 ? this.retryNote : '正在连接已保存的电脑…')
+              .fontSize(12)
+              .fontColor($r('app.color.muted'))
+              .textAlign(TextAlign.Center)
+              .padding({ left: 32, right: 32 })
+          }
         } else if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
           this.tabsView()
         } else {
           this.pairView()
+        }
+        // A drop keeps the page and its content; this pill is the only sign the link is re-dialing.
+        if (this.linkPillVisible()) {
+          Row({ space: 7 }) {
+            if (this.status === STATUS_ERROR) {
+              Circle({ width: 7, height: 7 })
+                .fill($r('app.color.danger'))
+            } else {
+              LoadingProgress()
+                .width(13)
+                .height(13)
+                .color($r('app.color.muted'))
+            }
+            Text(this.linkPillText())
+              .fontSize(11)
+              .fontColor($r('app.color.ink_soft'))
+          }
+          .padding({ left: 12, right: 14, top: 6, bottom: 6 })
+          .borderRadius(20)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .align(Alignment.Top)
+          .margin({ top: this.topInset() + 8 })
+          .hitTestBehavior(this.status === STATUS_ERROR ? HitTestMode.Default : HitTestMode.Transparent)
+          .onClick((): void => {
+            if (this.status === STATUS_ERROR) {
+              this.retryNow();
+            }
+          })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
         }
         if (this.showCreate) {
           this.createSheet()

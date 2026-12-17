@@ -11,6 +11,7 @@ import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
 import { copyText } from '../chat/ChatTheme';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
+import { AgentMark } from '../../orca/ui/AgentMark';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BotPageHeader, BOT_CARD_RADIUS } from '../bots/BotPageHeader';
 
@@ -315,16 +316,7 @@ export struct AgentHistoryPage {
       } else {
         Column({ space: 4 }) {
           Row({ space: 7 }) {
-            Stack() {
-              Text(historyAgentLabel(this.detail.agent).substring(0, 1))
-                .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.session_accent_text'))
-            }
-            .width(28)
-            .height(28)
-            .borderRadius(9)
-            .backgroundColor($r('app.color.subtle'))
+            AgentMark({ agent: this.detail.agent, markSize: 18 })
             Text(historyAgentLabel(this.detail.agent))
               .fontSize(11)
               .fontColor($r('app.color.muted'))
@@ -514,16 +506,7 @@ export struct AgentHistoryPage {
   @Builder
   sessionRow(row: HistorySessionInfo) {
     Row({ space: 12 }) {
-      Stack() {
-        Text(historyAgentLabel(row.agent).substring(0, 1))
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.session_accent_text'))
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(11)
-      .backgroundColor($r('app.color.subtle'))
+      AgentMark({ agent: row.agent, markSize: 18 })
 
       Column({ space: 3 }) {
         Text(displayTitle(row))

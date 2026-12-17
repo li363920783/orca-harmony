@@ -59,10 +59,16 @@ export struct StateMark {
   }
 }
 
-/** Small red count that says how many asks wait for you. */
+/**
+ * Small count that says how many asks wait for you. Red while some of them are unopened; once
+ * the inbox has been read the same count turns quiet, the way the desktop dot does — the asks
+ * are still open, they just are not news.
+ */
 @ComponentV2
 export struct CountBadge {
   @Param count: number = 0;
+  /** False = already read: the number stays, the red goes. Defaults to new for older callers. */
+  @Param fresh: boolean = true;
 
   build() {
     if (this.count > 0) {
@@ -74,7 +80,7 @@ export struct CountBadge {
         .constraintSize({ minWidth: 20 })
         .height(20)
         .padding({ left: 5, right: 5 })
-        .backgroundColor('#EF4444')
+        .backgroundColor(this.fresh ? '#EF4444' : '#C4C2BC')
         .borderRadius(10)
     }
   }

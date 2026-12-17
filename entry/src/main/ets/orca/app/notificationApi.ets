@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, Want, wantAgent } from '@kit.AbilityKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from './ConnectionService';
@@ -24,6 +24,10 @@ interface WireNotification {
   notificationEpoch?: string;
   desktopAllowed?: boolean;
   legacySocketAllowed?: boolean;
+  /** Where the alert came from; a tap opens that chat or bot room. */
+  worktreeId?: string;
+  paneKey?: string;
+  executionHost?: string;
 }
 
 interface WireReady {
@@ -53,6 +57,81 @@ let notified: string[] = [];
 let enabled: boolean = false;
 /** Asked once per launch; a refusal is not re-prompted on every reconnect. */
 let permissionAsked: boolean = false;
+/** Set at the first subscribe: a tap's wantAgent needs the ability it launches. */
+let abilityContext: common.UIAbilityContext | undefined = undefined;
+
+/** The place a tapped notification opens; the page picks it up after the link is up. */
+export class NotificationTap {
+  worktreeId: string = '';
+  paneKey: string = '';
+  executionHost: string = '';
+}
+
+let pendingTap: NotificationTap | undefined = undefined;
+
+function textParam(params: Record<string, Object>, key: string): string {
+  const value = params[key];
+  return typeof value === 'string' ? value as string : '';
+}
+
+/** EntryAbility hands over the launch want; a tap while the app runs arrives as a new want. */
+export function rememberNotificationTap(want: Want): void {
+  const params = want.parameters;
+  if (params === undefined) {
+    return;
+  }
+  const tap = new NotificationTap();
+  tap.worktreeId = textParam(params, 'orcaWorktreeId');
+  tap.paneKey = textParam(params, 'orcaPaneKey');
+  tap.executionHost = textParam(params, 'orcaExecutionHost');
+  if (tap.worktreeId.length === 0 && tap.paneKey.length === 0) {
+    return;
+  }
+  pendingTap = tap;
+}
+
+/** The one tap waiting to be opened, if any; the caller consumes it. */
+export function takeNotificationTap(): NotificationTap | undefined {
+  const tap = pendingTap;
+  pendingTap = undefined;
+  return tap;
+}
+
+/** A tap's door into the app; without one the banner only dismisses. */
+async function tapAgent(event: WireNotification, requestCode: number): Promise<object | undefined> {
+  const ctx = abilityContext;
+  const worktreeId = event.worktreeId !== undefined ? event.worktreeId : '';
+  const paneKey = event.paneKey !== undefined ? event.paneKey : '';
+  if (ctx === undefined || (worktreeId.length === 0 && paneKey.length === 0)) {
+    return undefined;
+  }
+  const parameters: Record<string, Object> = {};
+  if (worktreeId.length > 0) {
+    parameters['orcaWorktreeId'] = worktreeId;
+  }
+  if (paneKey.length > 0) {
+    parameters['orcaPaneKey'] = paneKey;
+  }
+  if (event.executionHost !== undefined && event.executionHost.length > 0) {
+    parameters['orcaExecutionHost'] = event.executionHost;
+  }
+  const info: wantAgent.WantAgentInfo = {
+    wants: [{
+      bundleName: ctx.abilityInfo.bundleName,
+      abilityName: ctx.abilityInfo.name,
+      parameters: parameters
+    }],
+    actionType: wantAgent.OperationType.START_ABILITY,
+    requestCode: requestCode,
+    actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+  };
+  try {
+    return await wantAgent.getWantAgent(info);
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'wantAgent failed: %{public}s', err instanceof Error ? err.message : 'unknown');
+    return undefined;
+  }
+}
 
 function remember(key: string): boolean {
   if (key.length === 0 || notified.indexOf(key) >= 0) {
@@ -118,6 +197,11 @@ async function publish(event: WireNotification): Promise<void> {
       normal: { title: clip(title, 60), text: clip(body, 180) }
     }
   };
+  // The tap opens the chat or bot room the alert names; a banner with no door is a dead end.
+  const agent = await tapAgent(event, id);
+  if (agent !== undefined) {
+    request.wantAgent = agent;
+  }
   try {
     await notificationManager.publish(request);
   } catch (err) {
@@ -156,6 +240,7 @@ function catchUp(client: OrcaRpcClient): void {
 /** Opens the host's notification stream; a reconnect replaces it rather than stacking a second one. */
 export function startNotifications(service: ConnectionService, context: common.UIAbilityContext): void {
   stopNotifications(service);
+  abilityContext = context;
   // Subscribed even with the master switch off: the switch is read per event, so turning it on in
   // Settings takes effect without a reconnect.
   if (!service.isConnected()) {

@@ -4,7 +4,7 @@ import { declareClientCapabilities } from './Capabilities';
 import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import type { PairingOffer } from '../protocol/pairing';
-import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
+import { OrcaRpcClient, RpcCallResult, RpcEnvelope } from '../protocol/rpc';
 import { relayCredentialHash } from '../protocol/relay';
 import type { PairingRelay, RelayCredential, RelayInstallationStore, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
 import { encodeBase64Url, utf8Encode } from '../core/bytes';
@@ -199,6 +199,8 @@ interface BotSource {
   chatSessionId?: string | null;
   sidebarOrder?: number;
   createdAt?: number;
+  /** The owner's read mark on this bot's items; absent on older hosts. */
+  itemsSeen?: number;
 }
 
 interface BotsListResult {
@@ -206,6 +208,8 @@ interface BotsListResult {
   botsEnabled?: boolean;
   hideBotCreatedWorkspaces?: boolean;
   needsYou?: Record<string, number>;
+  /** Newest others' event id on each bot's counted asks; absent on older hosts. */
+  needsYouOthersLast?: Record<string, number>;
 }
 
 interface BotRosterSource {
@@ -505,6 +509,13 @@ class RelayInviteJob {
   installation: string = '';
 }
 
+/** One direct host's rows and bots, read in parallel with the other hosts and relayed servers. */
+class HostSnapshot {
+  key: string = '';
+  rows: WorkspaceRow[] = [];
+  bots: BotsSnapshot = new BotsSnapshot();
+}
+
 /** A pull-to-refresh answer: local + relayed workspace rows and every computer's bots. */
 export class RefreshSnapshot {
   rows: WorkspaceRow[] = [];
@@ -519,6 +530,22 @@ export class HostOption {
 
 function textOf(value: string | null | undefined): string {
   return value !== undefined && value !== null ? value : '';
+}
+
+/**
+ * The desktop inbox dot's predicate: an ask is new when someone else moved it past the owner's
+ * saw mark. A host that does not send `needsYouOthersLast` cannot say what is new, so its asks
+ * count as new until answered (the desktop's own comment on `botHasNewNeedingYou`).
+ */
+function botHasNewNeedsYou(count: number, othersLast: number | undefined,
+  itemsSeen: number | undefined): boolean {
+  if (count <= 0) {
+    return false;
+  }
+  if (othersLast === undefined) {
+    return true;
+  }
+  return othersLast > (itemsSeen !== undefined ? itemsSeen : 0);
 }
 
 /** The paired desktop's own display name, for telling its rows from a server's. */
@@ -845,17 +872,29 @@ export class ConnectionService {
     }
 
     // Phase 1: directly paired computers' rows/bots/repos, handed to the page before relay fetches.
+    // Hosts, relayed servers and the repo list are independent reads: run them together.
+    const fetchStartedAt = Date.now();
     const out = new ConnectResult();
     out.runtimeId = runtimeId;
     out.endpoint = endpoint;
+    const hostJobs: Promise<HostSnapshot>[] = [];
     for (let i = 0; i < keys.length; i++) {
-      const hostRows = await this.fetchRows(keys[i]);
-      out.rows = out.rows.concat(hostRows);
-      const bots = await this.fetchBots(keys[i], hostRows, this.labelOf(keys[i]));
-      out.bots.bots = out.bots.bots.concat(bots.bots);
-      out.bots.botsEnabled = out.bots.botsEnabled || bots.botsEnabled;
+      hostJobs.push(this.fetchHost(keys[i]));
     }
-    out.repos = await this.fetchRepos('');
+    const serverJob: Promise<ServerSnapshot | undefined> = this.fetchServers(this.requireClient(), this.capsOf(''), keys)
+      .catch((err: Error): undefined => {
+        hilog.warn(DOMAIN, TAG, 'relay server phase failed: %{public}s',
+          err instanceof Error ? err.message : 'unknown');
+        return undefined;
+      });
+    const reposJob = this.fetchRepos('');
+    const hostResults = await Promise.all(hostJobs);
+    for (let i = 0; i < hostResults.length; i++) {
+      out.rows = out.rows.concat(hostResults[i].rows);
+      out.bots.bots = out.bots.bots.concat(hostResults[i].bots.bots);
+      out.bots.botsEnabled = out.bots.botsEnabled || hostResults[i].bots.botsEnabled;
+    }
+    out.repos = await reposJob;
     if (onPhase !== undefined) {
       const partial = new ConnectResult();
       partial.runtimeId = out.runtimeId;
@@ -869,16 +908,15 @@ export class ConnectionService {
       onPhase(partial);
     }
     // Phase 2: relayed servers merge afterwards; a slow/failed relay never delays phase one.
-    try {
-      const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+    const server = await serverJob;
+    if (server !== undefined) {
       out.bots.bots = out.bots.bots.concat(server.bots);
       out.rows = out.rows.concat(server.rows);
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'relay server phase failed: %{public}s',
-        err instanceof Error ? err.message : 'unknown');
     }
     hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces across %{public}d computers',
       out.rows.length, keys.length + 1);
+    hilog.info(DOMAIN, TAG, 'timing connect fetch_ms=%{public}d hosts=%{public}d rows=%{public}d bots=%{public}d',
+      Date.now() - fetchStartedAt, keys.length, out.rows.length, out.bots.bots.length);
     return out;
   }
 
@@ -1006,29 +1044,63 @@ export class ConnectionService {
   /** One refresh for every computer: each direct host, then the primary's relayed servers. */
   async refreshAll(): Promise<RefreshSnapshot> {
     this.requireClient();
+    const startedAt = Date.now();
     const out = new RefreshSnapshot();
     const keys: string[] = [''];
     this.hosts.forEach((client: OrcaRpcClient, key: string): void => {
       keys.push(key);
     });
+    const hostJobs: Promise<HostSnapshot | undefined>[] = [];
     for (let i = 0; i < keys.length; i++) {
-      try {
-        const hostRows = await this.fetchRows(keys[i]);
-        out.rows = out.rows.concat(hostRows);
-        const bots = await this.fetchBots(keys[i], hostRows, this.labelOf(keys[i]));
-        out.bots.bots = out.bots.bots.concat(bots.bots);
-        out.bots.botsEnabled = out.bots.botsEnabled || bots.botsEnabled;
-      } catch (err) {
-        hilog.warn(DOMAIN, TAG, 'refresh host=%{public}s failed: %{public}s', keys[i],
-          err instanceof Error ? err.message : 'unknown');
-      }
+      hostJobs.push(this.fetchHostSafe(keys[i]));
     }
-    const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+    const serverJob = this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+    const hostResults = await Promise.all(hostJobs);
+    for (let i = 0; i < hostResults.length; i++) {
+      const host = hostResults[i];
+      if (host === undefined) {
+        continue;
+      }
+      out.rows = out.rows.concat(host.rows);
+      out.bots.bots = out.bots.bots.concat(host.bots.bots);
+      out.bots.botsEnabled = out.bots.botsEnabled || host.bots.botsEnabled;
+    }
+    const server = await serverJob;
     out.bots.bots = out.bots.bots.concat(server.bots);
     out.rows = out.rows.concat(server.rows);
     hilog.info(DOMAIN, TAG, 'refreshAll ok, %{public}d workspaces, %{public}d bots',
       out.rows.length, out.bots.bots.length);
+    hilog.info(DOMAIN, TAG, 'timing refreshAll total_ms=%{public}d rows=%{public}d bots=%{public}d',
+      Date.now() - startedAt, out.rows.length, out.bots.bots.length);
     return out;
+  }
+
+  /** Rows then bots for one direct host key, with per-stage timing. */
+  private async fetchHost(key: string): Promise<HostSnapshot> {
+    const startedAt = Date.now();
+    const out = new HostSnapshot();
+    out.key = key;
+    const rowsAt = Date.now();
+    out.rows = await this.fetchRows(key);
+    const rowsMs = Date.now() - rowsAt;
+    const botsAt = Date.now();
+    out.bots = await this.fetchBots(key, out.rows, this.labelOf(key));
+    hilog.info(DOMAIN, TAG,
+      'timing host=%{public}s rows_ms=%{public}d bots_ms=%{public}d total_ms=%{public}d rows=%{public}d bots=%{public}d',
+      key.length > 0 ? key : 'primary', rowsMs, Date.now() - botsAt, Date.now() - startedAt,
+      out.rows.length, out.bots.bots.length);
+    return out;
+  }
+
+  /** Same as fetchHost, but one host failing never blocks the others. */
+  private async fetchHostSafe(key: string): Promise<HostSnapshot | undefined> {
+    try {
+      return await this.fetchHost(key);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'refresh host=%{public}s failed: %{public}s', key,
+        err instanceof Error ? err.message : 'unknown');
+      return undefined;
+    }
   }
 
   /** Direct links first (saved order kept), then relay links: a computer's relay link is its failover. */
@@ -1754,11 +1826,14 @@ export class ConnectionService {
     const client = this.requireClient(hostKey);
     const hostArg = hostKey.length > 0 ? hostKey : undefined;
     const snapshot = new BotsSnapshot();
+    // Roster is independent of the list; fetch it alongside so the two round trips overlap.
+    const rosterJob = this.fetchRoster(client, hostKey);
     try {
       const reply = await client.call<BotsListResult>('bots.list', undefined, hostArg);
       snapshot.botsEnabled = reply.result.botsEnabled === true;
       snapshot.hideBotCreatedWorkspaces = reply.result.hideBotCreatedWorkspaces === true;
       const needs = reply.result.needsYou;
+      const othersLast = reply.result.needsYouOthersLast;
       const list = reply.result.bots !== undefined ? reply.result.bots : [];
       for (let i = 0; i < list.length; i++) {
         const src = list[i];
@@ -1782,18 +1857,21 @@ export class ConnectionService {
         if (needs !== undefined && needs[bot.id] !== undefined) {
           bot.needsYou = needs[bot.id];
         }
+        bot.needsYouNew = botHasNewNeedsYou(bot.needsYou,
+          othersLast !== undefined ? othersLast[bot.id] : undefined, src.itemsSeen);
         snapshot.bots.push(bot);
       }
-      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s, %{public}d bots', hostLabel,
-        snapshot.bots.length);
+      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s, %{public}d bots, needs=%{public}s, others=%{public}s',
+        hostLabel, snapshot.bots.length,
+        needs !== undefined ? JSON.stringify(needs) : 'undefined',
+        othersLast !== undefined ? JSON.stringify(othersLast) : 'undefined');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown';
       hilog.warn(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', hostLabel, message);
       return snapshot;
     }
-    try {
-      const params = new BotRosterParams();
-      const roster = await client.call<BotRosterResult>('bots.roster', params, hostArg);
+    const roster = await rosterJob;
+    if (roster !== undefined) {
       const entries = roster.result.bots !== undefined ? roster.result.bots : [];
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
@@ -1806,9 +1884,6 @@ export class ConnectionService {
         }
       }
       hilog.info(DOMAIN, TAG, 'bots.roster ok, %{public}d entries', entries.length);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'unknown';
-      hilog.warn(DOMAIN, TAG, 'bots.roster failed: %{public}s', message);
     }
     // bots.list carries no run state: fold it from the ps rows named after the bot.
     for (let i = 0; i < snapshot.bots.length; i++) {
@@ -1816,6 +1891,19 @@ export class ConnectionService {
     }
     // Recent activity and preview come from the bot's home workspace, when the ps list carries it.
     return snapshot;
+  }
+
+  /** Roster entries for one host; a failure only loses specialties and leaves the list intact. */
+  private async fetchRoster(client: OrcaRpcClient, hostKey: string): Promise<RpcCallResult<BotRosterResult> | undefined> {
+    const hostArg = hostKey.length > 0 ? hostKey : undefined;
+    try {
+      const params = new BotRosterParams();
+      return await client.call<BotRosterResult>('bots.roster', params, hostArg);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bots.roster failed: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+      return undefined;
+    }
   }
 
   /** Asks the paired desktop which servers it relays, then reads every ready one in parallel. */
@@ -1915,40 +2003,18 @@ export class ConnectionService {
       hilog.info(DOMAIN, TAG, 'no bots.mobile.v1 host=%{public}s', label);
       return out;
     }
-    // Rows first: they carry the status the avatar mark folds from.
-    try {
-      const params = new RelayWorktreesParams();
-      params.hostId = hostId;
-      const reply = await client.call<RelayWorktreesResult>('mobileRelay.hosts.worktrees', params);
-      const list = reply.result.worktrees;
-      if (list !== undefined && list !== null) {
-        for (let i = 0; i < list.length; i++) {
-          out.rows.push(this.parseRow(list[i], hostId, label));
-        }
-      }
-      hilog.info(DOMAIN, TAG, 'mobileRelay.hosts.worktrees ok host=%{public}s %{public}d rows',
-        label, out.rows.length);
-    } catch (err) {
-      // Optional: missing rows lose only the avatar run state, never the bot list.
-      hilog.warn(DOMAIN, TAG, 'mobileRelay.hosts.worktrees host=%{public}s failed: %{public}s', label,
-        err instanceof Error ? err.message : 'unknown');
-    }
-    let sources: BotSource[] = [];
-    let needsYou: Record<string, number> | undefined = undefined;
-    let listed: boolean = false;
-    try {
-      const reply = await client.call<BotsListResult>('bots.list', undefined, hostId);
-      sources = reply.result.bots !== undefined ? reply.result.bots : [];
-      needsYou = reply.result.needsYou;
-      listed = true;
-      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s %{public}d bots', label, sources.length);
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', label,
-        err instanceof Error ? err.message : 'unknown');
-    }
-    if (!listed) {
+    // Rows, bots and roster are independent reads: overlap them so one slow RPC does not chain.
+    const rowsJob = this.fetchServerRows(client, hostId, label, out);
+    const listJob = this.fetchServerBots(client, hostId, label);
+    const rosterJob = this.fetchServerRoster(client, hostId, label);
+    const listed = await listJob;
+    if (listed === undefined) {
+      await rowsJob;
       return out;
     }
+    const sources = listed.result.bots !== undefined ? listed.result.bots : [];
+    const needsYou = listed.result.needsYou;
+    const needsYouOthersLast = listed.result.needsYouOthersLast;
     for (let i = 0; i < sources.length; i++) {
       const src = sources[i];
       const bot = new BotRow();
@@ -1969,12 +2035,14 @@ export class ConnectionService {
       if (needsYou !== undefined && needsYou[bot.id] !== undefined) {
         bot.needsYou = needsYou[bot.id];
       }
+      bot.needsYouNew = botHasNewNeedsYou(bot.needsYou,
+        needsYouOthersLast !== undefined ? needsYouOthersLast[bot.id] : undefined, src.itemsSeen);
       out.bots.push(bot);
     }
-    try {
-      const params = new BotRosterParams();
-      const reply = await client.call<BotRosterResult>('bots.roster', params, hostId);
-      const entries = reply.result.bots !== undefined ? reply.result.bots : [];
+    await rowsJob;
+    const roster = await rosterJob;
+    if (roster !== undefined) {
+      const entries = roster.result.bots !== undefined ? roster.result.bots : [];
       for (let i = 0; i < entries.length; i++) {
         for (let j = 0; j < out.bots.length; j++) {
           if (out.bots[j].id === textOf(entries[i].id)) {
@@ -1986,14 +2054,59 @@ export class ConnectionService {
       }
       hilog.info(DOMAIN, TAG, 'bots.roster ok host=%{public}s %{public}d entries',
         label, entries.length);
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'bots.roster host=%{public}s failed: %{public}s', label,
-        err instanceof Error ? err.message : 'unknown');
     }
     for (let i = 0; i < out.bots.length; i++) {
       out.bots[i].status = foldBotStatus(out.rows, out.bots[i].name);
     }
     return out;
+  }
+
+  /** Rows for one relayed server; optional, so its failure never drops the bot list. */
+  private async fetchServerRows(client: OrcaRpcClient, hostId: string, label: string,
+    out: ServerSnapshot): Promise<void> {
+    try {
+      const params = new RelayWorktreesParams();
+      params.hostId = hostId;
+      const reply = await client.call<RelayWorktreesResult>('mobileRelay.hosts.worktrees', params);
+      const list = reply.result.worktrees;
+      if (list !== undefined && list !== null) {
+        for (let i = 0; i < list.length; i++) {
+          out.rows.push(this.parseRow(list[i], hostId, label));
+        }
+      }
+      hilog.info(DOMAIN, TAG, 'mobileRelay.hosts.worktrees ok host=%{public}s %{public}d rows',
+        label, out.rows.length);
+    } catch (err) {
+      // Optional: missing rows lose only the avatar run state, never the bot list.
+      hilog.warn(DOMAIN, TAG, 'mobileRelay.hosts.worktrees host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+    }
+  }
+
+  private async fetchServerBots(client: OrcaRpcClient, hostId: string,
+    label: string): Promise<RpcCallResult<BotsListResult> | undefined> {
+    try {
+      const reply = await client.call<BotsListResult>('bots.list', undefined, hostId);
+      const count = reply.result.bots !== undefined ? reply.result.bots.length : 0;
+      hilog.info(DOMAIN, TAG, 'bots.list ok host=%{public}s %{public}d bots', label, count);
+      return reply;
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+      return undefined;
+    }
+  }
+
+  private async fetchServerRoster(client: OrcaRpcClient, hostId: string,
+    label: string): Promise<RpcCallResult<BotRosterResult> | undefined> {
+    try {
+      const params = new BotRosterParams();
+      return await client.call<BotRosterResult>('bots.roster', params, hostId);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bots.roster host=%{public}s failed: %{public}s', label,
+        err instanceof Error ? err.message : 'unknown');
+      return undefined;
+    }
   }
 
   private async fetchRepos(hostKey: string): Promise<RepoInfo[]> {
@@ -2034,7 +2147,16 @@ function parseTabs(reply: TabsResult): SessionTab[] {
     tab.title = row.title !== undefined && row.title !== null && row.title.length > 0
       ? row.title : tab.type;
     tab.terminal = row.terminal !== undefined && row.terminal !== null ? row.terminal : '';
-    tab.agent = row.agent !== undefined && row.agent !== null ? row.agent : '';
+    const direct = row.agent !== undefined && row.agent !== null ? row.agent : '';
+    const live = row.agentStatus !== undefined && row.agentStatus !== null ? row.agentStatus : undefined;
+    const liveAgent = live !== undefined && live.agentType !== undefined && live.agentType !== null
+      ? live.agentType : '';
+    const remembered = row.nativeChatIdentity;
+    const rememberedAgent = remembered !== undefined && remembered.agent !== undefined &&
+      remembered.agent !== null ? remembered.agent : '';
+    const launched = row.launchAgent !== undefined && row.launchAgent !== null ? row.launchAgent : '';
+    tab.agent = direct.length > 0 ? direct : liveAgent.length > 0 ? liveAgent
+      : rememberedAgent.length > 0 ? rememberedAgent : launched;
     tab.sessionId = row.sessionId !== undefined && row.sessionId !== null ? row.sessionId : '';
     tab.isActive = row.isActive === true;
     out.push(tab);

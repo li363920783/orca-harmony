@@ -3,7 +3,9 @@
  * clipboard image upload. Host paths are what the agent session receives; the phone
  * URI is kept beside it for the chip and for rendering the sent message.
  */
-import { fileIo } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
+import { camera, cameraPicker } from '@kit.CameraKit';
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { OrcaRpcClient } from '../protocol/rpc';
@@ -27,6 +29,8 @@ export class PendingChatImage {
 
 class StartParams {
   expectedBase64Length: number = 0;
+  /** Older hosts drop the key and name the temp file .png; newer ones keep the picked name. */
+  fileName?: string;
 }
 
 class AppendParams {
@@ -74,6 +78,51 @@ export async function pickPhotoUris(maxSelectNumber: number): Promise<string[]> 
   return out;
 }
 
+/**
+ * The system camera UI, no camera permission needed: it runs out of process and returns a media
+ * URI. Undefined when the user backs out, which the caller treats as "nothing picked".
+ */
+export async function pickCameraPhotoUri(context: common.UIAbilityContext): Promise<string | undefined> {
+  const profile: cameraPicker.PickerProfile = {
+    cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK
+  };
+  const result: cameraPicker.PickerResult =
+    await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
+  if (result.resultCode !== 0 || result.resultUri.length === 0) {
+    return undefined;
+  }
+  return result.resultUri;
+}
+
+/** One picked document: its base64 bytes plus the name the host should keep on the temp file. */
+export class PickedDocument {
+  name: string = '';
+  base64: string = '';
+}
+
+/** DocumentViewPicker exposes only what the user taps; no storage permission is asked for. */
+export async function pickDocuments(context: common.UIAbilityContext,
+  maxSelectNumber: number): Promise<PickedDocument[]> {
+  const options = new picker.DocumentSelectOptions();
+  options.maxSelectNumber = maxSelectNumber;
+  const uris: string[] = await new picker.DocumentViewPicker(context).select(options);
+  const out: PickedDocument[] = [];
+  for (let i = 0; i < uris.length; i++) {
+    const uri = uris[i];
+    let name = '';
+    try {
+      name = new fileUri.FileUri(uri).name;
+    } catch (err) {
+      name = '';
+    }
+    const picked = new PickedDocument();
+    picked.name = name;
+    picked.base64 = readUriBase64(uri);
+    out.push(picked);
+  }
+  return out;
+}
+
 /** The picked media URI's bytes, base64-encoded by the system helper. */
 export function readUriBase64(uri: string): string {
   const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
@@ -94,11 +143,14 @@ export function readUriBase64(uri: string): string {
  * methods get one saveImageAsTempFile frame for small images. Host errors keep their text.
  */
 export async function uploadClipboardImage(client: OrcaRpcClient, data: string,
-  executionHost?: string): Promise<string> {
+  executionHost?: string, fileName?: string): Promise<string> {
   const content = normalizeBase64(data);
   try {
     const startParams = new StartParams();
     startParams.expectedBase64Length = content.length;
+    if (fileName !== undefined && fileName.length > 0) {
+      startParams.fileName = fileName;
+    }
     const start = await client.call<StartReply>('clipboard.startImageUpload', startParams, executionHost);
     const uploadId = start.result.uploadId;
     if (uploadId === undefined || uploadId.length === 0) {
