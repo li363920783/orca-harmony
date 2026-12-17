@@ -1,6 +1,9 @@
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { parsePairingInput } from '../orca/protocol/pairing';
 import { HdsNavigation, hdsMaterial, HdsTabs, HdsTabsController, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab, projectLabel } from '../orca/app/WorkspaceModels';
@@ -101,6 +104,8 @@ struct Index {
   @Local automationCount: number = 0;
   @Local repos: RepoInfo[] = [];
   @Local connectPressed: boolean = false;
+  /** System scan UI is open; blocks a second scan tap and the connect button. */
+  @Local scanning: boolean = false;
   @Local activeTab: number = 0;
   /** Lets the 待你处理 number on 总览 jump to the bot list it counts. */
   private tabsController: HdsTabsController = new HdsTabsController();
@@ -516,6 +521,52 @@ struct Index {
     if (this.status === STATUS_CONNECTED && this.store !== undefined) {
       this.savedLinks = [trimmed];
       await this.store.saveAll(this.savedLinks);
+    }
+  }
+
+  /**
+   * Scan the desktop pairing QR with the system scan UI. The default UI is pre-granted camera
+   * access by the system, so no CAMERA permission is requested or declared. The scanned text is
+   * the same `orca://pair?code=...` link the desktop copies, so it goes through manualConnect.
+   */
+  private async scanPairingCode(): Promise<void> {
+    if (this.scanning || this.status === STATUS_CONNECTING) {
+      return;
+    }
+    if (this.context === undefined) {
+      this.errorText = '无法启动扫码：应用上下文不可用';
+      return;
+    }
+    this.scanning = true;
+    this.errorText = '';
+    try {
+      const options: scanBarcode.ScanOptions = {
+        scanTypes: [scanCore.ScanType.QR_CODE]
+      };
+      const result: scanBarcode.ScanResult = await scanBarcode.startScanForResult(this.context, options);
+      const scanned: string = result.originalValue.trim();
+      if (parsePairingInput(scanned) === null) {
+        hilog.warn(DOMAIN, TAG, 'scan rejected: not a valid pairing link');
+        this.errorText = '扫到的二维码不是有效的 Orca 配对链接';
+        return;
+      }
+      hilog.info(DOMAIN, TAG, 'scan accepted a pairing link');
+      this.input = scanned;
+      await this.manualConnect();
+    } catch (err) {
+      const code: number = (err as BusinessError).code;
+      if (code === 1000500002) {
+        hilog.info(DOMAIN, TAG, 'scan cancelled by user');
+        this.errorText = '已取消扫码';
+      } else if (code === 201) {
+        hilog.warn(DOMAIN, TAG, 'scan denied: camera permission, code=%{public}d', code);
+        this.errorText = '没有相机权限，请在系统设置中允许后重试，或粘贴配对链接';
+      } else {
+        hilog.warn(DOMAIN, TAG, 'scan failed, code=%{public}d', code);
+        this.errorText = '扫码失败，请重试或粘贴配对链接';
+      }
+    } finally {
+      this.scanning = false;
     }
   }
 
@@ -1522,7 +1573,7 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink'))
           .width('100%')
-        Text('粘贴桌面端生成的配对链接')
+        Text('粘贴或扫描桌面端生成的配对二维码')
           .fontSize(13)
           .fontColor($r('app.color.muted'))
           .width('100%')
@@ -1551,7 +1602,7 @@ struct Index {
         Button(this.status === STATUS_CONNECTING ? '连接中…' : '连接')
           .width('100%')
           .height(48)
-          .enabled(this.status !== STATUS_CONNECTING)
+          .enabled(this.status !== STATUS_CONNECTING && !this.scanning)
           .backgroundColor($r('app.color.primary_action'))
           .fontColor($r('app.color.on_primary_action'))
           .scale({ x: this.connectPressed ? 0.96 : 1, y: this.connectPressed ? 0.96 : 1 })
@@ -1567,7 +1618,17 @@ struct Index {
             Haptics.soft();
             this.manualConnect();
           })
-        Text('桌面端运行 orca pair 获取链接；手机需能访问该主机地址。链接保存在本机，下次启动自动重连。')
+        Button(this.scanning ? '扫码中…' : '扫码配对')
+          .width('100%')
+          .height(48)
+          .enabled(!this.scanning && this.status !== STATUS_CONNECTING)
+          .backgroundColor($r('app.color.subtle'))
+          .fontColor($r('app.color.ink'))
+          .onClick((): void => {
+            Haptics.soft();
+            this.scanPairingCode();
+          })
+        Text('桌面端运行 orca pair 获取链接或二维码；手机需能访问该主机地址。链接保存在本机，下次启动自动重连。')
           .fontSize(11)
           .fontColor($r('app.color.faint'))
           .width('100%')

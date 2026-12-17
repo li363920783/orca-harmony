@@ -5,7 +5,8 @@
  */
 import { curves } from '@kit.ArkUI';
 import {
-  AgentSession, BotRow, botSubtitle, collectSessions, relativeTime, SessionRef, sessionFacts, WorkspaceRow
+  AgentSession, BotRow, botSubtitle, collectSessions, isRecentSession, relativeTime, SessionRef, sessionFacts,
+  WorkspaceRow
 } from '../../orca/app/WorkspaceModels';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { AgentMark } from '../../orca/ui/AgentMark';
@@ -29,7 +30,7 @@ function topBots(bots: BotRow[]): BotRow[] {
 /**
  * Live sessions for the feed, built by the same collector the 会话 tab uses so the workspace
  * label is the row's own title and cannot repeat the conversation name. When nothing is running
- * the card would vanish and leave a hole in the column, so it falls back to the most recent.
+ * it falls back to sessions active in the last 24h only; older ones stay behind 查看全部.
  */
 function feedSessions(rows: WorkspaceRow[]): SessionRef[] {
   const all = collectSessions(rows);
@@ -43,9 +44,12 @@ function feedSessions(rows: WorkspaceRow[]): SessionRef[] {
   if (live.length > 0) {
     return live;
   }
+  const now = Date.now();
   const recent: SessionRef[] = [];
   for (let i = 0; i < all.length && recent.length < MAX_SESSIONS; i++) {
-    recent.push(all[i]);
+    if (isRecentSession(all[i], now)) {
+      recent.push(all[i]);
+    }
   }
   return recent;
 }
@@ -524,17 +528,25 @@ export struct OverviewTab {
               .animation({ duration: 340, delay: this.appear ? 60 : 0, curve: SPRING_SOFT })
             }
 
-            // 进行中：进行中的任务置顶，红点/数量直接看得到；无进行中时退回最近会话。
-            if (feedSessions(this.rows).length > 0) {
+            // 进行中：进行中的任务置顶，红点/数量直接看得到；无进行中时退回 24h 内最近会话，过期的不再展示。
+            if (collectSessions(this.rows).length > 0) {
               this.sectionTitle(this.activeCount() > 0 ? '进行中' : '最近会话',
                 this.activeCount() > 0 ? this.activeCount() : feedSessions(this.rows).length, '查看全部')
               Column() {
-                ForEach(feedSessions(this.rows), (ref: SessionRef, index: number): void => {
-                  if (index > 0) {
-                    this.cardDivider()
-                  }
-                  this.sessionLine(ref)
-                }, (ref: SessionRef): string => 's|' + ref.agent.paneKey + '|' + ref.agent.state)
+                if (feedSessions(this.rows).length > 0) {
+                  ForEach(feedSessions(this.rows), (ref: SessionRef, index: number): void => {
+                    if (index > 0) {
+                      this.cardDivider()
+                    }
+                    this.sessionLine(ref)
+                  }, (ref: SessionRef): string => 's|' + ref.agent.paneKey + '|' + ref.agent.state)
+                } else {
+                  Text('最近 24 小时没有会话')
+                    .fontSize(13)
+                    .fontColor($r('app.color.muted'))
+                    .width('100%')
+                    .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+                }
               }
               .width('100%')
               .borderRadius(20)

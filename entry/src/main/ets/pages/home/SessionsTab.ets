@@ -1,7 +1,8 @@
 /** Sessions tab: sub-agent rows grouped by status by default, with a native filter sheet. */
 import {
-  AgentSession, relativeTime, SessionRef, sessionFacts, WorkspaceRow, collectSessions
+  AgentSession, isRecentSession, relativeTime, SessionRef, sessionFacts, WorkspaceRow, collectSessions
 } from '../../orca/app/WorkspaceModels';
+import { SESSION_PAGE_SIZE, hiddenOlderCount, visibleFlags } from '../../orca/app/sessionWindow';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { AgentMark } from '../../orca/ui/AgentMark';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -65,6 +66,8 @@ export struct SessionsTab {
   @Local onlyNeeds: boolean = false;
   @Local hideIdle: boolean = false;
   @Local idleOpen: boolean = false;
+  /** How many older-than-24h sessions 「加载更多」 has revealed so far. */
+  @Local olderLimit: number = 0;
   @Local pressedKey: string = '';
   /** Flips once after first layout so the card lifts into place instead of snapping. */
   @Local appear: boolean = false;
@@ -89,6 +92,59 @@ export struct SessionsTab {
     return out;
   }
 
+  /** Needs-you and running sessions show no matter how old; everything else waits for 24h or 加载更多. */
+  private pinned(ref: SessionRef): boolean {
+    const state = ref.agent.state;
+    return isNeeds(state) || isRunning(state);
+  }
+
+  private windowFlags(list: SessionRef[], now: number): boolean[] {
+    const pinnedFlags: boolean[] = [];
+    const recentFlags: boolean[] = [];
+    for (let i = 0; i < list.length; i++) {
+      pinnedFlags.push(this.pinned(list[i]));
+      recentFlags.push(isRecentSession(list[i], now));
+    }
+    return visibleFlags(pinnedFlags, recentFlags, this.olderLimit);
+  }
+
+  /** Filtered sessions limited to pinned + last-24h + the older ones already revealed. */
+  private visibleFiltered(): SessionRef[] {
+    const list = this.filtered();
+    const flags = this.windowFlags(list, Date.now());
+    const out: SessionRef[] = [];
+    for (let i = 0; i < list.length; i++) {
+      if (flags[i]) {
+        out.push(list[i]);
+      }
+    }
+    return out;
+  }
+
+  private olderRemaining(): number {
+    const list = this.filtered();
+    const now = Date.now();
+    const pinnedFlags: boolean[] = [];
+    const recentFlags: boolean[] = [];
+    for (let i = 0; i < list.length; i++) {
+      pinnedFlags.push(this.pinned(list[i]));
+      recentFlags.push(isRecentSession(list[i], now));
+    }
+    return hiddenOlderCount(pinnedFlags, recentFlags, this.olderLimit);
+  }
+
+  private appendMore(out: SessionEntry[]): void {
+    const remaining = this.olderRemaining();
+    if (remaining <= 0) {
+      return;
+    }
+    const more = new SessionEntry();
+    more.kind = 'more';
+    more.title = '加载更多（剩余 ' + remaining + ' 个）';
+    more.count = remaining;
+    out.push(more);
+  }
+
   private groupTitle(groupBy: number, ref: SessionRef): string {
     if (groupBy === GROUP_WORKSPACE) {
       return ref.workspaceName.length > 0 ? ref.workspaceName : '未命名工作区';
@@ -103,7 +159,7 @@ export struct SessionsTab {
   }
 
   private entries(): SessionEntry[] {
-    const list = this.filtered();
+    const list = this.visibleFiltered();
     const out: SessionEntry[] = [];
     if (this.groupBy !== GROUP_STATE) {
       const order: string[] = [];
@@ -134,6 +190,7 @@ export struct SessionsTab {
           }
         }
       }
+      this.appendMore(out);
       return out;
     }
     const sections: string[] = ['待你处理', '进行中', '已完成'];
@@ -184,6 +241,7 @@ export struct SessionsTab {
         }
       }
     }
+    this.appendMore(out);
     return out;
   }
 
@@ -220,6 +278,21 @@ export struct SessionsTab {
     .padding({ left: 18, right: 18, top: 10, bottom: 10 })
     .onClick((): void => {
       this.idleOpen = !this.idleOpen;
+    })
+  }
+
+  @Builder
+  moreRow(entry: SessionEntry) {
+    Row() {
+      Text(entry.title)
+        .fontSize(13)
+        .fontColor($r('app.color.primary_action'))
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+    .onClick((): void => {
+      this.olderLimit += SESSION_PAGE_SIZE;
     })
   }
 
@@ -354,6 +427,8 @@ export struct SessionsTab {
                 this.sectionHeader(entry);
               } else if (entry.kind === 'idle') {
                 this.idleRow(entry);
+              } else if (entry.kind === 'more') {
+                this.moreRow(entry);
               } else {
                 this.sessionRow(entry.ref);
               }

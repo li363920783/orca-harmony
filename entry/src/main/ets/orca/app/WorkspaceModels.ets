@@ -1,4 +1,5 @@
 /** Host rows as the phone keeps them: every field `worktree.ps` / `bots.*` sends, not a filtered subset. */
+import { isWithinRecentWindow, sessionRecencyMs } from './sessionWindow';
 
 /** `linkedPR` from RuntimeWorktreePsSummary. */
 export class LinkedPRInfo {
@@ -262,6 +263,8 @@ export class SessionRef {
   repo: string = '';
   /** Workspace directory; only read when repo is empty, to fall back to its basename. */
   path: string = '';
+  /** Own row's lastActivityAt, used with agent.updatedAt to decide the 24h recent window. */
+  lastActivityAt: number = 0;
   agent: AgentSession = new AgentSession();
   /** Text the chat opens with in its box (an Up-next suggestion's ask); empty is no draft. */
   draft: string = '';
@@ -323,12 +326,18 @@ export function collectSessions(rows: WorkspaceRow[]): SessionRef[] {
       ref.hostId = row.hostId;
       ref.repo = row.repo;
       ref.path = row.path;
+      ref.lastActivityAt = row.lastActivityAt;
       ref.agent = agent;
       out.push(ref);
     }
   }
   out.sort((a: SessionRef, b: SessionRef): number => b.agent.updatedAt - a.agent.updatedAt);
   return out;
+}
+
+/** True when the session itself or its workspace row was active inside the trailing 24h. */
+export function isRecentSession(ref: SessionRef, now: number): boolean {
+  return isWithinRecentWindow(sessionRecencyMs(ref.agent.updatedAt, ref.lastActivityAt), now);
 }
 
 /** Row subtitle: never fall back to the agent name, it reads as a summary it is not. */
