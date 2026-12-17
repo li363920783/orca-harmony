@@ -3,6 +3,7 @@ import { sha256 } from '../core/sha256';
 import { utf8Encode } from '../core/bytes';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import { hostErrorText } from './hostErrors';
+import { flattenLine, toolCommandSummary } from './androidLayout';
 
 // Callers: ChatPage (to be extended). Wire shapes follow native-chat mobile sources:
 // nativeChat.readSession -> {messages:[{id,role,timestamp,blocks[{type,text,name,input,output}]}],hasMore,beforeOffset}
@@ -41,6 +42,17 @@ export class ChatMessageView {
   detail: string = '';
   /** Display-only: detail is a unified diff, drawn with additions/deletions coloured. */
   isDiff: boolean = false;
+  /** Full tool output attached to its call; only drawn when the row is expanded. */
+  toolOutput: string = '';
+  /** Settled tool call failed (error result or journal state=failed). */
+  toolFailed: boolean = false;
+  /** Tool call timing from the host wire (journal/native-chat metadata); 0 when unknown. */
+  durationMs: number = 0;
+  /** Process exit code when the host reported one; only non-zero draws in the collapsed row. */
+  exitCode: number = 0;
+  hasExitCode: boolean = false;
+  /** Tool call id used to pair a call with its result across messages. */
+  callId: string = '';
 }
 
 export class ChatFrame {
@@ -61,6 +73,11 @@ export interface WireBlock {
   /** image-ref blocks carry a host path (or an inline url on peers that render it). */
   path?: string;
   url?: string;
+  callId?: string;
+  durationMs?: number;
+  duration_ms?: number;
+  exitCode?: number;
+  state?: string;
 }
 
 export interface WireMessage {
@@ -222,9 +239,21 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
         call.role = 'tool-call';
         call.isTool = true;
         call.toolName = block.name !== undefined ? block.name : 'tool';
-        call.toolSummary = summarizeInput(block.input);
         call.detail = fullInput(block.input);
+        call.toolSummary = summarizeInput(block.input);
         call.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
+        call.callId = block.callId !== undefined ? block.callId : '';
+        call.durationMs = metadataDuration(block);
+        if (block.exitCode !== undefined) {
+          call.exitCode = block.exitCode;
+          call.hasExitCode = true;
+        }
+        if (block.state === 'failed') {
+          call.toolFailed = true;
+        }
+        if (block.state === 'failed' && call.role === 'tool-call') {
+          call.role = 'tool-call';
+        }
         out.push(call);
       } else if (block.type === 'tool-result') {
         const result = new ChatMessageView();
@@ -235,6 +264,13 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
         const output = block.output !== undefined ? block.output : '';
         result.toolSummary = truncate(output);
         result.detail = output;
+        result.toolOutput = output;
+        result.callId = block.callId !== undefined ? block.callId : '';
+        result.durationMs = metadataDuration(block);
+        if (block.exitCode !== undefined) {
+          result.exitCode = block.exitCode;
+          result.hasExitCode = true;
+        }
         result.timeMs = row.timestamp !== undefined && row.timestamp !== null ? row.timestamp : 0;
         out.push(result);
       }
@@ -243,8 +279,21 @@ export function toMessageViews(rows: WireMessage[]): ChatMessageView[] {
   return out;
 }
 
+/** Collapsed-row target: command / path / query, never the whole JSON blob when avoidable. */
 function summarizeInput(input: Object | undefined): string {
-  return truncate(fullInput(input));
+  const full = fullInput(input);
+  const target = toolCommandSummary(full);
+  return target.length > 0 ? truncate(target) : truncate(full);
+}
+
+function metadataDuration(block: WireBlock): number {
+  if (block.durationMs !== undefined && block.durationMs !== null && block.durationMs > 0) {
+    return block.durationMs;
+  }
+  if (block.duration_ms !== undefined && block.duration_ms !== null && block.duration_ms > 0) {
+    return block.duration_ms;
+  }
+  return 0;
 }
 
 /** Untruncated input for the expanded row body; the one-line summary stays clipped. */

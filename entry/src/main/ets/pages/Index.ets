@@ -173,6 +173,8 @@ struct Index {
   @Local chatDraft: string = '';
   @Local terminalHost: string = '';
   @Local selectedChat: AgentSession = new AgentSession();
+  @Local previewWorktreeId: string = '';
+  @Local previewHostId: string = '';
   @Local previewPath: string = '';
   @Local previewName: string = '';
   @Local taskIssue: LinearIssueInfo = new LinearIssueInfo();
@@ -1229,12 +1231,22 @@ struct Index {
 
   private openBot(bot: BotRow): void {
     this.selectedBot = bot;
-    if (this.demoMode) {
-      Haptics.soft();
-      this.openDemoBotChat(bot);
-      return;
-    }
+    Haptics.soft();
     this.paths.pushPath({ name: 'bot' });
+  }
+
+  /** Computer card / 工作区 shortcut opens the old Workspaces list as a pushed page. */
+  private openWorkspaces(): void {
+    Haptics.soft();
+    this.paths.pushPath({ name: 'workspaces' });
+  }
+
+  private openBotFile(bot: BotRow, relativePath: string, fileName: string): void {
+    this.previewWorktreeId = bot.folderWorkspaceId;
+    this.previewHostId = bot.hostId;
+    this.previewPath = relativePath;
+    this.previewName = fileName;
+    this.paths.pushPath({ name: 'preview' });
   }
 
   private openBotPage(page: string): void {
@@ -1426,6 +1438,8 @@ struct Index {
   }
 
   private openFile(relativePath: string, name: string): void {
+    this.previewWorktreeId = this.selected.id;
+    this.previewHostId = this.selected.hostId;
     this.previewPath = relativePath;
     this.previewName = name;
     this.paths.pushPath({ name: 'preview' });
@@ -1661,6 +1675,29 @@ struct Index {
       }
       .hideTitleBar(true)
       .backgroundColor($r('app.color.canvas'))
+    } else if (name === 'workspaces') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          WorkspacesTab({
+            topInset: this.topInset(),
+            rows: this.rows,
+            refreshing: this.refreshing,
+            showBack: true,
+            onBack: (): void => { this.popHome(); },
+            onRefresh: (): void => { this.refresher(); },
+            onSettings: (): void => { this.openSettings(); },
+            onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
+            onTogglePin: (row: WorkspaceRow): void => { this.setFlags(row, undefined, !row.isPinned); },
+            onToggleRead: (row: WorkspaceRow): void => { this.setFlags(row, !row.unread, undefined); },
+            onScrollY: (offset: number): void => { this.drift = offset; }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.canvas'))
     } else if (name === 'workspace') {
       NavDestination() {
         Stack() {
@@ -1719,9 +1756,14 @@ struct Index {
             service: this.service,
             hostId: this.selectedBot.hostId,
             rows: this.rows,
+            demoMode: this.demoMode,
             onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
             onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
             onOpenPage: (page: string): void => { this.openBotPage(page); },
+            onOpenAutomations: (): void => { this.openAutomations(); },
+            onOpenFile: (relativePath: string, fileName: string): void => {
+              this.openBotFile(this.selectedBot, relativePath, fileName);
+            },
             onBack: (): void => { this.popHome(); }
           })
         }
@@ -2066,7 +2108,7 @@ struct Index {
         Stack() {
           OrcaBackdrop()
           FilePreviewPage({
-            worktreeId: this.selected.id,
+            worktreeId: this.previewWorktreeId.length > 0 ? this.previewWorktreeId : this.selected.id,
             relativePath: this.previewPath,
             fileName: this.previewName,
             executionHost: this.selected.hostId,
@@ -2264,44 +2306,25 @@ struct Index {
     return this.demoMode ? 2 : this.topInset();
   }
 
-  /**
-   * 高斯波浪 Dock：离激活项越近抬得越高，衰减按 exp(-d²/2σ²)，σ=1.15。
-   * 相邻项只抬一点，隔两项以上几乎不动——这样滑动切换时整条 bar 有起伏但不散架。
-   */
-  private dockLift(index: number): number {
-    const d = index - this.activeTab;
-    return Math.exp(-(d * d) / (2 * 1.15 * 1.15));
-  }
-
-  /** Floating bar item: filled symbol + ink label when active, with a short spring pop. */
+  /** Android-style bottom bar item: 22pt symbol + 10.5pt label, hairline top border, no pill. */
   @Builder
   tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
     Column({ space: 2 }) {
       SymbolGlyph(this.activeTab === index ? activeIcon : icon)
-        .fontSize(20)
+        .fontSize(22)
         .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
       Text(label)
-        .fontSize(9)
+        .fontSize(10.5)
         .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.activeTab === index
-          ? $r('app.color.ink') : $r('app.color.muted'))
+        .fontColor(this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .height(46)
+    .height(56)
     .justifyContent(FlexAlign.Center)
-    .borderRadius(23)
-    // 激活态是浅色胶囊 + 细边：和玻璃面一致，不是一颗近黑实心圆。
-    .backgroundColor(this.activeTab === index ? $r('app.color.tab_selected') : Color.Transparent)
-    .border({ width: 1, color: this.activeTab === index ? $r('app.color.card_border') : Color.Transparent })
-    .scale({
-      x: 1 + 0.06 * this.dockLift(index),
-      y: 1 + 0.06 * this.dockLift(index)
-    })
-    // 邻居被抬起来一点点，越远越平；translateY 让波浪是「顶上去」而不是「放大」
-    .translate({ y: -3.2 * this.dockLift(index) })
-    .animation({ curve: SPRING_SOFT })
+    .backgroundColor($r('app.color.canvas'))
+    .border({ width: { top: 1 }, color: $r('app.color.divider') })
   }
 
   @Builder
@@ -2323,7 +2346,7 @@ struct Index {
           refreshing: this.refreshing,
           onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
-          onOpenBot: (bot: BotRow): void => { this.openBotHome(bot); },
+          onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
           onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
           onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
           onNewWorkspace: (): void => {
@@ -2336,7 +2359,6 @@ struct Index {
           },
           onOpenTasks: (): void => { this.openTasks(); },
           onOpenHistory: (): void => { this.openHistory(); },
-          // 待你处理 counts bot asks, so it lands where they live: 机器人, needs-you first.
           onOpenInbox: (): void => {
             Haptics.soft();
             this.tabsController.changeIndex(1);
@@ -2347,10 +2369,11 @@ struct Index {
             this.tabsController.changeIndex(2);
             this.doRefresh();
           },
+          onOpenWorkspaces: (): void => { this.openWorkspaces(); },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar(this.tabItem(0, '总览', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
+      .tabBar(this.tabItem(0, '动态', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
       TabContent() {
         BotsTab({
           topInset: this.tabTopInset(),
@@ -2372,7 +2395,7 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar(this.tabItem(1, '机器人', $r('sys.symbol.person_2'), $r('sys.symbol.person_2_fill')))
+      .tabBar(this.tabItem(1, 'Bots', $r('sys.symbol.person_2'), $r('sys.symbol.person_2_fill')))
       TabContent() {
         SessionsTab({
           topInset: this.tabTopInset(),
@@ -2384,21 +2407,27 @@ struct Index {
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }
-      .tabBar(this.tabItem(2, '会话', $r('sys.symbol.text_bubble_left_2'), $r('sys.symbol.text_bubble_left_2')))
+      .tabBar(this.tabItem(2, '智能体', $r('sys.symbol.text_bubble_left_2'),
+        $r('sys.symbol.text_bubble_left_2')))
       TabContent() {
-        WorkspacesTab({
-          topInset: this.tabTopInset(),
-          rows: this.rows,
-          refreshing: this.refreshing,
-          onRefresh: (): void => { this.refresher(); },
-          onSettings: (): void => { this.openSettings(); },
-          onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
-          onTogglePin: (row: WorkspaceRow): void => { this.setFlags(row, undefined, !row.isPinned); },
-          onToggleRead: (row: WorkspaceRow): void => { this.setFlags(row, !row.unread, undefined); },
-          onScrollY: (offset: number): void => { this.drift = offset; }
-        })
+        if (this.demoMode) {
+          DemoPlaceholderPage({
+            title: '使用情况',
+            subtitle: '示例统计 · 演示模式',
+            lines: DEMO_USAGE_LINES,
+            note: '演示模式不连接真实电脑，以上为虚构示例数据。',
+            showBack: false,
+            topInset: this.tabTopInset()
+          })
+        } else {
+          UsageTab({
+            service: this.service,
+            topInset: this.topInset()
+          })
+        }
       }
-      .tabBar(this.tabItem(3, '工作区', $r('sys.symbol.folder'), $r('sys.symbol.folder_fill')))
+      .tabBar(this.tabItem(3, '使用情况', $r('sys.symbol.gauge_with_dots_needle_33percent'),
+        $r('sys.symbol.gauge_with_dots_needle_33percent')))
       TabContent() {
         if (this.demoMode) {
           DemoPlaceholderPage({
@@ -2420,34 +2449,11 @@ struct Index {
       }
       .tabBar(this.tabItem(4, '自动化', $r('sys.symbol.calendar_badge_clock'),
         $r('sys.symbol.calendar_badge_clock')))
-      TabContent() {
-        if (this.demoMode) {
-          DemoPlaceholderPage({
-            title: '使用情况',
-            subtitle: '示例统计 · 演示模式',
-            lines: DEMO_USAGE_LINES,
-            note: '演示模式不连接真实电脑，以上为虚构示例数据。',
-            showBack: false,
-            topInset: this.tabTopInset()
-          })
-        } else {
-          UsageTab({
-            service: this.service,
-            topInset: this.topInset()
-          })
-        }
-      }
-      .tabBar(this.tabItem(5, '使用情况', $r('sys.symbol.gauge_with_dots_needle_33percent'),
-        $r('sys.symbol.gauge_with_dots_needle_33percent')))
     }
     .vertical(false)
-    .barOverlap(true)
-    .barBackgroundColor(Color.Transparent)
-    .barFloatingStyle({
-      barBottomMargin: 28,
-      adaptToHandedness: true,
-      systemMaterialEffect: GLASS_MATERIAL
-    })
+    .barHeight(56)
+    .barOverlap(false)
+    .barBackgroundColor($r('app.color.canvas'))
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     .safeAreaPadding({ bottom: 0 })
     .onChange((index: number): void => {

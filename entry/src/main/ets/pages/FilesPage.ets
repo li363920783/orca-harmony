@@ -28,6 +28,8 @@ export struct FilesPage {
   /** Empty for the paired desktop; `runtime:…` reads the tree on that server. */
   @Param executionHost: string = '';
   @Param service: ConnectionService = new ConnectionService();
+  /** Embedded in the bot panel 文件 tab: hide the page's own back header. */
+  @Param embedded: boolean = false;
   @Event onBack: () => void = (): void => {};
   @Event onOpenFile: (relativePath: string, name: string) => void =
     (relativePath: string, name: string): void => {};
@@ -478,7 +480,9 @@ export struct FilesPage {
 
   build() {
     Column() {
-      this.header()
+      if (!this.embedded) {
+        this.header()
+      }
       if (this.currentPath.length > 0) {
         Row() {
           Button('↑ 上级目录')
@@ -518,7 +522,7 @@ export struct FilesPage {
         .fontColor($r('app.color.faint'))
         .width('100%')
         .textAlign(TextAlign.Center)
-        .padding({ top: 6, bottom: 24 })
+        .padding({ top: 6, bottom: this.embedded ? 40 : 24 })
         .visibility(this.footerText().length > 0 ? Visibility.Visible : Visibility.Hidden)
     }
     .width('100%')

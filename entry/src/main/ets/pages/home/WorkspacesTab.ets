@@ -1,7 +1,7 @@
 /** Workspaces tab: project headers (sticky, collapsible) and indented workspace rows with children. */
 import { ProjectGroup, groupProjects, relativeTime, rowSubtitle, rowTitle, shortBranch, WorkspaceRow } from '../../orca/app/WorkspaceModels';
 import { StateMark } from '../../orca/ui/StatusDot';
-import { HomeHeader } from '../../orca/ui/HomeHeader';
+import { HomeHeader, IconButton } from '../../orca/ui/HomeHeader';
 import { Haptics } from '../../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 
@@ -64,6 +64,9 @@ export struct WorkspacesTab {
   @Param topInset: number = 0;
   @Event onTogglePin: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onToggleRead: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
+  /** Pushed page (from 电脑 card / 更多) shows a back button instead of the tab header. */
+  @Param showBack: boolean = false;
+  @Event onBack: () => void = (): void => {};
 
   @Local collapsed: string[] = [];
   @Local expanded: string[] = [];
@@ -427,16 +430,36 @@ export struct WorkspacesTab {
 
   build() {
     Column() {
-      HomeHeader({
-        topInset: this.topInset,
-        title: '工作区',
-        subtitle: this.rows.length + ' 个工作区 · ' + groupProjects(this.rows).length + ' 个项目',
-        refreshing: this.refreshing,
-        showRefresh: true,
-        showSettings: true,
-        onRefresh: this.onRefresh,
-        onSettings: this.onSettings
-      })
+      if (this.showBack) {
+        Row({ space: 6 }) {
+          IconButton({ icon: $r('sys.symbol.chevron_left'), label: '返回', onTap: this.onBack })
+          Column({ space: 1 }) {
+            Text('工作区')
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.ink'))
+            Text(this.rows.length + ' 个工作区 · ' + groupProjects(this.rows).length + ' 个项目')
+              .fontSize(11)
+              .fontColor($r('app.color.muted'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 16, top: this.topInset + 6, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+      } else {
+        HomeHeader({
+          topInset: this.topInset,
+          title: '工作区',
+          subtitle: this.rows.length + ' 个工作区 · ' + groupProjects(this.rows).length + ' 个项目',
+          refreshing: this.refreshing,
+          showRefresh: true,
+          showSettings: true,
+          onRefresh: this.onRefresh,
+          onSettings: this.onSettings
+        })
+      }
       List({ space: 0 }) {
         ForEach(hostLabelsOf(this.rows), (label: string): void => {
           // One ListItemGroup per computer so its header pins while that computer's rows scroll.

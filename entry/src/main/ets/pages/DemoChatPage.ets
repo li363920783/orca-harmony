@@ -2,6 +2,7 @@
  * Local-only sample conversation for demo mode. It holds no ConnectionService and never issues
  * an RPC: messages, the approval card and the composer all resolve on-device.
  */
+import { promptAction } from '@kit.ArkUI';
 import { AgentSession } from '../orca/app/WorkspaceModels';
 import { buildDemoChatThread, DemoApproval, DemoChatMessage } from '../orca/app/demoData';
 import { Haptics } from '../orca/platform/Haptics';
@@ -27,6 +28,7 @@ export struct DemoChatPage {
   @Local sendPressed: boolean = false;
   @Local allowPressed: boolean = false;
   @Local denyPressed: boolean = false;
+  @Local expandedNote: number = -1;
   private approval: DemoApproval = new DemoApproval();
   private insets: WindowInsets = windowInsets();
   private replyTimer: number = -1;
@@ -137,19 +139,51 @@ export struct DemoChatPage {
   }
 
   @Builder
-  messageRow(item: DemoChatMessage) {
+  messageRow(item: DemoChatMessage, index: number) {
     if (item.kind === 'note') {
-      Row({ space: 6 }) {
-        Circle({ width: 5, height: 5 })
-          .fill($r('app.color.faint'))
-        Text(item.text)
-          .fontSize(11)
-          .fontColor($r('app.color.muted'))
-          .layoutWeight(1)
+      Column({ space: 0 }) {
+        Row({ space: 8 }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.gearshape'))
+              .fontSize(12)
+              .fontColor([$r('app.color.muted')])
+          }
+          .width(20)
+          .height(24)
+          .alignContent(Alignment.Center)
+          Text(item.text)
+            .fontSize(13)
+            .fontColor($r('app.color.ink_soft'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([$r('app.color.faint')])
+            .rotate({ angle: this.expandedNote === index ? 90 : 0 })
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 32 })
+        .padding({ left: 4, right: 4, top: 4, bottom: 4 })
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.expandedNote = this.expandedNote === index ? -1 : index;
+        })
+
+        if (this.expandedNote === index && item.detail.length > 0) {
+          Text(item.detail)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.ink_soft'))
+            .width('100%')
+            .padding(10)
+            .borderRadius(10)
+            .backgroundColor($r('app.color.subtle'))
+            .margin({ top: 4 })
+        }
       }
       .width('100%')
-      .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-      .alignItems(VerticalAlign.Center)
     } else if (item.role === 'user') {
       Row() {
         Text(item.text)
@@ -344,8 +378,9 @@ export struct DemoChatPage {
             .backgroundColor($r('app.color.subtle'))
 
             ForEach(this.messages, (item: DemoChatMessage, index: number): void => {
-              this.messageRow(item);
-            }, (item: DemoChatMessage, index: number): string => 'm' + index + '|' + item.role + '|' + item.text)
+              this.messageRow(item, index);
+            }, (item: DemoChatMessage, index: number): string => 'm' + index + '|' + item.role + '|'
+              + item.text + '|' + this.expandedNote)
 
             this.approvalCard()
           }
@@ -358,6 +393,19 @@ export struct DemoChatPage {
         .edgeEffect(EdgeEffect.Spring)
 
         Row({ space: 8 }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(18)
+              .fontColor([$r('app.color.ink_soft')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .backgroundColor($r('app.color.subtle'))
+          .alignContent(Alignment.Center)
+          .onClick((): void => {
+            promptAction.showToast({ message: '演示模式不支持添加附件' });
+          })
           TextInput({ text: this.input, placeholder: '输入演示消息（仅本地显示）' })
             .layoutWeight(1)
             .height(44)
@@ -368,23 +416,40 @@ export struct DemoChatPage {
             .onChange((value: string): void => {
               this.input = value;
             })
-          Button(this.sending ? '…' : '发送')
-            .height(44)
-            .fontSize(13)
-            .enabled(this.input.trim().length > 0 && !this.sending)
-            .fontColor($r('app.color.on_primary_action'))
-            .backgroundColor($r('app.color.primary_action'))
-            .borderRadius(22)
-            .scale({ x: this.sendPressed ? PRESS_SCALE : 1, y: this.sendPressed ? PRESS_SCALE : 1 })
-            .animation({ curve: SPRING_SOFT })
-            .onTouch((event: TouchEvent): void => {
-              if (event.type === TouchType.Down) {
-                this.sendPressed = true;
-              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                this.sendPressed = false;
-              }
+          if (this.input.trim().length === 0 && !this.sending) {
+            Stack() {
+              SymbolGlyph($r('sys.symbol.mic'))
+                .fontSize(18)
+                .fontColor([$r('app.color.ink_soft')])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor($r('app.color.subtle'))
+            .alignContent(Alignment.Center)
+            .onClick((): void => {
+              promptAction.showToast({ message: '语音输入暂不支持' });
             })
-            .onClick((): void => { this.send(); })
+          }
+          if (this.input.trim().length > 0 || this.sending) {
+            Button(this.sending ? '…' : '发送')
+              .height(40)
+              .fontSize(13)
+              .enabled(this.input.trim().length > 0 && !this.sending)
+              .fontColor($r('app.color.on_primary_action'))
+              .backgroundColor($r('app.color.primary_action'))
+              .borderRadius(20)
+              .scale({ x: this.sendPressed ? PRESS_SCALE : 1, y: this.sendPressed ? PRESS_SCALE : 1 })
+              .animation({ curve: SPRING_SOFT })
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.sendPressed = true;
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.sendPressed = false;
+                }
+              })
+              .onClick((): void => { this.send(); })
+          }
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 8, bottom: this.bottomPad() })

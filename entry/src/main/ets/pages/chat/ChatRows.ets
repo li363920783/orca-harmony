@@ -6,9 +6,9 @@
 import { curves } from '@kit.ArkUI';
 import { ChatMessageView } from '../../orca/app/chatApi';
 import { Haptics } from '../../orca/platform/Haptics';
-import { GLASS_BLUR_THIN, glassThin } from '../../orca/ui/Chrome';
 import { AgentMark } from '../../orca/ui/AgentMark';
 import { MarkdownView } from './Markdown';
+import { formatToolDuration } from '../../orca/app/androidLayout';
 import {
   BODY_SIZE,
   ItemMail,
@@ -521,23 +521,31 @@ export struct ReasoningRow {
 @ComponentV2
 export struct ToolRow {
   @Param message: ChatMessageView = new ChatMessageView();
-  /** Default collapsed (Android ToolRun's `useMobileNativeChatDisclosure(runKey, false)`); tap opens detail. */
+  /** Default collapsed (Android ToolRun parity); tap opens the command/output detail. */
   @Local open: boolean = false;
 
   private summary(): string {
     return flattenText(this.message.toolSummary);
   }
 
-  /** One desktop line: `Bash {"command":…}` / `结果 …`, never a stacked name + summary. */
-  private title(): string {
-    const name = this.message.toolName.length > 0 ? this.message.toolName : '工具调用';
-    const summary = this.summary();
-    return summary.length > 0 ? name + ' ' + summary : name;
+  private hasBody(): boolean {
+    return this.message.detail.length > 0 || this.message.toolOutput.length > 0;
   }
 
-  /** Anything the card can expand into: the one-line summary, or a diff/tool-output body. */
-  private hasBody(): boolean {
-    return this.summary().length > 0 || this.message.detail.length > 0;
+  private failed(): boolean {
+    return this.message.role === 'tool-error' || this.message.toolFailed
+      || (this.message.hasExitCode && this.message.exitCode !== 0);
+  }
+
+  private durationText(): string {
+    return formatToolDuration(this.message.durationMs);
+  }
+
+  private exitText(): string {
+    if (!this.message.hasExitCode || this.message.exitCode === 0) {
+      return '';
+    }
+    return 'exit ' + this.message.exitCode;
   }
 
   private diffColor(line: string): ResourceColor {
@@ -573,7 +581,7 @@ export struct ToolRow {
           .fontColor(this.diffColor(line))
           .copyOption(CopyOptions.LocalDevice)
           .width('100%')
-          .padding({ left: 6, right: 6 })
+          .padding({ left: 8, right: 8 })
           .backgroundColor(line.indexOf('+') === 0 || line.indexOf('-') === 0
             ? $r('app.color.code_surface') : Color.Transparent)
       }, (line: string, index: number): string => index + '|' + line.length)
@@ -586,31 +594,36 @@ export struct ToolRow {
     .border({ width: 1, color: $r('app.color.code_border') })
   }
 
-  private isAttention(): boolean {
-    return this.message.toolName.indexOf('审批') >= 0 || this.message.toolName.indexOf('回答') >= 0;
-  }
-
-  private glyphColor(): ResourceColor {
-    if (this.message.role === 'tool-error') {
-      return $r('app.color.danger');
+  @Builder
+  codeBox(title: string, body: string) {
+    Column({ space: 4 }) {
+      if (title.length > 0) {
+        Text(title)
+          .fontSize(10.5)
+          .fontColor($r('app.color.faint'))
+          .width('100%')
+      }
+      Scroll() {
+        Text(body)
+          .fontSize(11.5)
+          .lineHeight(17)
+          .fontFamily('monospace')
+          .fontColor($r('app.color.ink_soft'))
+          .copyOption(CopyOptions.LocalDevice)
+          .width('100%')
+      }
+      .scrollable(ScrollDirection.Vertical)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
+      .constraintSize({ maxHeight: 280 })
+      .padding(10)
+      .borderRadius(10)
+      .backgroundColor($r('app.color.code_surface'))
+      .border({ width: 1, color: $r('app.color.code_border') })
     }
-    if (this.isAttention()) {
-      return $r('app.color.active_dot');
-    }
-    if (this.message.role === 'tool-result') {
-      return $r('app.color.session_accent_text');
-    }
-    return $r('app.color.muted');
-  }
-
-  private cardBorder(): ResourceColor {
-    if (this.message.role === 'tool-error') {
-      return $r('app.color.error_border');
-    }
-    if (this.isAttention()) {
-      return $r('app.color.active_dot');
-    }
-    return $r('app.color.card_border');
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -618,40 +631,51 @@ export struct ToolRow {
       Row({ space: 8 }) {
         Stack() {
           Text(toolGlyph(this.message))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.glyphColor())
-        }
-        .width(18)
-        .height(18)
-        .borderRadius(5)
-        .backgroundColor(this.isAttention() || this.message.role === 'tool-error'
-          ? $r('app.color.raised') : Color.Transparent)
-
-        Column({ space: 1 }) {
-          Text(this.title())
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.message.role === 'tool-error'
-              ? $r('app.color.danger') : $r('app.color.muted'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(this.failed() ? $r('app.color.danger') : $r('app.color.muted'))
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .width(24)
+        .height(24)
+        .alignContent(Alignment.Center)
 
-        Text(clockText(this.message.timeMs))
-          .fontSize(META_SIZE)
-          .fontColor($r('app.color.faint'))
+        Text(this.message.toolName.length > 0 ? this.message.toolName : '工具调用')
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.failed() ? $r('app.color.danger') : $r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 96 })
+
+        Text(this.summary())
+          .fontSize(13)
+          .fontColor(this.failed() ? $r('app.color.danger') : $r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        if (this.exitText().length > 0) {
+          Text(this.exitText())
+            .fontSize(11.5)
+            .fontFamily('monospace')
+            .fontColor($r('app.color.danger'))
+        }
+        if (this.durationText().length > 0) {
+          Text(this.durationText())
+            .fontSize(11.5)
+            .fontColor($r('app.color.muted'))
+        }
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(11)
+          .fontSize(12)
           .fontColor([$r('app.color.faint')])
           .rotate({ angle: this.open ? 90 : 0 })
           .opacity(this.hasBody() ? 1 : 0)
           .animation({ curve: SPRING })
       }
       .width('100%')
-      .padding({ left: 8, right: 4, top: 5, bottom: 5 })
+      .constraintSize({ minHeight: 32 })
+      .padding({ left: 4, right: 4, top: 4, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         if (!this.hasBody()) {
           return;
@@ -661,73 +685,73 @@ export struct ToolRow {
       })
       .gesture(LongPressGesture().onAction((): void => {
         Haptics.soft();
-        copyText(this.message.toolName + '\n' + this.message.toolSummary, this.getUIContext());
+        copyText(this.message.toolName + ' ' + this.message.toolSummary + '\n' + this.message.toolOutput,
+          this.getUIContext());
       }))
 
-      if (this.open && this.hasBody() && this.message.isDiff && this.message.detail.length > 0) {
+      if (this.open && this.message.isDiff && this.message.detail.length > 0) {
         Column() {
           this.diffBody()
         }
         .width('100%')
-        .padding({ left: 26, right: 4, bottom: 8 })
+        .padding({ left: 32, right: 4, bottom: 8 })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
       } else if (this.open && this.hasBody()) {
-        Column() {
-          Scroll() {
-            Text(this.message.detail.length > 0 ? this.message.detail : this.summary())
-              .fontSize(11.5)
-              .lineHeight(17)
-              .fontFamily('monospace')
-              .fontColor($r('app.color.ink_soft'))
-              .copyOption(CopyOptions.LocalDevice)
+        Column({ space: 6 }) {
+          if (this.message.detail.length > 0) {
+            this.codeBox(this.message.toolName.length > 0 ? this.message.toolName : '输入', this.message.detail)
           }
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-          .width('100%')
-          .padding(10)
-          .borderRadius(10)
-          .backgroundColor($r('app.color.code_surface'))
-          .border({ width: 1, color: $r('app.color.code_border') })
+          if (this.message.toolOutput.length > 0) {
+            this.codeBox('输出', this.message.toolOutput)
+          }
         }
         .width('100%')
-        .padding({ left: 26, right: 4, bottom: 8 })
+        .padding({ left: 32, right: 4, bottom: 8 })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: SPRING }))
       }
     }
     .width('100%')
-    .padding({ left: 6 })
-    .border({ width: { left: 1.5 }, color: this.cardBorder(), style: BorderStyle.Solid })
-    .margin({ top: 1, bottom: 1 })
   }
 }
 
 @ComponentV2
 export struct ToolGroupRow {
   @Param message: ChatMessageView = new ChatMessageView();
-  /** Default collapsed; the group label is the one-line summary, tap opens the members. */
+  /** Default collapsed; one-line summary only, tap opens the member tool rows. */
   @Local open: boolean = false;
 
   private label(): string {
     return this.message.groupLabel.length > 0 ? this.message.groupLabel : '已运行工具';
   }
 
+  /** Latest call's name + target shown quietly at the right of the summary row (Android parity). */
+  private latestCall(): string {
+    const members = this.message.groupMembers;
+    for (let i = members.length - 1; i >= 0; i--) {
+      if (members[i].role === 'tool-call') {
+        const summary = flattenText(members[i].toolSummary);
+        return summary.length > 0 ? members[i].toolName + ' ' + summary : members[i].toolName;
+      }
+    }
+    return '';
+  }
+
   /** Every call has a result and none errored: show the settled check mark like the Android row. */
   private allSettled(): boolean {
     let calls = 0;
-    let results = 0;
     let errors = 0;
     const members = this.message.groupMembers;
     for (let i = 0; i < members.length; i++) {
       if (members[i].role === 'tool-call') {
         calls++;
-      } else if (members[i].role === 'tool-result') {
-        results++;
+        if (members[i].toolFailed || members[i].hasExitCode && members[i].exitCode !== 0) {
+          errors++;
+        }
       } else if (members[i].role === 'tool-error') {
         errors++;
       }
     }
-    return errors === 0 && results >= calls;
+    return calls > 0 && errors === 0;
   }
 
   build() {
@@ -735,63 +759,78 @@ export struct ToolGroupRow {
       Row({ space: 8 }) {
         Stack() {
           Text('⚙')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.muted'))
         }
-        .width(18)
-        .height(18)
-        .borderRadius(5)
-        .backgroundColor($r('app.color.raised'))
+        .width(24)
+        .height(24)
+        .alignContent(Alignment.Center)
 
         Text(this.label())
-          .fontSize(12)
+          .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.muted'))
-          .layoutWeight(1)
+          .fontColor($r('app.color.ink_soft'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
 
+        if (this.latestCall().length > 0) {
+          Text(this.latestCall())
+            .fontSize(11.5)
+            .fontColor($r('app.color.muted'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 120 })
+        }
         if (this.allSettled()) {
           Text('✓')
             .fontSize(11)
             .fontColor($r('app.color.session_accent_text'))
         }
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(11)
+          .fontSize(12)
           .fontColor([$r('app.color.faint')])
           .rotate({ angle: this.open ? 90 : 0 })
           .animation({ curve: SPRING })
       }
       .width('100%')
-      .padding({ left: 8, right: 6, top: 6, bottom: 6 })
+      .constraintSize({ minHeight: 32 })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         Haptics.soft();
         this.open = !this.open;
       })
 
       if (this.open) {
-        Column({ space: 2 }) {
-          // 每行错开 12ms 淡入：分组「一层层摊开」而不是整块闪现。
-          ForEach(this.message.groupMembers, (member: ChatMessageView, index: number): void => {
-            Column() {
-              ToolRow({ message: member })
-            }
-            .width('100%')
-            .transition(TransitionEffect.OPACITY
-              .animation({ duration: 180, curve: SPRING, delay: index * TOOL_STAGGER_MS }))
-          }, (member: ChatMessageView): string => member.id + '|' + member.role)
+        Scroll() {
+          Column({ space: 2 }) {
+            ForEach(this.message.groupMembers, (member: ChatMessageView, index: number): void => {
+              Column() {
+                ToolRow({ message: member })
+              }
+              .width('100%')
+              .transition(TransitionEffect.OPACITY
+                .animation({ duration: 160, curve: SPRING, delay: index * TOOL_STAGGER_MS }))
+            }, (member: ChatMessageView): string => member.id + '|' + member.role)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2, bottom: 6 })
         }
+        .scrollable(ScrollDirection.Vertical)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
         .width('100%')
-        .padding({ left: 4, top: 2, bottom: 2 })
+        .constraintSize({ maxHeight: 288 })
+        .background($r('app.color.subtle'))
+        .borderRadius(10)
         .transition(TransitionEffect.OPACITY.animation({ duration: 120, curve: SPRING }))
       }
     }
     .width('100%')
-    .backgroundBlurStyle(GLASS_BLUR_THIN)
-    .systemMaterial(glassThin())
+    .backgroundColor($r('app.color.subtle'))
     .borderRadius(12)
-    .border({ width: 1, color: $r('app.color.card_border') })
     .margin({ top: 2, bottom: 2 })
     .animation({ curve: SPRING })
   }

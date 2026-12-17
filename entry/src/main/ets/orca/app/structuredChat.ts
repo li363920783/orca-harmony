@@ -150,6 +150,9 @@ interface WireJournalBody {
   input?: Object;
   state?: string;
   output?: WireBounded;
+  callId?: string;
+  durationMs?: number;
+  exitCode?: number;
   path?: string;
   paths?: string[];
   patch?: WirePatch;
@@ -231,13 +234,19 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
     return toMessageViews([message]);
   }
   if (body.kind === 'tool-call') {
-    const call: WireBlock = { type: 'tool-call', name: body.name, input: body.input };
-    views.push(...toMessageViews([{ id: id, role: 'assistant', blocks: [call], timestamp: timeMs }]));
+    const call: WireBlock = {
+      type: 'tool-call', name: body.name, input: body.input, callId: body.callId,
+      durationMs: body.durationMs, exitCode: body.exitCode, state: body.state
+    };
+    const calls = toMessageViews([{ id: id, role: 'assistant', blocks: [call], timestamp: timeMs }]);
     const output = body.output !== undefined ? body.output.head : undefined;
-    if (output !== undefined && output.length > 0) {
-      const block: WireBlock = { type: 'tool-result', output: output, isError: body.state === 'failed' };
-      views.push(...toMessageViews([{ id: id, role: 'assistant', blocks: [block], timestamp: timeMs }]));
+    if (calls.length > 0 && output !== undefined && output.length > 0) {
+      calls[0].toolOutput = output;
     }
+    if (calls.length > 0 && body.state === 'failed') {
+      calls[0].toolFailed = true;
+    }
+    views.push(...calls);
     return views;
   }
   const line = new ChatMessageView();
@@ -261,13 +270,19 @@ function itemViews(item: WireJournalItem, index: number): ChatMessageView[] {
       }
     }
   } else if (body.kind === 'approval') {
-    line.role = 'tool-call';
-    line.toolName = '等待审批';
-    line.toolSummary = body.title !== undefined ? body.title : (body.name !== undefined ? body.name : '');
+    // Approvals stay directly visible inline; never folded into a tool run.
+    const title = body.title !== undefined && body.title.length > 0
+      ? body.title : (body.name !== undefined ? body.name : '等待审批');
+    line.role = 'system';
+    line.isTool = false;
+    line.tone = 'notice';
+    line.text = '审批 · ' + title;
   } else if (body.kind === 'question') {
-    line.role = 'tool-call';
-    line.toolName = '等待回答';
-    line.toolSummary = body.question !== undefined ? body.question : '';
+    const question = body.question !== undefined && body.question.length > 0 ? body.question : '等待回答';
+    line.role = 'system';
+    line.isTool = false;
+    line.tone = 'notice';
+    line.text = '提问 · ' + question;
   } else if (body.kind === 'status') {
     // Host explanations (errors, retries, memory notes). Dropping them leaves a send
     // that never answers with no reason on screen, which is the worst failure mode.

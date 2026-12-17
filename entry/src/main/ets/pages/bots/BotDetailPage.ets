@@ -1,4 +1,4 @@
-/** Bot hub: face, name, specialty, run state, agent, computer, and every settings page. */
+/** Bot panel aligned with Android: header + 事项/聊天/文件 segmented tabs; settings stays behind the gear. */
 import { promptAction } from '@kit.ArkUI';
 import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, relativeTime, AgentSession } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
@@ -8,14 +8,21 @@ import {
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { lookAroundEveryLabel, staleDayLabel, tidyUpEveryLabel } from '../../orca/app/botSettingsApi';
 import {
-  BotItemInfo, BotItemsOptions, GROUP_NEEDS_YOU, readBotItems, statusLabel
+  BotItemGroupInfo, BotItemInfo, BotItemsOptions, BotItemsPageInfo, isItemUnseen, markBotItemsOpened,
+  readBotItems
 } from '../../orca/app/botItemsApi';
+import { AutomationRow, readBotActivity } from '../../orca/app/botActivityApi';
+import { setAutomationEnabled } from '../../orca/app/automationApi';
+import { buildDemoBotItems } from '../../orca/app/demoData';
+import { itemGroupFoldedByDefault, itemGroupTitle, itemStatusText } from '../../orca/app/androidLayout';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
-import { StateMark } from '../../orca/ui/StatusDot';
-import { GLASS_BLUR, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { StateMark, itemStatusSymbol, itemStatusTint } from '../../orca/ui/StatusDot';
+import { GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
-import { BotPageHeader, BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
+import { BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
 import { BotChatsSection } from './BotChatsSection';
+import { BotItemDetailPage } from './BotItemDetailPage';
+import { FilesPage } from '../FilesPage';
 
 const PAGE_IDENTITY: string = 'identity';
 const PAGE_PERMISSIONS: string = 'permissions';
@@ -37,78 +44,71 @@ const PAGE_WEBHOOKS: string = 'webhooks';
 const PAGE_GROUPS: string = 'groups';
 const PAGE_SHARE: string = 'share';
 
-function runStateLabel(status: string, paused: boolean): string {
-  if (paused) {
-    return '已暂停';
-  }
-  if (status === 'working') {
-    return '工作中';
-  }
-  if (status === 'waiting' || status === 'active') {
-    return '空闲';
-  }
-  if (status === 'permission' || status === 'blocked') {
-    return '需要你批准';
-  }
-  if (status === 'done') {
-    return '已完成';
-  }
-  return '空闲';
-}
+const TAB_ITEMS: string = 'items';
+const TAB_CHATS: string = 'chats';
+const TAB_FILES: string = 'files';
+const GROUP_ROWS_LIMIT: number = 5;
 
 @ComponentV2
 export struct BotDetailPage {
   @Param bot: BotRow = new BotRow();
   @Param service: ConnectionService = new ConnectionService();
-  /** Empty for the paired desktop; `runtime:…` for a relayed server. */
   @Param hostId: string = '';
-  /** Every workspace row, so its own computer's ones can be listed. */
   @Param rows: WorkspaceRow[] = [];
+  @Param demoMode: boolean = false;
   @Event onBack: () => void = (): void => {};
   @Event onOpenWorkspace: (row: WorkspaceRow) => void = (row: WorkspaceRow): void => {};
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
-  /** One of identity | permissions | who-can-ask | connectors | tools | computer | agent. */
   @Event onOpenPage: (page: string) => void = (page: string): void => {};
+  @Event onOpenAutomations: () => void = (): void => {};
+  @Event onOpenFile: (relativePath: string, fileName: string) => void =
+    (relativePath: string, fileName: string): void => {};
 
   @Local config: BotConfig | undefined = undefined;
   @Local loading: boolean = true;
   @Local errorText: string = '';
+  @Local itemsError: string = '';
+  @Local page: BotItemsPageInfo | undefined = undefined;
+  @Local expanded: string[] = [];
+  @Local showAllGroups: string[] = [];
+  @Local automations: AutomationRow[] = [];
+  @Local panelTab: string = TAB_ITEMS;
+  @Local onlyNeedsYou: boolean = false;
+  @Local settingsOpen: boolean = false;
+  @Local detail: BotItemInfo | undefined = undefined;
   @Local openingChat: boolean = false;
-  /** Active switch and Delete, the two writes this hub does itself. */
   @Local savingPaused: boolean = false;
   @Local deleting: boolean = false;
-  /** Second level: every settings entry lives here, not on the bot's home screen. */
-  @Local settingsOpen: boolean = false;
-  /** The bot's Needs you items, shown on the home screen; the full inbox is one tap away. */
-  @Local items: BotItemInfo[] = [];
-  @Local itemsLoading: boolean = false;
-  @Local itemsError: string = '';
   @Local insets: WindowInsets = windowInsets();
   @Local pressedKey: string = '';
+  private markedOpened: boolean = false;
 
   aboutToAppear(): void {
+    if (this.demoMode) {
+      this.page = buildDemoBotItems(this.bot.id, Date.now());
+      this.initializeGroups();
+      this.automations = this.demoAutomations();
+      this.loading = false;
+      return;
+    }
     this.load();
-    this.loadItems();
+  }
+
+  private demoAutomations(): AutomationRow[] {
+    const names: string[] = ['每日站会摘要', 'PR 检查提醒'];
+    const out: AutomationRow[] = [];
+    for (let i = 0; i < names.length; i++) {
+      const row = new AutomationRow();
+      row.key = 'demo-auto-' + i;
+      row.name = names[i];
+      row.enabled = true;
+      out.push(row);
+    }
+    return out;
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
-  }
-
-  private headerTitle(): string {
-    if (this.settingsOpen) {
-      return '设置';
-    }
-    return this.bot.name.length > 0 ? this.bot.name : '机器人';
-  }
-
-  /** The header's back arrow leaves settings first, then the page. */
-  private goBack(): void {
-    if (this.settingsOpen) {
-      this.settingsOpen = false;
-      return;
-    }
-    this.onBack();
   }
 
   private async load(): Promise<void> {
@@ -128,35 +128,85 @@ export struct BotDetailPage {
     } catch (err) {
       this.errorText = '读取机器人失败：' + hostErrorText(err);
     }
+    await this.loadItems();
+    await this.loadAutomations();
     this.loading = false;
   }
 
-  /** The bot's Needs you items for the home screen; a failed read leaves the section quiet. */
+  private staleDays(): number | null {
+    if (this.config === undefined) {
+      return 5;
+    }
+    if (this.config.itemsStale === 'never') {
+      return null;
+    }
+    return this.config.itemsStale.length > 0 ? Number(this.config.itemsStale) : 5;
+  }
+
   private async loadItems(): Promise<void> {
-    if (!this.service.isConnected()) {
-      this.itemsLoading = false;
+    if (this.demoMode) {
+      this.page = buildDemoBotItems(this.bot.id, Date.now());
+      this.initializeGroups();
       return;
     }
-    this.itemsLoading = true;
+    if (!this.service.isConnected()) {
+      this.itemsError = '连接已断开';
+      return;
+    }
+    this.itemsError = '';
     try {
       const options = new BotItemsOptions();
+      options.staleDays = this.staleDays();
       options.now = Date.now();
       const page = await readBotItems(this.service, this.hostId, this.bot.id, options);
-      const list: BotItemInfo[] = [];
+      this.page = page;
+      this.initializeGroups();
+      if (!this.markedOpened && page.seenEventId.length > 0) {
+        this.markedOpened = true;
+        markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId).catch((): void => {});
+      }
+    } catch (err) {
+      this.itemsError = '无法加载事项：' + hostErrorText(err);
+    }
+  }
+
+  private async loadAutomations(): Promise<void> {
+    if (this.demoMode || !this.service.isConnected()) {
+      return;
+    }
+    try {
+      const view = await readBotActivity(this.service, this.hostId, this.bot.id);
+      this.automations = view.automations;
+    } catch (err) {
+      // Activity/automations are a secondary block; keep the items panel usable.
+    }
+  }
+
+  private initializeGroups(): void {
+    const open: string[] = [];
+    const page = this.page;
+    if (page !== undefined) {
       for (let i = 0; i < page.groups.length; i++) {
-        if (page.groups[i].id !== GROUP_NEEDS_YOU) {
-          continue;
-        }
-        for (let k = 0; k < page.groups[i].items.length; k++) {
-          list.push(page.groups[i].items[k]);
+        const group = page.groups[i];
+        if (group.items.length > 0 && !itemGroupFoldedByDefault(group.id) && !group.collapsed) {
+          open.push(group.id);
         }
       }
-      this.items = list;
-      this.itemsError = '';
-    } catch (err) {
-      this.itemsError = '读取待办失败：' + hostErrorText(err);
     }
-    this.itemsLoading = false;
+    this.expanded = open;
+  }
+
+  private goBack(): void {
+    if (this.detail !== undefined) {
+      this.detail = undefined;
+      this.loadItems();
+      return;
+    }
+    if (this.settingsOpen) {
+      this.settingsOpen = false;
+      return;
+    }
+    this.onBack();
   }
 
   private agentText(): string {
@@ -164,16 +214,6 @@ export struct BotDetailPage {
     return agentLabel(agent);
   }
 
-  /**
-   * The bot's Home Chat, exactly as the desktop opens it: ask the host to open (or create)
-   * the chat, then hand the returned session to the shared chat page. The workspace selector
-   * is the bot's folder, so the tab strip and the composer land in its own Home.
-   */
-  private async openChat(): Promise<void> {
-    await this.openChatWith('');
-  }
-
-  /** Opens its Home Chat; `draft` lands in the box (an Up-next suggestion's ask). */
   private async openChatWith(draft: string): Promise<void> {
     if (this.openingChat || !this.service.isConnected()) {
       return;
@@ -185,8 +225,7 @@ export struct BotDetailPage {
       if (sessionId.length === 0) {
         this.errorText = '电脑没有返回它的聊天，可能需要更新服务端';
       } else {
-        const folderId = this.config !== undefined ? this.config.folderWorkspaceId
-          : this.bot.folderWorkspaceId;
+        const folderId = this.folderId();
         const agent = new AgentSession();
         agent.agent = this.config !== undefined ? this.config.agent : this.bot.agent;
         agent.agentType = agent.agent;
@@ -208,6 +247,22 @@ export struct BotDetailPage {
     this.openingChat = false;
   }
 
+  private openDemoChat(): void {
+    const agent = new AgentSession();
+    agent.agent = this.bot.agent;
+    agent.agentType = this.bot.agent;
+    agent.sessionId = this.bot.chatSessionId;
+    agent.conversationName = this.bot.name;
+    agent.title = this.bot.name;
+    agent.state = this.bot.status.length > 0 ? this.bot.status : 'working';
+    agent.structured = true;
+    agent.lastAssistantMessage = this.bot.preview;
+    const ref = new SessionRef();
+    ref.workspaceName = this.bot.name;
+    ref.hostId = this.bot.hostId;
+    ref.agent = agent;
+    this.onOpenSession(ref);
+  }
 
   private permissionText(): string {
     if (this.config === undefined || this.config.permissionMode.length === 0) {
@@ -254,7 +309,6 @@ export struct BotDetailPage {
     return this.bot.hostLabel.length > 0 ? this.bot.hostLabel : '这台电脑';
   }
 
-  /** One line for the Notifications row: how many of the three are on. */
   private notificationsText(): string {
     if (this.config === undefined) {
       return this.loading ? '读取中…' : '需要更新服务端';
@@ -270,7 +324,6 @@ export struct BotDetailPage {
     return '开着 ' + on + ' 类提醒';
   }
 
-  /** Only its own computer's rows: same-named bots on another server are different bots. */
   private hostRows(): WorkspaceRow[] {
     const out: WorkspaceRow[] = [];
     for (let i = 0; i < this.rows.length; i++) {
@@ -285,23 +338,19 @@ export struct BotDetailPage {
     return botWorkspaces(this.hostRows(), this.bot);
   }
 
-  /** The bot's own folder, which every one of its chats opens in. */
   private folderId(): string {
     return this.config !== undefined ? this.config.folderWorkspaceId : this.bot.folderWorkspaceId;
   }
 
-  /** Subtitle is computed inside the builder: ArkUI never re-runs it for a changed String param. */
   private subtitleOf(page: string, title: string): string {
     if (page === PAGE_ITEMS) {
-      return this.bot.needsYou > 0 ? this.bot.needsYou + ' 件待你处理' : '没有待你处理的事';
+      return this.bot.needsYou > 0 ? this.bot.needsYou + ' 件事需要你' : '没有需要你的事';
     }
     if (page === PAGE_LOOK_AROUND) {
       if (this.config === undefined) {
         return this.loading ? '读取中…' : '需要更新服务端';
       }
-      return this.config.lookAroundOn
-        ? lookAroundEveryLabel(this.config.lookAroundEvery)
-        : '已关闭';
+      return this.config.lookAroundOn ? lookAroundEveryLabel(this.config.lookAroundEvery) : '已关闭';
     }
     if (page === PAGE_TIDY_UP) {
       if (this.config === undefined) {
@@ -361,6 +410,675 @@ export struct BotDetailPage {
     return this.agentText() + ' · ' + this.modelText();
   }
 
+  private needsYouCount(): number {
+    const page = this.page;
+    if (page !== undefined) {
+      return page.needsYou;
+    }
+    return this.bot.needsYou;
+  }
+
+  private visibleGroups(): BotItemGroupInfo[] {
+    const out: BotItemGroupInfo[] = [];
+    const page = this.page;
+    if (page === undefined) {
+      return out;
+    }
+    for (let i = 0; i < page.groups.length; i++) {
+      const group = page.groups[i];
+      if (group.items.length === 0) {
+        continue;
+      }
+      if (this.onlyNeedsYou && group.id !== 'needs_you') {
+        continue;
+      }
+      out.push(group);
+    }
+    return out;
+  }
+
+  private groupOpen(group: BotItemGroupInfo): boolean {
+    return this.expanded.indexOf(group.id) >= 0;
+  }
+
+  private toggleGroup(group: BotItemGroupInfo): void {
+    const next: string[] = [];
+    let found = false;
+    for (let i = 0; i < this.expanded.length; i++) {
+      if (this.expanded[i] === group.id) {
+        found = true;
+      } else {
+        next.push(this.expanded[i]);
+      }
+    }
+    if (!found) {
+      next.push(group.id);
+    }
+    this.expanded = next;
+  }
+
+  private showAll(group: BotItemGroupInfo): boolean {
+    return this.showAllGroups.indexOf(group.id) >= 0;
+  }
+
+  private revealAll(group: BotItemGroupInfo): void {
+    if (this.showAll(group)) {
+      return;
+    }
+    const next: string[] = [];
+    for (let i = 0; i < this.showAllGroups.length; i++) {
+      next.push(this.showAllGroups[i]);
+    }
+    next.push(group.id);
+    this.showAllGroups = next;
+  }
+
+  private groupItems(group: BotItemGroupInfo): BotItemInfo[] {
+    return this.showAll(group) ? group.items : group.items.slice(0, GROUP_ROWS_LIMIT);
+  }
+
+  private freshClosedCount(group: BotItemGroupInfo): number {
+    if (group.id !== 'closed') {
+      return 0;
+    }
+    const page = this.page;
+    if (page === undefined) {
+      return 0;
+    }
+    let fresh = 0;
+    for (let i = 0; i < group.items.length; i++) {
+      if (isItemUnseen(group.items[i], page.seenEventId)) {
+        fresh++;
+      }
+    }
+    return fresh;
+  }
+
+  private itemUnread(item: BotItemInfo): boolean {
+    const page = this.page;
+    return page !== undefined && isItemUnseen(item, page.seenEventId);
+  }
+
+  private itemSubtitle(group: BotItemGroupInfo, item: BotItemInfo): string {
+    if (group.id === 'needs_you') {
+      if (item.questionGist.length > 0) {
+        return item.questionGist;
+      }
+      return item.questionText;
+    }
+    if (group.id === 'waiting') {
+      return item.waitText;
+    }
+    if (group.id === 'snoozed' && item.snoozedUntil > 0) {
+      return '暂缓到 ' + relativeTime(item.snoozedUntil);
+    }
+    return '';
+  }
+
+  private isGreyGroup(groupId: string): boolean {
+    return groupId === 'stale' || groupId === 'snoozed';
+  }
+
+  private async setPaused(paused: boolean): Promise<void> {
+    if (this.savingPaused) {
+      return;
+    }
+    this.savingPaused = true;
+    this.errorText = '';
+    try {
+      this.config = await savePaused(this.service, this.hostId, this.bot.id, paused);
+      promptAction.showToast({ message: paused ? '已暂停：它不再回答消息' : '已启用' });
+    } catch (err) {
+      this.errorText = '保存失败：' + hostErrorText(err);
+    }
+    this.savingPaused = false;
+  }
+
+  private async removeBot(): Promise<void> {
+    if (this.deleting) {
+      return;
+    }
+    this.deleting = true;
+    this.errorText = '';
+    try {
+      await deleteBot(this.service, this.hostId, this.bot.id);
+      promptAction.showToast({ message: '已删除「' + this.bot.name + '」' });
+      this.onBack();
+    } catch (err) {
+      this.errorText = '删除失败：' + hostErrorText(err);
+    }
+    this.deleting = false;
+  }
+
+  private async toggleAutomation(row: AutomationRow, enabled: boolean): Promise<void> {
+    if (this.demoMode) {
+      return;
+    }
+    try {
+      await setAutomationEnabled(this.service, this.hostId, row.key, enabled);
+      await this.loadAutomations();
+    } catch (err) {
+      promptAction.showToast({ message: '切换自动化失败：' + hostErrorText(err) });
+    }
+  }
+
+  @Builder
+  headerButton(icon: Resource, tint: ResourceColor, label: string, onTap: () => void) {
+    Stack() {
+      SymbolGlyph(icon)
+        .fontSize(21)
+        .fontColor([tint])
+    }
+    .width(42)
+    .height(42)
+    .borderRadius(21)
+    .alignContent(Alignment.Center)
+    .accessibilityText(label)
+    .onClick((): void => { onTap(); })
+  }
+
+  @Builder
+  panelHeader() {
+    Row({ space: 2 }) {
+      this.headerButton($r('sys.symbol.chevron_left'), $r('app.color.ink'), '返回',
+        (): void => { this.goBack(); })
+      Column({ space: 1 }) {
+        Text(this.settingsOpen ? '设置' : (this.bot.name.length > 0 ? this.bot.name : '机器人'))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.settingsOpen ? '身份、权限、连接器与开关' : (this.agentText() + ' · ' + this.hostText()))
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (!this.settingsOpen && this.panelTab === TAB_ITEMS) {
+        this.headerButton($r('sys.symbol.line_3_horizontal'),
+          this.onlyNeedsYou ? $r('app.color.accent_blue') : $r('app.color.ink_soft'), '只看需要你',
+          (): void => { this.onlyNeedsYou = !this.onlyNeedsYou; })
+      }
+      if (!this.settingsOpen) {
+        this.headerButton($r('sys.symbol.gearshape'), $r('app.color.ink_soft'), '设置',
+          (): void => { this.settingsOpen = true; })
+      }
+    }
+    .width('100%')
+    .padding({ left: 6, right: 6, top: this.topInset() + 4, bottom: 4 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  segmentedControl() {
+    Column() {
+      Row({ space: 0 }) {
+        this.segmentButton(TAB_ITEMS, '事项' + (this.needsYouCount() > 0 ? ' ' + this.needsYouCount() : ''))
+        this.segmentButton(TAB_CHATS, '聊天')
+        this.segmentButton(TAB_FILES, '文件')
+      }
+      .width('100%')
+      .height(36)
+      .padding(2)
+      .backgroundColor($r('app.color.subtle'))
+      .borderRadius(11)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 8 })
+  }
+
+  @Builder
+  segmentButton(tab: string, label: string) {
+    Row() {
+      Text(label)
+        .fontSize(13.5)
+        .fontWeight(this.panelTab === tab ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.panelTab === tab ? $r('app.color.ink') : $r('app.color.muted'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1)
+    .height(32)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(9)
+    .backgroundColor(this.panelTab === tab ? $r('app.color.raised') : Color.Transparent)
+    .onClick((): void => {
+      if (this.panelTab === tab) {
+        return;
+      }
+      this.panelTab = tab;
+      if (tab === TAB_ITEMS && !this.demoMode) {
+        this.loadItems();
+      }
+    })
+  }
+
+  @Builder
+  itemRow(group: BotItemGroupInfo, item: BotItemInfo) {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph(itemStatusSymbol(item.status))
+          .fontSize(18)
+          .fontColor([this.isGreyGroup(group.id) ? $r('app.color.muted') : itemStatusTint(item.status)])
+      }
+      .width(24)
+      .height(24)
+      .alignContent(Alignment.Top)
+
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text('#')
+            .fontSize(14)
+            .fontColor($r('app.color.faint'))
+          Text(item.title.length > 0 ? item.title : item.description)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.itemUnread(item)) {
+            Circle()
+              .width(6)
+              .height(6)
+              .fill($r('app.color.ink'))
+          }
+          Text(relativeTime(item.lastActivityAt))
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.itemSubtitle(group, item).length > 0) {
+          Text(this.itemSubtitle(group, item))
+            .fontSize(13)
+            .lineHeight(18)
+            .fontColor(group.id === 'needs_you' ? $r('app.color.notice_warning')
+              : $r('app.color.muted'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 54 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .onClick((): void => { this.detail = item; })
+  }
+
+  @Builder
+  groupSection(group: BotItemGroupInfo) {
+    Column({ space: 0 }) {
+      Row({ space: 6 }) {
+        Text(itemGroupTitle(group.id))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+        Text('' + group.items.length)
+          .fontSize(13)
+          .fontColor($r('app.color.muted'))
+        if (!this.groupOpen(group) && this.freshClosedCount(group) > 0) {
+          Circle()
+            .width(6)
+            .height(6)
+            .fill($r('app.color.notice_warning'))
+            .margin({ left: 4 })
+          Text('新增 ' + this.freshClosedCount(group) + ' 项')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.notice_warning'))
+        }
+        Blank()
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('app.color.faint')])
+          .rotate({ angle: this.groupOpen(group) ? 90 : 0 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 8 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => { this.toggleGroup(group); })
+
+      if (this.groupOpen(group)) {
+        Column() {
+          ForEach(this.groupItems(group), (item: BotItemInfo, index: number): void => {
+            if (index > 0) {
+              Divider()
+                .color($r('app.color.divider'))
+                .margin({ left: 52, right: 0 })
+            }
+            this.itemRow(group, item)
+          }, (item: BotItemInfo): string => 'i|' + item.uid + '|' + item.status + '|'
+            + item.lastActivityAt + '|' + this.itemUnread(item))
+          if (!this.showAll(group) && group.items.length > GROUP_ROWS_LIMIT) {
+            Text('再显示 ' + (group.items.length - GROUP_ROWS_LIMIT) + ' 项')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.accent_blue'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 12, bottom: 12 })
+              .onClick((): void => { this.revealAll(group); })
+          }
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.raised'))
+        .borderRadius(16)
+        .clip(true)
+        .border({ width: 1, color: $r('app.color.divider') })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  automationRow(row: AutomationRow) {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.clock'))
+          .fontSize(18)
+          .fontColor([$r('app.color.muted')])
+      }
+      .width(24)
+      .height(24)
+      .alignContent(Alignment.Center)
+      Column({ space: 2 }) {
+        Text(row.name.length > 0 ? row.name : '自动化')
+          .fontSize(15)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(row.failing ? '上次运行失败' : (row.needsSignIn ? '需要登录'
+          : (row.enabled ? '已启用' : '已暂停')))
+          .fontSize(13)
+          .lineHeight(18)
+          .fontColor(row.failing ? $r('app.color.danger') : $r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: row.enabled })
+        .enabled(!this.demoMode)
+        .onChange((value: boolean): void => { this.toggleAutomation(row, value); })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 58 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  newAutomationRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(18)
+          .fontColor([$r('app.color.accent_blue')])
+      }
+      .width(24)
+      .height(24)
+      .alignContent(Alignment.Center)
+      Text('新建自动化')
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.accent_blue'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 54 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => { this.onOpenAutomations(); })
+  }
+
+  @Builder
+  itemsTab() {
+    Scroll() {
+      Column({ space: 0 }) {
+        if (this.errorText.length > 0) {
+          Text(this.errorText)
+            .fontSize(12)
+            .fontColor($r('app.color.error_text'))
+            .width('100%')
+            .padding(12)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.error_surface'))
+            .margin({ left: 16, right: 16, bottom: 8 })
+        }
+        if (this.itemsError.length > 0) {
+          Column({ space: 8 }) {
+            Text('无法加载事项')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.ink'))
+            Text(this.itemsError)
+              .fontSize(13)
+              .fontColor($r('app.color.muted'))
+              .textAlign(TextAlign.Center)
+            Button('重试')
+              .height(34)
+              .fontSize(13)
+              .fontColor($r('app.color.accent_blue'))
+              .backgroundColor($r('app.color.subtle'))
+              .borderRadius(17)
+              .onClick((): void => { this.loadItems(); })
+          }
+          .width('100%')
+          .padding({ left: 24, right: 24, top: 32, bottom: 24 })
+          .alignItems(HorizontalAlign.Center)
+        } else if (this.loading && this.page === undefined) {
+          Row({ space: 8 }) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color($r('app.color.muted'))
+            Text('正在加载事项…')
+              .fontSize(13)
+              .fontColor($r('app.color.muted'))
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding({ top: 40, bottom: 40 })
+        } else if (this.visibleGroups().length === 0) {
+          Column({ space: 8 }) {
+            Text(this.onlyNeedsYou ? '暂无事项需要你' : '还没有事项')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.ink'))
+            if (!this.onlyNeedsYou) {
+              Text('当 ' + (this.bot.name.length > 0 ? this.bot.name : '机器人')
+                + ' 为你接手任务时，会在这里显示它正在做什么，以及需要你做什么')
+                .fontSize(13)
+                .lineHeight(19)
+                .fontColor($r('app.color.muted'))
+                .textAlign(TextAlign.Center)
+            }
+          }
+          .width('100%')
+          .padding({ left: 32, right: 32, top: 40, bottom: 24 })
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Column({ space: 0 }) {
+            ForEach(this.visibleGroups(), (group: BotItemGroupInfo): void => {
+              this.groupSection(group)
+            }, (group: BotItemGroupInfo): string => 'g|' + group.id + '|' + group.items.length + '|'
+              + this.groupOpen(group) + '|' + this.showAll(group) + '|' + this.freshClosedCount(group))
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+        }
+
+        if (this.panelTab === TAB_ITEMS && !this.onlyNeedsYou) {
+          Row({ space: 6 }) {
+            Text('自动化')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.ink'))
+            if (this.automations.length > 0) {
+              Text('' + this.automations.length)
+                .fontSize(13)
+                .fontColor($r('app.color.muted'))
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 18, bottom: 8 })
+
+          Column() {
+            ForEach(this.automations, (row: AutomationRow, index: number): void => {
+              if (index > 0) {
+                Divider().color($r('app.color.divider')).margin({ left: 52 })
+              }
+              this.automationRow(row)
+            }, (row: AutomationRow): string => 'a|' + row.key + '|' + row.name + '|' + row.enabled
+              + '|' + row.failing + '|' + row.needsSignIn)
+            if (this.automations.length > 0) {
+              Divider().color($r('app.color.divider')).margin({ left: 52 })
+            }
+            this.newAutomationRow()
+          }
+          .width('100%')
+          .backgroundColor($r('app.color.raised'))
+          .borderRadius(16)
+          .clip(true)
+          .border({ width: 1, color: $r('app.color.divider') })
+          .margin({ left: 16, right: 16 })
+        }
+        Blank().height(32)
+      }
+      .width('100%')
+      .padding({ bottom: 32 })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .layoutWeight(1)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  @Builder
+  chatsTab() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.demoMode) {
+          Row({ space: 12 }) {
+            BotAvatar({ bot: this.bot, diameter: 32, surface: $r('app.color.raised') })
+            Column({ space: 2 }) {
+              Text('和 ' + (this.bot.name.length > 0 ? this.bot.name : '机器人') + ' 的示例聊天')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.ink'))
+              Text('演示模式不连接真实电脑，打开后只在本机显示虚构消息')
+                .fontSize(13)
+                .fontColor($r('app.color.muted'))
+                .maxLines(2)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(15)
+              .fontColor([$r('app.color.faint')])
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor($r('app.color.raised'))
+          .borderRadius(16)
+          .border({ width: 1, color: $r('app.color.divider') })
+          .onClick((): void => { this.openDemoChat(); })
+        } else {
+          BotChatsSection({
+            bot: this.bot,
+            service: this.service,
+            hostId: this.hostId,
+            folderWorkspaceId: this.folderId(),
+            agent: this.config !== undefined ? this.config.agent : this.bot.agent,
+            onOpenSession: (ref: SessionRef): void => { this.onOpenSession(ref); }
+          })
+        }
+        Blank().height(24)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 4, bottom: 32 })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .layoutWeight(1)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  @Builder
+  filesTab() {
+    Column() {
+      if (this.demoMode) {
+        Column({ space: 8 }) {
+          Text('文件')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+          Text('演示模式不连接真实电脑，文件浏览为示例占位')
+            .fontSize(13)
+            .fontColor($r('app.color.muted'))
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .padding({ left: 32, right: 32, top: 48, bottom: 24 })
+        .alignItems(HorizontalAlign.Center)
+      } else if (this.folderId().length === 0) {
+        Column({ space: 8 }) {
+          Text('文件')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink'))
+          Text('这个机器人还没有文件夹工作区')
+            .fontSize(13)
+            .fontColor($r('app.color.muted'))
+        }
+        .width('100%')
+        .padding({ left: 32, right: 32, top: 48, bottom: 24 })
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        FilesPage({
+          worktreeId: this.folderId(),
+          workspaceName: this.bot.name,
+          executionHost: this.hostId,
+          service: this.service,
+          embedded: true,
+          onOpenFile: (relativePath: string, fileName: string): void => {
+            this.onOpenFile(relativePath, fileName);
+          }
+        })
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  panelScreen() {
+    Column({ space: 0 }) {
+      this.panelHeader()
+      this.segmentedControl()
+      if (this.panelTab === TAB_ITEMS) {
+        this.itemsTab()
+      } else if (this.panelTab === TAB_CHATS) {
+        this.chatsTab()
+      } else {
+        this.filesTab()
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   @Builder
   entry(icon: string, title: string, page: string) {
     Row({ space: 12 }) {
@@ -405,37 +1123,6 @@ export struct BotDetailPage {
     .onClick((): void => { this.onOpenPage(page); })
   }
 
-  private async setPaused(paused: boolean): Promise<void> {
-    if (this.savingPaused) {
-      return;
-    }
-    this.savingPaused = true;
-    this.errorText = '';
-    try {
-      this.config = await savePaused(this.service, this.hostId, this.bot.id, paused);
-      promptAction.showToast({ message: paused ? '已暂停：它不再回答消息' : '已启用' });
-    } catch (err) {
-      this.errorText = '保存失败：' + hostErrorText(err);
-    }
-    this.savingPaused = false;
-  }
-
-  private async removeBot(): Promise<void> {
-    if (this.deleting) {
-      return;
-    }
-    this.deleting = true;
-    this.errorText = '';
-    try {
-      await deleteBot(this.service, this.hostId, this.bot.id);
-      promptAction.showToast({ message: '已删除「' + this.bot.name + '」' });
-      this.onBack();
-    } catch (err) {
-      this.errorText = '删除失败：' + hostErrorText(err);
-    }
-    this.deleting = false;
-  }
-
   @Builder
   activeAndDanger() {
     Column({ space: 0 }) {
@@ -475,19 +1162,18 @@ export struct BotDetailPage {
     }
     .width('100%')
     .borderRadius(BOT_CARD_RADIUS)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
+    .backgroundColor($r('app.color.raised'))
+    .border({ width: 1, color: $r('app.color.divider') })
     .clip(true)
   }
 
-  /** The desktop's own words: the folder, soul and memory stay. */
   private confirmDelete(): void {
     if (this.deleting) {
       return;
     }
     const folder = this.bot.folder.length > 0 ? this.bot.folder : '原处';
-    AlertDialog.show({      title: '删除「' + this.bot.name + '」？',
+    AlertDialog.show({
+      title: '删除「' + this.bot.name + '」？',
       message: '它的文件夹留在 ' + folder + '，灵魂和记忆都还在。',
       autoCancel: true,
       primaryButton: {
@@ -550,8 +1236,6 @@ export struct BotDetailPage {
     .width('100%')
     .constraintSize({ minHeight: 52 })
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-    .scale({ x: this.pressedKey === 'w' + row.id ? PRESS_SCALE : 1, y: this.pressedKey === 'w' + row.id ? PRESS_SCALE : 1 })
-    .animation({ curve: SPRING_SOFT })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
         this.pressedKey = 'w' + row.id;
@@ -562,283 +1246,6 @@ export struct BotDetailPage {
     .onClick((): void => { this.onOpenWorkspace(row); })
   }
 
-  /** Face, name, run state, computer: the bot's identity, not a settings row. */
-  @Builder
-  heroCard() {
-    Row({ space: 14 }) {
-      BotAvatar({ bot: this.bot, diameter: 64, surface: $r('app.color.canvas'), showStatus: true })
-      Column({ space: 4 }) {
-        Text(this.bot.name.length > 0 ? this.bot.name : '未命名机器人')
-          .fontSize(19)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.bot.specialty.length > 0 ? this.bot.specialty
-          : (this.bot.paused ? '已暂停' : '没有写 SOUL 简介'))
-          .fontSize(12)
-          .fontColor($r('app.color.muted'))
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row({ space: 6 }) {
-          StateMark({ state: this.bot.paused ? 'inactive' : this.bot.status, diameter: 8 })
-          Text(runStateLabel(this.bot.status, this.bot.paused) + ' · ' + this.agentText())
-            .fontSize(11)
-            .fontColor($r('app.color.muted'))
-        }
-        Text('在 ' + this.hostText())
-          .fontSize(11)
-          .fontColor($r('app.color.faint'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding(16)
-    .borderRadius(BOT_CARD_RADIUS)
-    .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
-    .systemMaterial(glassThin())
-    .border({ width: 1, color: $r('app.color.card_border') })
-    .shadow({ radius: 22, color: $r('app.color.shadow'), offsetY: 9 })
-  }
-
-  @Builder
-  chatEntry() {
-    Row({ space: 12 }) {
-      Stack() {
-        Text('💬')
-          .fontSize(17)
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(11)
-      .backgroundColor(BOT_ROW_ICON_BG)
-
-      Column({ space: 2 }) {
-        Text('和它聊天')
-          .fontSize(15)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-        Text(this.bot.paused ? '已暂停：它不会回答，先在设置里「活跃」打开'
-          : '它的主页对话，直接说事')
-          .fontSize(12)
-          .fontColor($r('app.color.muted'))
-          .maxLines(2)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      if (this.openingChat) {
-        LoadingProgress()
-          .width(22)
-          .height(22)
-          .color($r('app.color.muted'))
-      } else {
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(14)
-          .fontColor([$r('app.color.faint')])
-      }
-    }
-    .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .scale({
-      x: this.pressedKey === 'chat' ? PRESS_SCALE : 1,
-      y: this.pressedKey === 'chat' ? PRESS_SCALE : 1
-    })
-    .animation({ curve: SPRING_SOFT })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) {
-        this.pressedKey = 'chat';
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedKey = '';
-      }
-    })
-    .onClick((): void => { this.openChat(); })
-    .borderRadius(BOT_CARD_RADIUS)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
-  }
-
-  /** Its Needs you items, the first screen's second block; the inbox page keeps the rest. */
-  @Builder
-  needsYouCard() {
-    Column({ space: 0 }) {
-      Row({ space: 8 }) {
-        Text('📥')
-          .fontSize(15)
-        Text('待你处理')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.muted'))
-          .layoutWeight(1)
-        if (this.itemsLoading) {
-          LoadingProgress()
-            .width(14)
-            .height(14)
-            .color($r('app.color.muted'))
-        } else {
-          Text('' + this.items.length)
-            .fontSize(11)
-            .fontColor($r('app.color.faint'))
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 6 })
-
-      if (this.itemsError.length > 0) {
-        Text(this.itemsError)
-          .fontSize(11)
-          .fontColor($r('app.color.error_text'))
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 10 })
-      } else if (!this.itemsLoading && this.items.length === 0) {
-        Text('没有待你处理的事')
-          .fontSize(12)
-          .fontColor($r('app.color.faint'))
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 12 })
-      } else {
-        ForEach(this.items.slice(0, 3), (item: BotItemInfo): void => {
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text(item.title.length > 0 ? item.title : item.description)
-                .fontSize(14)
-                .fontColor($r('app.color.ink'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(statusLabel(item.status)
-                + (item.lastActivityAt > 0 ? ' · ' + relativeTime(item.lastActivityAt) : ''))
-                .fontSize(11)
-                .fontColor($r('app.color.muted'))
-                .maxLines(1)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(13)
-              .fontColor([$r('app.color.faint')])
-          }
-          .width('100%')
-          .constraintSize({ minHeight: 52 })
-          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-          .onClick((): void => { this.onOpenPage(PAGE_ITEMS); })
-        }, (item: BotItemInfo): string => item.uid)
-
-        Row() {
-          Text(this.items.length > 3 ? '查看全部 ' + this.items.length + ' 项' : '打开待办')
-            .fontSize(12)
-            .fontColor($r('app.color.primary_action'))
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 4, bottom: 10 })
-        .onClick((): void => { this.onOpenPage(PAGE_ITEMS); })
-      }
-    }
-    .width('100%')
-    .borderRadius(BOT_CARD_RADIUS)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
-    .clip(true)
-  }
-
-  /** The only door to the settings second level. */
-  @Builder
-  moreSettingsRow() {
-    Row({ space: 12 }) {
-      Stack() {
-        Text('⚙️')
-          .fontSize(17)
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(11)
-      .backgroundColor(BOT_ROW_ICON_BG)
-
-      Column({ space: 2 }) {
-        Text('更多设置')
-          .fontSize(15)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
-        Text('身份、权限、连接器、记忆、通知…')
-          .fontSize(12)
-          .fontColor($r('app.color.muted'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(14)
-        .fontColor([$r('app.color.faint')])
-    }
-    .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .scale({
-      x: this.pressedKey === 'more' ? PRESS_SCALE : 1,
-      y: this.pressedKey === 'more' ? PRESS_SCALE : 1
-    })
-    .animation({ curve: SPRING_SOFT })
-    .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) {
-        this.pressedKey = 'more';
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressedKey = '';
-      }
-    })
-    .onClick((): void => { this.settingsOpen = true; })
-    .borderRadius(BOT_CARD_RADIUS)
-    .backgroundBlurStyle(GLASS_BLUR)
-    .systemMaterial(glassSurface())
-    .border({ width: 1, color: $r('app.color.card_border') })
-  }
-
-  @Builder
-  homeScreen() {
-    Scroll() {
-      Column({ space: 12 }) {
-        this.heroCard()
-
-        if (this.errorText.length > 0) {
-          Text(this.errorText)
-            .fontSize(12)
-            .fontColor($r('app.color.error_text'))
-            .width('100%')
-            .padding(12)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.error_surface'))
-        }
-
-        this.chatEntry()
-        this.needsYouCard()
-
-        BotChatsSection({
-          bot: this.bot,
-          service: this.service,
-          hostId: this.hostId,
-          folderWorkspaceId: this.folderId(),
-          agent: this.config !== undefined ? this.config.agent : this.bot.agent,
-          onOpenSession: (ref: SessionRef): void => { this.onOpenSession(ref); }
-        })
-
-        this.moreSettingsRow()
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, bottom: 40 })
-    }
-    .align(Alignment.Top)
-    .width('100%')
-    .layoutWeight(1)
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
-  }
-
-  /** Second level: every settings row, the active switch, and the bot's workspaces. */
   @Builder
   settingsScreen() {
     Scroll() {
@@ -895,9 +1302,8 @@ export struct BotDetailPage {
         }
         .width('100%')
         .borderRadius(BOT_CARD_RADIUS)
-        .backgroundBlurStyle(GLASS_BLUR)
-        .systemMaterial(glassSurface())
-        .border({ width: 1, color: $r('app.color.card_border') })
+        .backgroundColor($r('app.color.raised'))
+        .border({ width: 1, color: $r('app.color.divider') })
         .clip(true)
 
         this.activeAndDanger()
@@ -912,14 +1318,13 @@ export struct BotDetailPage {
           .width('100%')
           .padding({ bottom: 10 })
           .borderRadius(BOT_CARD_RADIUS)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
+          .backgroundColor($r('app.color.raised'))
+          .border({ width: 1, color: $r('app.color.divider') })
           .clip(true)
         }
       }
       .width('100%')
-      .padding({ left: 12, right: 12, bottom: 40 })
+      .padding({ left: 16, right: 16, bottom: 40 })
     }
     .align(Alignment.Top)
     .width('100%')
@@ -929,17 +1334,37 @@ export struct BotDetailPage {
   }
 
   build() {
-    Column({ space: 0 }) {
-      BotPageHeader({
-        title: this.headerTitle(),
-        topInset: this.topInset(),
-        onBack: (): void => { this.goBack(); }
-      })
+    Stack() {
+      Column({ space: 0 }) {
+        if (this.settingsOpen) {
+          this.panelHeader()
+          this.settingsScreen()
+        } else {
+          this.panelScreen()
+        }
+      }
+      .width('100%')
+      .height('100%')
 
-      if (this.settingsOpen) {
-        this.settingsScreen()
-      } else {
-        this.homeScreen()
+      if (this.detail !== undefined) {
+        Stack() {
+          BotItemDetailPage({
+            item: this.detail,
+            botName: this.bot.name,
+            service: this.service,
+            hostId: this.hostId,
+            demoMode: this.demoMode,
+            onChanged: (item: BotItemInfo, closed: boolean): void => {
+              this.loadItems();
+            },
+            onBack: (): void => {
+              this.detail = undefined;
+              this.loadItems();
+            }
+          })
+        }
+        .width('100%')
+        .height('100%')
       }
     }
     .width('100%')

@@ -8,6 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { UIContext } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ChatMessageView } from '../../orca/app/chatApi';
+import { ToolRunEntry, flattenLine as layoutLine, toolRunSentence } from '../../orca/app/androidLayout';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -26,57 +27,129 @@ export const ROW_GAP: number = 9;
 /** Synthetic role for a collapsed run of consecutive tool rows. */
 export const TOOL_GROUP_ROLE: string = 'tool-group';
 
-const CATEGORY_COMMAND: number = 0;
-const CATEGORY_FILE: number = 1;
-const CATEGORY_TOOL: number = 2;
-
-/** Bash/terminal → commands, Read/Write/Edit → files, everything else → tools. */
-function toolCategory(name: string): number {
-  const lower = name.toLowerCase();
-  if (lower.indexOf('bash') >= 0 || lower.indexOf('terminal') >= 0 || lower.indexOf('shell') >= 0
-    || lower.indexOf('exec') >= 0 || lower.indexOf('command') >= 0 || lower.indexOf('run') >= 0) {
-    return CATEGORY_COMMAND;
-  }
-  if (lower.indexOf('read') >= 0 || lower.indexOf('write') >= 0 || lower.indexOf('edit') >= 0
-    || lower.indexOf('file') >= 0) {
-    return CATEGORY_FILE;
-  }
-  return CATEGORY_TOOL;
-}
-
-/** One Chinese headline for a run: categories in first-use order, e.g. 已运行 5 条命令、已处理 2 个文件. */
+/** One Chinese headline for a run, Android ToolRun style: 已运行 3 条命令 · 16 秒. */
 function toolGroupLabel(members: ChatMessageView[]): string {
-  const counts: number[] = [0, 0, 0];
-  const order: number[] = [];
-  let calls = 0;
+  const entries: ToolRunEntry[] = [];
   for (let i = 0; i < members.length; i++) {
     const member = members[i];
     if (member.role !== 'tool-call') {
       continue;
     }
-    const category = toolCategory(member.toolName);
-    if (counts[category] === 0) {
-      order.push(category);
+    const entry = new ToolRunEntry();
+    entry.name = member.toolName;
+    entry.failed = member.toolFailed || member.hasExitCode && member.exitCode !== 0;
+    entries.push(entry);
+  }
+  if (entries.length === 0) {
+    return '已运行工具';
+  }
+  const sentence = toolRunSentence(entries, runLive(members), runDuration(members));
+  return sentence.length > 0 ? sentence : '已运行工具';
+}
+
+function copyTool(row: ChatMessageView): ChatMessageView {
+  const copy = new ChatMessageView();
+  copy.id = row.id;
+  copy.role = row.role;
+  copy.isTool = row.isTool;
+  copy.toolName = row.toolName;
+  copy.toolSummary = row.toolSummary;
+  copy.detail = row.detail;
+  copy.timeMs = row.timeMs;
+  copy.isDiff = row.isDiff;
+  copy.toolOutput = row.toolOutput;
+  copy.toolFailed = row.toolFailed;
+  copy.durationMs = row.durationMs;
+  copy.exitCode = row.exitCode;
+  copy.hasExitCode = row.hasExitCode;
+  copy.callId = row.callId;
+  return copy;
+}
+
+/** Pair a tool call with its immediately following result so the result never draws as a raw row. */
+function pairToolRows(rows: ChatMessageView[]): ChatMessageView[] {
+  const out: ChatMessageView[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (row.role === 'tool-call') {
+      const copy = copyTool(row);
+      if (i + 1 < rows.length && (rows[i + 1].role === 'tool-result' || rows[i + 1].role === 'tool-error')) {
+        const next = rows[i + 1];
+        const idsMatch = copy.callId.length === 0 || next.callId.length === 0 || copy.callId === next.callId;
+        if (idsMatch) {
+          if (copy.toolOutput.length === 0 && next.toolOutput.length > 0) {
+            copy.toolOutput = next.toolOutput;
+          } else if (copy.toolOutput.length === 0 && next.detail.length > 0) {
+            copy.toolOutput = next.detail;
+          }
+          if (next.role === 'tool-error') {
+            copy.toolFailed = true;
+          }
+          if (!copy.hasExitCode && next.hasExitCode) {
+            copy.hasExitCode = true;
+            copy.exitCode = next.exitCode;
+          }
+          if (copy.durationMs <= 0 && next.durationMs > 0) {
+            copy.durationMs = next.durationMs;
+          }
+          if (copy.durationMs <= 0 && next.timeMs > copy.timeMs && next.timeMs - copy.timeMs < 3600000) {
+            copy.durationMs = next.timeMs - copy.timeMs;
+          }
+          out.push(copy);
+          i += 2;
+          continue;
+        }
+      }
+      out.push(copy);
+      i++;
+      continue;
     }
-    counts[category]++;
-    calls++;
+    if (row.role === 'tool-result' || row.role === 'tool-error') {
+      out.push(copyTool(row));
+      i++;
+      continue;
+    }
+    out.push(row);
+    i++;
   }
-  if (calls === 0) {
-    return '已运行 ' + members.length + ' 条工具记录';
-  }
-  const parts: string[] = [];
-  for (let i = 0; i < order.length; i++) {
-    const category = order[i];
-    const count = counts[category];
-    if (category === CATEGORY_COMMAND) {
-      parts.push('已运行 ' + count + ' 条命令');
-    } else if (category === CATEGORY_FILE) {
-      parts.push('已处理 ' + count + ' 个文件');
-    } else {
-      parts.push('已调用 ' + count + ' 个工具');
+  return out;
+}
+
+function runDuration(members: ChatMessageView[]): number {
+  let total = 0;
+  let first = 0;
+  let last = 0;
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i];
+    if (member.durationMs > 0) {
+      total += member.durationMs;
+    }
+    if (member.timeMs > 0) {
+      if (first === 0 || member.timeMs < first) {
+        first = member.timeMs;
+      }
+      if (member.timeMs > last) {
+        last = member.timeMs;
+      }
     }
   }
-  return parts.join('、');
+  if (total > 0) {
+    return total;
+  }
+  if (first > 0 && last > first && last - first < 3600000) {
+    return last - first;
+  }
+  return 0;
+}
+
+function runLive(members: ChatMessageView[]): boolean {
+  for (let i = members.length - 1; i >= 0; i--) {
+    if (members[i].role === 'tool-call') {
+      return members[i].toolOutput.length === 0 && !members[i].toolFailed;
+    }
+  }
+  return false;
 }
 
 function copyReasoning(row: ChatMessageView, thinkMs: number): ChatMessageView {
@@ -108,7 +181,8 @@ function reasoningDuration(rows: ChatMessageView[], index: number): number {
  * Display transform: collapses runs of 2+ tool calls into one summary row and
  * stamps reasoning rows with a derived duration. Rows without either stay as-is.
  */
-export function prepareChatRows(rows: ChatMessageView[]): ChatMessageView[] {
+export function prepareChatRows(input: ChatMessageView[]): ChatMessageView[] {
+  const rows: ChatMessageView[] = pairToolRows(input);
   const out: ChatMessageView[] = [];
   let i = 0;
   while (i < rows.length) {

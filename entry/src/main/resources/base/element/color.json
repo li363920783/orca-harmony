@@ -203,6 +203,10 @@
     {
       "name": "diff_del",
       "value": "#FDEDED"
+    },
+    {
+      "name": "accent_blue",
+      "value": "#225BE3"
     }
   ]
 }

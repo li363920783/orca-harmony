@@ -303,10 +303,8 @@ export struct ChatPage {
   }
 
   private subtitle(): string {
-    const host = this.executionHost.length > 0 ? ' · 服务器' : '';
-    const project = this.project.length > 0 ? this.project + ' · ' : '';
-    return project + this.agentLabel() + ' · ' + (this.live ? '实时' : '快照') + ' · '
-      + stateLabel(this.session.state) + host;
+    const project = this.project.length > 0 ? ' · ' + this.project : '';
+    return this.agentLabel() + ' · ' + stateLabel(this.session.state) + project;
   }
 
   private headerDot(): string {
@@ -2588,12 +2586,12 @@ export struct ChatPage {
 
         Row({ space: 6 }) {
           // One attachment button for 拍照 / 相册 / 文件; @ and / open their panels from the text field.
-          SymbolGlyph($r('sys.symbol.paperclip'))
-              .fontSize(16)
-              .fontColor([this.imageBusy ? $r('app.color.faint') : $r('app.color.muted')])
-              .width(28)
-              .height(24)
-              .borderRadius(12)
+          SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(18)
+              .fontColor([this.imageBusy ? $r('app.color.faint') : $r('app.color.ink_soft')])
+              .width(36)
+              .height(36)
+              .borderRadius(18)
               .backgroundColor($r('app.color.subtle'))
               .scale({ x: this.pressedAction === 'attach' ? PRESS_SCALE : 1,
                 y: this.pressedAction === 'attach' ? PRESS_SCALE : 1 })
@@ -2638,6 +2636,19 @@ export struct ChatPage {
             // One button, two states: send while idle, stop while the agent is mid-turn.
             // 液态胶囊分离：两个字形常驻同一 Stack，靠透明度+缩放交接而不是整块换图标；
             // 轮廓圆角跟随状态在圆形/方胶囊之间弹性过渡，弹簧的回弹就是「表面张力」那一下。
+            if (this.input.trim().length === 0 && this.images.length === 0 && !this.showStop() && !this.sending) {
+              Stack() {
+                SymbolGlyph($r('sys.symbol.mic'))
+                  .fontSize(19)
+                  .fontColor([$r('app.color.ink_soft')])
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor($r('app.color.subtle'))
+              .alignContent(Alignment.Center)
+              .onClick((): void => { this.toast('语音输入暂不支持'); })
+            } else {
             Stack() {
               SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(20)
@@ -2679,14 +2690,14 @@ export struct ChatPage {
                 this.send();
               }
             })
+            }
           }
           .width('100%')
           .padding({ left: 10, right: 8, bottom: 7 })
           .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      // 不透明底会把外层的 blur + material 全盖住，输入条就退化成一块白板；留 70% 白让玻璃透出来。
-      .backgroundColor('#B3FFFFFF')
+      .backgroundColor($r('app.color.raised'))
       // 空态是细边横条；聚焦时弹性变圆，并换上半透明玻璃边。
       .borderRadius(this.composerFocused ? 24 : 20)
       .border({ width: 1, color: this.composerFocused

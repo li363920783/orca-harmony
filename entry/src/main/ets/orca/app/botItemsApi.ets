@@ -348,7 +348,7 @@ function parseEvent(source: EventSource): BotItemEventInfo {
 
 export function statusLabel(status: string): string {
   if (status === ITEM_STATUS_PLANNED) {
-    return '计划中';
+    return '已计划';
   }
   if (status === ITEM_STATUS_WORKING) {
     return '进行中';
@@ -357,7 +357,7 @@ export function statusLabel(status: string): string {
     return '等待中';
   }
   if (status === ITEM_STATUS_NEEDS_YOU) {
-    return '待你处理';
+    return '需要你';
   }
   if (status === ITEM_STATUS_DONE) {
     return '已完成';
@@ -445,10 +445,10 @@ export function groupOf(item: BotItemInfo, staleDays: number | null, now: number
 
 function groupTitle(id: string): string {
   if (id === GROUP_SNOOZED) {
-    return '已延后';
+    return '已暂缓';
   }
   if (id === GROUP_STALE) {
-    return '陈旧';
+    return '长期无活动';
   }
   if (id === GROUP_CLOSED) {
     return '已关闭';
@@ -457,7 +457,8 @@ function groupTitle(id: string): string {
 }
 
 function groupCollapsed(id: string): boolean {
-  return id === GROUP_SNOOZED || id === GROUP_STALE || id === GROUP_CLOSED;
+  const folded = id === GROUP_SNOOZED || id === GROUP_STALE || id === GROUP_CLOSED || id === 'planned';
+  return folded;
 }
 
 // ---- requests ----

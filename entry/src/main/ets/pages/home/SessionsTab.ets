@@ -3,6 +3,7 @@ import {
   AgentSession, isRecentSession, relativeTime, SessionRef, sessionFacts, WorkspaceRow, collectSessions
 } from '../../orca/app/WorkspaceModels';
 import { SESSION_PAGE_SIZE, hiddenOlderCount, visibleFlags } from '../../orca/app/sessionWindow';
+import { agentRowPreview } from '../../orca/app/androidLayout';
 import { StateMark } from '../../orca/ui/StatusDot';
 import { AgentMark } from '../../orca/ui/AgentMark';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
@@ -193,7 +194,7 @@ export struct SessionsTab {
       this.appendMore(out);
       return out;
     }
-    const sections: string[] = ['待你处理', '进行中', '已完成'];
+    const sections: string[] = ['需要你', '进行中', '已完成'];
     for (let s = 0; s < sections.length; s++) {
       const matched: SessionRef[] = [];
       for (let i = 0; i < list.length; i++) {
@@ -247,35 +248,34 @@ export struct SessionsTab {
 
   @Builder
   sectionHeader(entry: SessionEntry) {
-    Row() {
+    Row({ space: 6 }) {
       Text(entry.title)
-        .fontSize(12)
+        .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.muted'))
-        .layoutWeight(1)
+        .fontColor($r('app.color.ink'))
       Text('' + entry.count)
-        .fontSize(11)
-        .fontColor($r('app.color.faint'))
+        .fontSize(13)
+        .fontColor($r('app.color.muted'))
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 12, bottom: 6 })
+    .padding({ left: 16, right: 16, top: 14, bottom: 6 })
   }
 
   @Builder
   idleRow(entry: SessionEntry) {
     Row({ space: 8 }) {
-      Circle({ width: 7, height: 7 })
-        .fill($r('app.color.faint'))
       Text(entry.title)
         .fontSize(13)
+        .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.muted'))
         .layoutWeight(1)
-      Text(this.idleOpen ? '收起' : '展开')
-        .fontSize(11)
-        .fontColor($r('app.color.primary_action'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(12)
+        .fontColor([$r('app.color.faint')])
+        .rotate({ angle: this.idleOpen ? 90 : 0 })
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 10, bottom: 10 })
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .onClick((): void => {
       this.idleOpen = !this.idleOpen;
     })
@@ -286,7 +286,8 @@ export struct SessionsTab {
     Row() {
       Text(entry.title)
         .fontSize(13)
-        .fontColor($r('app.color.primary_action'))
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.accent_blue'))
     }
     .width('100%')
     .justifyContent(FlexAlign.Center)
@@ -298,23 +299,48 @@ export struct SessionsTab {
 
   @Builder
   sessionRow(ref: SessionRef) {
-    Row({ space: 11 }) {
-      StateMark({ state: ref.agent.state, diameter: 9 })
+    Row({ space: 12 }) {
+      Stack() {
+        StateMark({ state: ref.agent.state, diameter: 10 })
+      }
+      .width(24)
+      .height(24)
+      .alignContent(Alignment.Top)
+
       Column({ space: 2 }) {
-        Text(agentTitle(ref.agent))
-          .fontSize(15)
-          .fontWeight(isNeeds(ref.agent.state) ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor($r('app.color.ink'))
-          .maxLines(1)
+        Row({ space: 8 }) {
+          Text(agentTitle(ref.agent))
+            .fontSize(15)
+            .fontWeight(isNeeds(ref.agent.state) ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor($r('app.color.ink'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text(relativeTime(ref.agent.updatedAt))
+            .fontSize(12)
+            .fontColor($r('app.color.faint'))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text((isNeeds(ref.agent.state) ? '需要你 · ' : '')
+          + agentRowPreview(ref.agent.toolName, ref.agent.toolInput, ref.agent.lastAssistantMessage,
+            ref.agent.prompt))
+          .fontSize(13)
+          .lineHeight(18)
+          .fontColor(isNeeds(ref.agent.state) ? $r('app.color.notice_warning') : $r('app.color.muted'))
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row({ space: 5 }) {
+          .width('100%')
+
+        Row({ space: 6 }) {
           AgentMark({
             agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
             markSize: 13
           })
           Text(sessionFacts(ref, agentTitle(ref.agent)))
-            .fontSize(11)
-            .fontColor($r('app.color.faint'))
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -324,18 +350,11 @@ export struct SessionsTab {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      // 同一 id 出现在详情页头部：这一块「标题+副标题」从行位置连续长到头部。
-      .geometryTransition(ref.agent.paneKey.length > 0 ? 'chat-head-' + ref.agent.paneKey : '')
-      Text(relativeTime(ref.agent.updatedAt))
-        .fontSize(11)
-        .fontColor($r('app.color.faint'))
     }
     .width('100%')
-    .constraintSize({ minHeight: 58 })
-    .padding({ left: 14, right: 18, top: 8, bottom: 8 })
+    .constraintSize({ minHeight: 68 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
     .opacity(this.pressedKey === ref.agent.paneKey ? 0.7 : 1)
-    .scale({ x: this.pressedKey === ref.agent.paneKey ? PRESS_SCALE : 1, y: this.pressedKey === ref.agent.paneKey ? PRESS_SCALE : 1 })
-    .animation({ curve: SPRING_SOFT })
     .onClick((): void => { this.onOpenSession(ref); })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
@@ -379,12 +398,11 @@ export struct SessionsTab {
         }, (mode: number): string => '' + mode)
       }
       .width('100%')
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
+      .backgroundColor($r('app.color.raised'))
       .borderRadius(16)
 
       Row() {
-        Text('只看待你处理')
+        Text('只看需要你')
           .fontSize(14)
           .fontColor($r('app.color.ink'))
           .layoutWeight(1)
@@ -410,8 +428,8 @@ export struct SessionsTab {
     Column() {
       HomeHeader({
         topInset: this.topInset,
-        title: '会话',
-        subtitle: this.filtered().length + ' 个会话',
+        title: '智能体',
+        subtitle: this.filtered().length + ' 个智能体',
         refreshing: this.refreshing,
         showRefresh: true,
         showFilter: true,
@@ -444,17 +462,18 @@ export struct SessionsTab {
         .divider({
           strokeWidth: 1,
           color: $r('app.color.divider'),
-          startMargin: 46,
-          endMargin: 18
+          startMargin: 52,
+          endMargin: 0
         })
         .padding({ bottom: 150 })
-        .margin({ left: 12, right: 12 })
-        .borderRadius(22)
-        .backgroundBlurStyle(GLASS_BLUR_THIN)
-        .systemMaterial(glassThin())
+        .margin({ left: 16, right: 16, top: 4 })
+        .backgroundColor($r('app.color.raised'))
+        .borderRadius(16)
+        .clip(true)
+        .border({ width: 1, color: $r('app.color.divider') })
         .opacity(this.appear ? 1 : 0)
-        .translate({ y: this.appear ? 0 : 14 })
-        .animation({ duration: 320, curve: SPRING_SOFT })
+        .translate({ y: this.appear ? 0 : 12 })
+        .animation({ duration: 260, curve: SPRING_SOFT })
       } else {
         Column({ space: 6 }) {
           Text('没有符合条件的会话')

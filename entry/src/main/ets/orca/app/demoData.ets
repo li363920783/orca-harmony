@@ -6,6 +6,7 @@
 import { AgentSession, BotRow, LinkedPRInfo, WorkspaceRow } from './WorkspaceModels';
 import { RepoInfo } from './ConnectionService';
 import { HomeItemDecisionInfo, HomeItemReplyInfo, HomeItemRow, homeItemSummary } from './homeItems';
+import { BotItemGroupInfo, BotItemInfo, BotItemsPageInfo } from './botItemsApi';
 
 const MINUTE: number = 60 * 1000;
 const HOUR: number = 60 * MINUTE;
@@ -15,6 +16,8 @@ export class DemoChatMessage {
   text: string = '';
   /** `text` for chat bubbles; `note` for a tool/status line. */
   kind: string = 'text';
+  /** Expanded tool details for a collapsed `note` row. */
+  detail: string = '';
 }
 
 export class DemoApproval {
@@ -240,10 +243,13 @@ export function buildDemoChatThread(session: AgentSession): DemoThread {
     : (session.title.length > 0 ? session.title : '示例会话');
   const summary: string = session.lastAssistantMessage.length > 0 ? session.lastAssistantMessage
     : '主要改动已经完成，剩下最后的验证与收尾。';
+  const toolNote = msg('assistant', '已读取 3 个文件、已运行 1 条命令 · 4 秒（示例）', 'note');
+  toolNote.detail = '$ read src/session.ts\n$ read src/window.ts\n$ read src/session.test.ts\n'
+    + '$ npm test -- --filter session-window\n✓ 42 passed (示例输出)';
   thread.messages = [
     msg('user', '「' + title + '」现在进展到哪一步了？'),
     msg('assistant', '我先看一下最近的改动和运行状态。'),
-    msg('assistant', '已读取 3 个相关文件 · 用时 4 秒（示例）', 'note'),
+    toolNote,
     msg('assistant', summary),
     msg('assistant', '相关的测试用例也补齐了 2 条，覆盖了边界情况。'),
     msg('user', '好的，需要我确认的地方直接告诉我。'),
@@ -288,3 +294,94 @@ export const DEMO_MCP_LINES: string[] = [
   'git · 仓库状态与历史（示例）',
   'browser · 页面预览（示例）'
 ];
+/** Bot panel demo data: the shared demo todos for this bot plus a waiting and closed sample. */
+export function buildDemoBotItems(botId: string, now: number): BotItemsPageInfo {
+  const page = new BotItemsPageInfo();
+  page.seenEventId = 'e10';
+  const groups: BotItemGroupInfo[] = [];
+  const base = buildDemoItems(now);
+  const items: BotItemInfo[] = [];
+  for (let i = 0; i < base.length; i++) {
+    if (base[i].botId !== botId) {
+      continue;
+    }
+    const item = new BotItemInfo();
+    item.uid = base[i].uid;
+    item.number = base[i].number;
+    item.title = base[i].title;
+    item.status = base[i].status;
+    item.questionGist = base[i].questionGist;
+    item.questionText = base[i].questionText;
+    item.waitText = base[i].waitText;
+    item.description = base[i].description;
+    item.lastActivityAt = base[i].lastActivityAt;
+    item.othersLastEventId = item.status === 'needs_you' ? 'e12' : 'e8';
+    items.push(item);
+  }
+  if (botId === 'demo-bot-1') {
+    const waiting = new BotItemInfo();
+    waiting.uid = 'demo-item-4';
+    waiting.number = 11;
+    waiting.title = '确认发布说明措辞';
+    waiting.status = 'waiting';
+    waiting.waitText = '等你回复后同步到发布页';
+    waiting.description = '发布说明已起草，等你确认措辞。';
+    waiting.lastActivityAt = now - 18 * MINUTE;
+    waiting.othersLastEventId = 'e7';
+    items.push(waiting);
+
+    const closed = new BotItemInfo();
+    closed.uid = 'demo-item-5';
+    closed.number = 9;
+    closed.title = '整理启动图尺寸清单';
+    closed.status = 'done';
+    closed.description = '已完成尺寸清单并归档。';
+    closed.closeNote = '已归档';
+    closed.lastActivityAt = now - 5 * HOUR;
+    closed.othersLastEventId = 'e9';
+    items.push(closed);
+
+    const freshClosed = new BotItemInfo();
+    freshClosed.uid = 'demo-item-6';
+    freshClosed.number = 10;
+    freshClosed.title = '补齐深色模式图标';
+    freshClosed.status = 'done';
+    freshClosed.description = '深色图标已补齐。';
+    freshClosed.lastActivityAt = now - 2 * HOUR;
+    freshClosed.othersLastEventId = 'e11';
+    items.push(freshClosed);
+  }
+  const order: string[] = ['needs_you', 'working', 'waiting', 'planned', 'snoozed', 'stale', 'closed'];
+  for (let g = 0; g < order.length; g++) {
+    const group = new BotItemGroupInfo();
+    group.id = order[g];
+    let title = order[g];
+    if (order[g] === 'needs_you') { title = '需要你'; }
+    else if (order[g] === 'working') { title = '进行中'; }
+    else if (order[g] === 'waiting') { title = '等待中'; }
+    else if (order[g] === 'planned') { title = '已计划'; }
+    else if (order[g] === 'snoozed') { title = '已暂缓'; }
+    else if (order[g] === 'stale') { title = '长期无活动'; }
+    else if (order[g] === 'closed') { title = '已关闭'; }
+    group.title = title;
+    group.collapsed = order[g] === 'planned' || order[g] === 'snoozed' || order[g] === 'stale'
+      || order[g] === 'closed';
+    for (let i = 0; i < items.length; i++) {
+      const status = items[i].status;
+      if (order[g] === 'closed' && (status === 'done' || status === 'canceled')) {
+        group.items.push(items[i]);
+      } else if (order[g] !== 'closed' && status === order[g]) {
+        group.items.push(items[i]);
+      }
+    }
+    groups.push(group);
+  }
+  page.groups = groups;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].status === 'needs_you') {
+      page.needsYou++;
+    }
+  }
+  page.total = items.length;
+  return page;
+}
