@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "Orca 鸿蒙壳：加载桌面端 Web 客户端"
+      "value": "Orca：连接电脑并查看会话与审批"
     },
     {
       "name": "EntryAbility_desc",
@@ -14,7 +14,7 @@
     },
     {
       "name": "internet_permission_reason",
-      "value": "需要联网才能加载 Orca 桌面端的 Web 客户端"
+      "value": "需要联网连接你的 Orca"
     },
     {
       "name": "network_info_permission_reason",

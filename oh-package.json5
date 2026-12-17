@@ -1,6 +1,6 @@
 {
   "modelVersion": "6.1.1",
-  "description": "Orca 鸿蒙壳：ArkWeb 加载 Orca 桌面 Web 客户端",
+  "description": "Orca 鸿蒙应用：连接电脑并查看会话与审批",
   "dependencies": {},
   "devDependencies": {
     "@ohos/hypium": "1.0.25",
