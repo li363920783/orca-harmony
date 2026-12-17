@@ -345,7 +345,22 @@ export struct ChatPage {
   private async load(): Promise<void> {
     this.loading = true;
     // Before any connectivity check: an offline phone must still show the last snapshot.
-    this.paintCache();
+    const cacheHit = await this.paintCache();
+    if (cacheHit) {
+      // Cache is on screen: schedule skeleton removal right after the entry animation.
+      if (!this.service.isConnected()) {
+        this.disconnected = true;
+        this.errorText = '连接中断，正在重连…';
+        this.loading = false;
+        return;
+      }
+      if (this.session.sessionId.length === 0) {
+        this.loading = false;
+        return;
+      }
+      this.backgroundReadHistory();
+      return;
+    }
     if (!this.service.isConnected()) {
       this.disconnected = true;
       this.errorText = '连接中断，正在重连…';
@@ -366,24 +381,43 @@ export struct ChatPage {
     this.settleSkeleton();
   }
 
+  /** Cache is already on screen; fetch the fresh transcript without blocking the skeleton. */
+  private backgroundReadHistory(): void {
+    this.statusText = '正在同步最新内容…';
+    this.readHistory().then((): void => {
+      this.subscribe();
+      this.subscribeApprovals();
+      this.loading = false;
+    }, (): void => {
+      this.loading = false;
+    });
+  }
+
   /** Paint the last snapshot read for this session, so the page opens with content instead of a skeleton. */
-  private paintCache(): void {
+  private async paintCache(): Promise<boolean> {
     if (this.session.sessionId.length === 0) {
-      return;
+      return false;
     }
     const context = this.getUIContext().getHostContext();
     if (context === undefined) {
-      return;
+      return false;
     }
     try {
-      const cached = readCachedSnapshot(context, this.executionHost, this.session.sessionId);
+      const cached = await readCachedSnapshot(context, this.executionHost, this.session.sessionId);
       if (cached === null) {
-        return;
+        return false;
       }
+      // Schedule the removal before applying the (possibly large) cached snapshot so the
+      // 260ms animation budget is not spent inside the synchronous state update.
+      this.settleSkeleton();
       this.applySnapshot(cached, this.isStructured());
       this.statusText = '正在同步最新内容…';
+      hilog.info(DOMAIN, TAG, 'chat cache painted, items=%{public}d',
+        cached.items.length + cached.lines.length);
+      return true;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'chat cache paint failed: %{public}s', hostErrorText(err));
+      return false;
     }
   }
 
@@ -447,6 +481,8 @@ export struct ChatPage {
       this.skeletonAlpha = SKELETON_ALPHA_HIGH;
       this.skeletonVisible = false;
       this.loading = false;
+      hilog.info(DOMAIN, TAG, 'chat skeleton removed in %{public}dms since entry',
+        Date.now() - this.appearedAt);
     }, wait);
   }
 
@@ -528,7 +564,7 @@ export struct ChatPage {
   }
 
   private async pickTab(tab: SessionTab): Promise<void> {
-    if (this.tabBusy || tab.id === this.activeTabId) {
+    if (this.tabBusy || tab.id === this.activeTabId || !this.service.isConnected()) {
       return;
     }
     this.tabBusy = true;
@@ -552,7 +588,7 @@ export struct ChatPage {
   }
 
   private async closeTab(tab: SessionTab): Promise<void> {
-    if (this.tabBusy) {
+    if (this.tabBusy || !this.service.isConnected()) {
       return;
     }
     this.tabBusy = true;
@@ -568,7 +604,7 @@ export struct ChatPage {
   }
 
   private async createTab(): Promise<void> {
-    if (this.tabBusy) {
+    if (this.tabBusy || !this.service.isConnected()) {
       return;
     }
     this.tabBusy = true;
@@ -1023,7 +1059,7 @@ export struct ChatPage {
   }
 
   private async answerApproval(approval: WorkerApprovalInfo, decision: string): Promise<void> {
-    if (this.approvalBusy) {
+    if (this.approvalBusy || !this.service.isConnected()) {
       return;
     }
     this.approvalBusy = true;
@@ -1146,7 +1182,8 @@ export struct ChatPage {
   }
 
   private async answerStructured(option: ApprovalOption): Promise<void> {
-    if (this.structuredBusy || this.structuredApprovalItemId.length === 0) {
+    if (this.structuredBusy || this.structuredApprovalItemId.length === 0
+      || !this.service.isConnected()) {
       return;
     }
     this.structuredBusy = true;
@@ -1215,7 +1252,8 @@ export struct ChatPage {
   }
 
   private async answerQuestion(): Promise<void> {
-    if (this.questionBusy || this.structuredQuestionItemId.length === 0) {
+    if (this.questionBusy || this.structuredQuestionItemId.length === 0
+      || !this.service.isConnected()) {
       return;
     }
     this.structuredError = '';
@@ -1268,7 +1306,7 @@ export struct ChatPage {
   }
 
   private async stopSession(): Promise<void> {
-    if (this.stopping) {
+    if (this.stopping || !this.service.isConnected()) {
       return;
     }
     this.stopping = true;

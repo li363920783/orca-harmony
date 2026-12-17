@@ -16,7 +16,13 @@ export interface SelfTestResult {
   lines: string[]
 }
 
+let cachedSelfTest: SelfTestResult | undefined = undefined
+
+/** Runs the known-answer vectors once per process; later connects reuse the first verdict. */
 export function runSelfTests(): SelfTestResult {
+  if (cachedSelfTest !== undefined) {
+    return cachedSelfTest
+  }
   const lines: string[] = []
   let ok = true
 
@@ -100,7 +106,8 @@ export function runSelfTests(): SelfTestResult {
       relayHelloRefusal(refused, invite) === 'relay refused the invite credential: 4401'
   }) && ok
 
-  return { ok: ok, lines: lines }
+  cachedSelfTest = { ok: ok, lines: lines }
+  return cachedSelfTest
 }
 
 const NINE = new Uint8Array(32)

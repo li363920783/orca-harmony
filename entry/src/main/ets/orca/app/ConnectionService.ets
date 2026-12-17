@@ -3,10 +3,12 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { declareClientCapabilities } from './Capabilities';
 import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
+import type { PairingOffer } from '../protocol/pairing';
 import { OrcaRpcClient, RpcEnvelope } from '../protocol/rpc';
 import { relayCredentialHash } from '../protocol/relay';
 import type { PairingRelay, RelayCredential, RelayInstallationStore, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
-import { encodeBase64Url } from '../core/bytes';
+import { encodeBase64Url, utf8Encode } from '../core/bytes';
+import { sha256 } from '../core/sha256';
 import {
   decodeTerminalStreamFrame,
   frameText,
@@ -476,6 +478,33 @@ export class ServerSnapshot {
   rows: WorkspaceRow[] = [];
 }
 
+const DIRECT_HANDSHAKE_TIMEOUT_MS: number = 4000;
+const RELAY_HANDSHAKE_TIMEOUT_MS: number = 6000;
+
+/** One socket that finished its handshake, not yet registered into the pool. */
+class DialResult {
+  index: number = 0;
+  client: OrcaRpcClient | undefined = undefined;
+  runtimeId: string = '';
+  caps: string[] = [];
+  label: string = '';
+  installation: string = '';
+  endpoint: string = '';
+  relay: PairingRelay | undefined = undefined;
+  dial: RelayDial | undefined = undefined;
+  error: string = '';
+  key: string = '';
+  registered: boolean = false;
+}
+
+class RelayInviteJob {
+  index: number = 0;
+  offer: PairingOffer | undefined = undefined;
+  relay: PairingRelay | undefined = undefined;
+  dial: RelayDial | undefined = undefined;
+  installation: string = '';
+}
+
 /** A pull-to-refresh answer: local + relayed workspace rows and every computer's bots. */
 export class RefreshSnapshot {
   rows: WorkspaceRow[] = [];
@@ -574,10 +603,24 @@ export class ConnectionService {
     return this.client !== undefined;
   }
 
-  /** The page calls this on foreground: a decisive probe on every direct socket. */
-  probeNow(): void {
+  /** Stable non-reversible hash of every directly paired installation id (cache scoping). */
+  installationFingerprint(): string {
+    const parts: string[] = [];
+    this.installations.forEach((value: string, key: string): void => {
+      if (value.length > 0) {
+        parts.push(key + '=' + value);
+      }
+    });
+    parts.sort();
+    return encodeBase64Url(sha256(utf8Encode(parts.join('|')))).substring(0, 24);
+  }
+
+  /** The page calls this on foreground: a decisive probe on every direct socket.
+   *  `onLive` fires once the primary answers the decisive probe, so the page can refresh
+   *  the home data without waiting for a full reconnect. */
+  probeNow(onLive?: () => void): void {
     if (this.client !== undefined) {
-      this.client.probeNow();
+      this.client.probeNow(onLive);
     }
     this.hosts.forEach((client: OrcaRpcClient): void => {
       client.probeNow();
@@ -643,11 +686,12 @@ export class ConnectionService {
   }
 
   /**
-   * One socket per paired computer. Direct links are dialed first, so a relay link to a computer this
-   * phone already reaches directly stays on standby and is only dialed once the direct link fails;
-   * a link that cannot connect is recorded and skipped instead of failing the whole fleet.
+   * One socket per paired computer. Direct links dial concurrently first; only relays with a
+   * saved resume credential dial in parallel, one-shot invite relays dial serially afterwards.
+   * The first live direct link becomes primary; duplicate sockets for one desktop are closed.
+   * Phase one delivers directly paired rows/bots/repos via `onPhase`; relayed servers merge later.
    */
-  async connect(links: string[]): Promise<ConnectResult> {
+  async connect(links: string[], onPhase?: (partial: ConnectResult) => void): Promise<ConnectResult> {
     const selfTest = runSelfTests();
     for (let i = 0; i < selfTest.lines.length; i++) {
       hilog.info(DOMAIN, TAG, 'selftest %{public}s', selfTest.lines[i]);
@@ -668,129 +712,128 @@ export class ConnectionService {
       status.state = 'pending';
       statuses.push(status);
     }
-    const order = this.dialOrder(links);
+    const offers: Array<PairingOffer | null> = [];
+    let firstError = '';
+    for (let i = 0; i < links.length; i++) {
+      const offer = parsePairingInput(links[i]);
+      offers.push(offer);
+      if (offer === null) {
+        statuses[i].state = 'failed';
+        statuses[i].detail = '不是有效的 v2 配对链接';
+        firstError = firstError.length > 0 ? firstError : statuses[i].detail;
+        hilog.error(DOMAIN, TAG, 'link %{public}d is not a v2 pairing offer', i);
+        continue;
+      }
+      statuses[i].kind = offer.relay !== undefined ? 'relay' : 'direct';
+      statuses[i].label = offer.relay !== undefined ? '中转 · ' + offer.relay.relayHostId : offer.endpoint;
+    }
     const keys: string[] = [];
     let runtimeId = '';
     let endpoint = '';
-    let firstError = '';
     this.linking = true;
     try {
-      for (let n = 0; n < order.length; n++) {
-        const i = order[n];
-        const status = statuses[i];
-        const offer = parsePairingInput(links[i]);
-        if (offer === null) {
+      // Direct links race each other; registration follows completion order so the first
+      // successful direct link becomes primary.
+      const directResults: DialResult[] = [];
+      const directJobs: Array<Promise<void>> = [];
+      for (let i = 0; i < offers.length; i++) {
+        const offer = offers[i];
+        if (offer === null || offer.relay !== undefined) {
+          continue;
+        }
+        directJobs.push(this.dialLink(i, offer, undefined, undefined).then(
+          (res: DialResult): void => { directResults.push(res); }));
+      }
+      await Promise.all(directJobs);
+      for (let i = 0; i < directResults.length; i++) {
+        const res = directResults[i];
+        const status = statuses[res.index];
+        if (res.client === undefined) {
           status.state = 'failed';
-          status.detail = '不是有效的 v2 配对链接';
+          status.detail = res.error.length > 0 ? res.error : '连接失败';
           firstError = firstError.length > 0 ? firstError : status.detail;
-          hilog.error(DOMAIN, TAG, 'link %{public}d is not a v2 pairing offer', i);
+          hilog.error(DOMAIN, TAG, 'link %{public}d (direct) failed: %{public}s', res.index, status.detail);
+          continue;
+        }
+        const key = await this.registerDialed(res, keys, status, runtimeId);
+        if (key !== null && key.length === 0) {
+          runtimeId = res.runtimeId;
+          endpoint = res.endpoint;
+        }
+      }
+
+      // Relays: standby when the same installation is already direct; resumes race, invites wait.
+      const resumeResults: DialResult[] = [];
+      const resumeJobs: Array<Promise<void>> = [];
+      const inviteJobs: RelayInviteJob[] = [];
+      for (let i = 0; i < offers.length; i++) {
+        const offer = offers[i];
+        if (offer === null || offer.relay === undefined) {
           continue;
         }
         const relay = offer.relay;
-        status.kind = relay !== undefined ? 'relay' : 'direct';
-        status.label = relay !== undefined ? '中转 · ' + relay.relayHostId : offer.endpoint;
-        hilog.info(DOMAIN, TAG, 'offer parsed: endpoint=%{public}s scope=%{public}s device=%{public}s relay=%{public}s',
-          offer.endpoint, offer.scope === undefined ? '-' : offer.scope,
-          offer.pairedDeviceId === undefined ? '-' : offer.pairedDeviceId,
-          relay === undefined ? '-' : relay.cellUrl);
-
-        // The relay link to a computer already paired directly is the failover path, not a second socket:
-        // dialing it while the direct link is up would only burn the one-shot invite. A relay offer names
-        // no installation, so fall back to the one its socket reported on an earlier connect.
+        const status = statuses[i];
         const offeredInstallation = offer.hostDescriptor !== undefined
           ? textOf(offer.hostDescriptor.installationId) : '';
-        const installation = relay !== undefined && offeredInstallation.length === 0
+        const installation = offeredInstallation.length === 0
           ? await this.savedInstallation(relay.relayHostId) : offeredInstallation;
-        if (relay !== undefined && installation.length > 0 && this.connectedInstallation(installation)) {
+        if (installation.length > 0 && this.connectedInstallation(installation)) {
           status.state = 'standby';
           status.detail = '已有直连；离开局域网后改走这条中转链接';
           hilog.info(DOMAIN, TAG, 'relay link %{public}d on standby: %{public}s is already paired directly',
             i, installation);
           continue;
         }
-
-        const dial = relay !== undefined ? await this.relayDialFor(relay) : undefined;
-        // The key is only known after status.get, so the drop hook reads this box, not the key.
-        let key = '';
-        let dropped: (reason: string) => void = (reason: string): void => {};
-        const client = new OrcaRpcClient({
-          endpoint: offer.endpoint,
-          deviceToken: offer.deviceToken,
-          hostPublicKeyB64: offer.publicKeyB64,
-          randomBytes: randomBytes,
-          socket: new WsAdapter(),
-          relay: dial !== undefined ? dial.relay : relay,
-          relayCredential: dial !== undefined ? dial.credential : undefined,
-          onLog: (level: string, message: string): void => {
-            hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
-          },
-          onClosed: (reason: string): void => {
-            dropped(reason);
-          }
-        });
-        try {
-          await client.connect();
-          // Advertise before any read: the host decides structured-session access from this list.
-          await declareClientCapabilities(client);
-          const reply = await client.call<StatusResult>('status.get');
-          const hostRuntime = reply.meta !== undefined ? reply.meta.runtimeId : '';
-          // A second live link to a computer already connected is the same desktop. The host would be
-          // routed as a relay server and reject itself; keep the first socket and leave this link on standby.
-          if (hostRuntime === runtimeId || keys.indexOf('runtime:' + hostRuntime) >= 0) {
-            client.close();
-            statuses[i].state = 'standby';
-            statuses[i].detail = '同一台电脑已由另一条链接连上';
-            hilog.info(DOMAIN, TAG, 'link %{public}d on standby: %{public}s is already connected',
-              i, hostRuntime);
-            continue;
-          }
-          key = keys.length === 0 ? '' : 'runtime:' + hostRuntime;
-          // The socket knows its own key, so a call naming it goes out local, never as a relay envelope.
-          client.ownHostKey = key;
-          const hostCaps = reply.result.capabilities !== undefined ? reply.result.capabilities : [];
-          const descriptor = reply.result.hostDescriptor;
-          const hostInstallation = descriptor !== undefined ? textOf(descriptor.installationId) : '';
-          this.installations.set(key, hostInstallation);
-          // A relay offer names no installation; remember the one this socket reported so the next
-          // connect leaves the link on standby instead of dialing the relay again.
-          if (relay !== undefined && hostInstallation.length > 0) {
-            await this.rememberInstallation(relay.relayHostId, hostInstallation);
-          }
-          const label = labelOf(reply.result);
-          this.labels.set(key, label);
-          this.caps.set(key, hostCaps);
-          if (keys.length === 0) {
-            this.client = client;
-            runtimeId = hostRuntime;
-            endpoint = relay !== undefined ? relay.cellUrl : offer.endpoint;
-          } else {
-            this.hosts.set(key, client);
-          }
-          dropped = (reason: string): void => {
-            this.handleDrop(key, client, reason);
-          };
-          keys.push(key);
-          statuses[i].state = 'connected';
-          statuses[i].label = label;
-          statuses[i].detail = relay !== undefined ? '经 Orca Cloud 中转' : offer.endpoint;
-          hilog.info(DOMAIN, TAG, 'connected to %{public}s (%{public}s), %{public}d capabilities',
-            label, key.length > 0 ? key : 'primary', hostCaps.length);
-          if (dial !== undefined) {
-            await this.maintainRelayCredential(client, dial);
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : '连接失败';
-          client.close();
-          statuses[i].state = 'failed';
-          statuses[i].detail = message;
-          firstError = firstError.length > 0 ? firstError : message;
-          hilog.error(DOMAIN, TAG, 'link %{public}d (%{public}s) failed: %{public}s', i,
-            statuses[i].kind, message);
-          // A resume credential the relay refuses is dead (revoked, or an install that never committed);
-          // drop it so the next attempt presents the offer's invite instead.
-          if (dial !== undefined && dial.credential !== undefined && message.indexOf('4401') >= 0) {
-            await this.dropResume(dial.relay.relayHostId, 'relay refused the resume credential');
-          }
+        const dial = await this.relayDialFor(relay);
+        if (dial.credential !== undefined && dial.credential.kind === 'resume') {
+          resumeJobs.push(this.dialLink(i, offer, relay, dial).then(
+            (res: DialResult): void => { resumeResults.push(res); }));
+        } else {
+          const job = new RelayInviteJob();
+          job.index = i;
+          job.offer = offer;
+          job.relay = relay;
+          job.dial = dial;
+          job.installation = installation;
+          inviteJobs.push(job);
+        }
+      }
+      await Promise.all(resumeJobs);
+      for (let i = 0; i < resumeResults.length; i++) {
+        const res = resumeResults[i];
+        const status = statuses[res.index];
+        if (res.client === undefined) {
+          await this.recordDialFailure(res, status);
+          firstError = firstError.length > 0 ? firstError : status.detail;
+          continue;
+        }
+        const key = await this.registerDialed(res, keys, status, runtimeId);
+        if (key !== null && key.length === 0) {
+          runtimeId = res.runtimeId;
+          endpoint = res.endpoint;
+        }
+      }
+      for (let i = 0; i < inviteJobs.length; i++) {
+        const job = inviteJobs[i];
+        const status = statuses[job.index];
+        if (job.installation.length > 0 && this.connectedInstallation(job.installation)) {
+          status.state = 'standby';
+          status.detail = '同一台电脑已由另一条链接连上';
+          continue;
+        }
+        if (job.offer === undefined || job.relay === undefined) {
+          continue;
+        }
+        const res = await this.dialLink(job.index, job.offer, job.relay, job.dial);
+        if (res.client === undefined) {
+          await this.recordDialFailure(res, status);
+          firstError = firstError.length > 0 ? firstError : status.detail;
+          continue;
+        }
+        const key = await this.registerDialed(res, keys, status, runtimeId);
+        if (key !== null && key.length === 0) {
+          runtimeId = res.runtimeId;
+          endpoint = res.endpoint;
         }
       }
     } finally {
@@ -801,7 +844,7 @@ export class ConnectionService {
       throw new Error(firstError.length > 0 ? firstError : '没有可用的配对链接');
     }
 
-    // Merge every directly paired computer, then the primary's relayed servers it does not cover.
+    // Phase 1: directly paired computers' rows/bots/repos, handed to the page before relay fetches.
     const out = new ConnectResult();
     out.runtimeId = runtimeId;
     out.endpoint = endpoint;
@@ -812,13 +855,140 @@ export class ConnectionService {
       out.bots.bots = out.bots.bots.concat(bots.bots);
       out.bots.botsEnabled = out.bots.botsEnabled || bots.botsEnabled;
     }
-    const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
-    out.bots.bots = out.bots.bots.concat(server.bots);
-    out.rows = out.rows.concat(server.rows);
     out.repos = await this.fetchRepos('');
+    if (onPhase !== undefined) {
+      const partial = new ConnectResult();
+      partial.runtimeId = out.runtimeId;
+      partial.endpoint = out.endpoint;
+      partial.rows = out.rows.slice();
+      partial.repos = out.repos.slice();
+      const partialBots = new BotsSnapshot();
+      partialBots.bots = out.bots.bots.slice();
+      partialBots.botsEnabled = out.bots.botsEnabled;
+      partial.bots = partialBots;
+      onPhase(partial);
+    }
+    // Phase 2: relayed servers merge afterwards; a slow/failed relay never delays phase one.
+    try {
+      const server = await this.fetchServers(this.requireClient(), this.capsOf(''), keys);
+      out.bots.bots = out.bots.bots.concat(server.bots);
+      out.rows = out.rows.concat(server.rows);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'relay server phase failed: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+    }
     hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces across %{public}d computers',
       out.rows.length, keys.length + 1);
     return out;
+  }
+
+  /** Runs one E2EE handshake without touching the shared pool; safe to call concurrently. */
+  private async dialLink(index: number, offer: PairingOffer, relay: PairingRelay | undefined,
+    dial: RelayDial | undefined): Promise<DialResult> {
+    const res = new DialResult();
+    res.index = index;
+    res.relay = relay;
+    res.dial = dial;
+    const effectiveRelay = dial !== undefined ? dial.relay : relay;
+    res.endpoint = effectiveRelay !== undefined ? effectiveRelay.cellUrl : offer.endpoint;
+    let clientRef: OrcaRpcClient | undefined = undefined;
+    const client = new OrcaRpcClient({
+      endpoint: offer.endpoint,
+      deviceToken: offer.deviceToken,
+      hostPublicKeyB64: offer.publicKeyB64,
+      randomBytes: randomBytes,
+      socket: new WsAdapter(),
+      relay: effectiveRelay,
+      relayCredential: dial !== undefined ? dial.credential : undefined,
+      handshakeTimeoutMs: relay !== undefined ? RELAY_HANDSHAKE_TIMEOUT_MS : DIRECT_HANDSHAKE_TIMEOUT_MS,
+      onLog: (level: string, message: string): void => {
+        hilog.info(DOMAIN, TAG, 'rpc[%{public}s] %{public}s', level, message);
+      },
+      onClosed: (reason: string): void => {
+        if (res.registered && clientRef !== undefined) {
+          this.handleDrop(res.key, clientRef, reason);
+        }
+      }
+    });
+    clientRef = client;
+    res.client = client;
+    try {
+      await client.connect();
+      // Advertise before any read: the host decides structured-session access from this list.
+      await declareClientCapabilities(client);
+      const reply = await client.call<StatusResult>('status.get');
+      res.runtimeId = reply.meta !== undefined ? reply.meta.runtimeId : '';
+      res.caps = reply.result.capabilities !== undefined ? reply.result.capabilities : [];
+      res.label = labelOf(reply.result);
+      const descriptor = reply.result.hostDescriptor;
+      res.installation = descriptor !== undefined ? textOf(descriptor.installationId) : '';
+      return res;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '连接失败';
+      client.close();
+      res.client = undefined;
+      clientRef = undefined;
+      res.error = message;
+      return res;
+    }
+  }
+
+  /** Registers a completed dial; null means duplicate runtime (the extra socket is closed). */
+  private async registerDialed(res: DialResult, keys: string[], status: LinkStatus,
+    currentRuntimeId: string): Promise<string | null> {
+    const client = res.client;
+    if (client === undefined) {
+      return null;
+    }
+    const hostRuntime = res.runtimeId;
+    if (hostRuntime.length > 0 && (hostRuntime === currentRuntimeId ||
+      keys.indexOf('runtime:' + hostRuntime) >= 0)) {
+      client.close();
+      status.state = 'standby';
+      status.detail = '同一台电脑已由另一条链接连上';
+      res.client = undefined;
+      hilog.info(DOMAIN, TAG, 'link %{public}d on standby: %{public}s is already connected',
+        res.index, hostRuntime);
+      return null;
+    }
+    const key = keys.length === 0 ? '' : 'runtime:' + hostRuntime;
+    client.ownHostKey = key;
+    this.installations.set(key, res.installation);
+    if (res.relay !== undefined && res.installation.length > 0) {
+      this.rememberInstallation(res.relay.relayHostId, res.installation).then(
+        (): void => {}, (): void => {});
+    }
+    this.labels.set(key, res.label);
+    this.caps.set(key, res.caps);
+    if (keys.length === 0) {
+      this.client = client;
+    } else {
+      this.hosts.set(key, client);
+    }
+    res.key = key;
+    res.registered = true;
+    keys.push(key);
+    status.state = 'connected';
+    status.label = res.label;
+    status.detail = res.relay !== undefined ? '经 Orca Cloud 中转' : res.endpoint;
+    hilog.info(DOMAIN, TAG, 'connected to %{public}s (%{public}s), %{public}d capabilities',
+      res.label, key.length > 0 ? key : 'primary', res.caps.length);
+    // Credential provisioning/confirmation is not on the connect critical path.
+    if (res.dial !== undefined) {
+      this.maintainRelayCredential(client, res.dial).then((): void => {}, (): void => {});
+    }
+    return key;
+  }
+
+  private async recordDialFailure(res: DialResult, status: LinkStatus): Promise<void> {
+    const message = res.error.length > 0 ? res.error : '连接失败';
+    status.state = 'failed';
+    status.detail = message;
+    hilog.error(DOMAIN, TAG, 'link %{public}d (%{public}s) failed: %{public}s', res.index,
+      status.kind, message);
+    if (res.dial !== undefined && res.dial.credential !== undefined && message.indexOf('4401') >= 0) {
+      await this.dropResume(res.dial.relay.relayHostId, 'relay refused the resume credential');
+    }
   }
 
   /** Re-reads the workspace list without redoing the handshake. */
@@ -1441,12 +1611,17 @@ export class ConnectionService {
       hostKey.length > 0 ? hostKey : 'primary', reason);
     if (hostKey.length === 0) {
       this.client = undefined;
-    } else {
-      this.hosts.delete(hostKey);
+      if (this.onDrop !== undefined) {
+        this.onDrop();
+      }
+      return;
     }
-    if (this.onDrop !== undefined) {
-      this.onDrop();
-    }
+    // A secondary computer's socket costs only that computer; the primary stays live and
+    // pages re-query this host lazily instead of the whole fleet reconnecting.
+    this.hosts.delete(hostKey);
+    this.labels.delete(hostKey);
+    this.caps.delete(hostKey);
+    this.installations.delete(hostKey);
   }
 
   private requireClient(executionHost?: string): OrcaRpcClient {
@@ -1667,12 +1842,17 @@ export class ConnectionService {
       const host = hosts[i];
       const hostId = textOf(host.hostId);
       const label = textOf(host.label);
+      // Learn the relay host's installation id for future standby decisions.
+      const hostInstallation = textOf(host.installationId);
+      if (hostId.length > 0 && hostInstallation.length > 0) {
+        this.rememberInstallation(hostId, hostInstallation).then((): void => {}, (): void => {});
+      }
       if (hostId.length > 0 && host.relay === 'ready') {
         // The row's hostId is the desktop's environment id (`runtime:<environmentId>`); a direct
         // key is `runtime:<runtimeId>`, so hostId alone never matches. The store identity does.
         let matchedBy = direct.indexOf(hostId) >= 0 ? 'hostId' : '';
         if (matchedBy.length === 0) {
-          const installation = textOf(host.installationId);
+          const installation = hostInstallation;
           if (installation.length > 0) {
             for (let j = 0; j < direct.length; j++) {
               if (this.installations.get(direct[j]) === installation) {
@@ -1721,6 +1901,11 @@ export class ConnectionService {
     try {
       const status = await client.call<StatusResult>('status.get', undefined, hostId);
       capabilities = status.result.capabilities !== undefined ? status.result.capabilities : [];
+      const descriptor = status.result.hostDescriptor;
+      const installation = descriptor !== undefined ? textOf(descriptor.installationId) : '';
+      if (installation.length > 0) {
+        this.rememberInstallation(hostId, installation).then((): void => {}, (): void => {});
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'status.get host=%{public}s failed: %{public}s', label,
         err instanceof Error ? err.message : 'unknown');

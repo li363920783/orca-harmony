@@ -56,6 +56,8 @@ import { OpticsLabPage } from './optics/OpticsLabPage';
 import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
 import { hostErrorText } from '../orca/app/hostErrors';
+import { clearHomeCache, HomeSnapshot, readHomeSnapshot, writeHomeSnapshot } from '../orca/app/homeSnapshotCache';
+import { clearChatCache, migrateLegacyChatCache } from '../orca/app/chatSnapshotCache';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -65,7 +67,8 @@ const STATUS_CONNECTING: number = 1;
 const STATUS_CONNECTED: number = 2;
 const STATUS_ERROR: number = 3;
 
-const RETRY_DELAYS: number[] = [0, 1200, 2500, 4000, 7000, 10000];
+/** Bounded exponential retry ladder: first failure waits 600ms, final wait 4.8s. */
+const RETRY_DELAYS: number[] = [0, 600, 1200, 2400, 4800];
 
 /** Immersive material for the floating bar, same pair the system glass uses. */
 const GLASS_MATERIAL: SystemMaterialParams = {
@@ -160,9 +163,30 @@ struct Index {
   }
 
   private async restore(): Promise<void> {
+    const startedAt = Date.now();
     let saved: string[] = [];
+    if (this.context !== undefined) {
+      await migrateLegacyChatCache(this.context);
+    }
     if (this.store !== undefined) {
       saved = await this.store.loadAll();
+    }
+    if (saved.length > 0 && this.context !== undefined) {
+      const cached = await readHomeSnapshot(this.context, saved);
+      if (cached !== null) {
+        this.input = saved[0];
+        this.savedLinks = saved;
+        this.wantConnection = true;
+        this.applyHomeSnapshot(cached);
+        this.status = STATUS_CONNECTING;
+        this.retryNote = '已显示上次内容，正在后台连接…';
+        this.restoring = false;
+        hilog.info(DOMAIN, TAG, 'restore cache hit rows=%{public}d in %{public}dms',
+          this.rows.length, Date.now() - startedAt);
+        // Background connect: the home snapshot is already usable (read-only until connected).
+        this.connectWithRetry(saved);
+        return;
+      }
     }
     this.restoring = false;
     if (saved.length > 0) {
@@ -171,6 +195,25 @@ struct Index {
       this.wantConnection = true;
       await this.connectWithRetry(saved);
     }
+  }
+
+  private applyHomeSnapshot(snapshot: HomeSnapshot): void {
+    this.runtimeId = snapshot.runtimeId;
+    this.endpoint = snapshot.endpoint;
+    this.rows = snapshot.rows;
+    this.repos = snapshot.repos;
+    this.bots = this.mergeBotFacts(snapshot.bots);
+  }
+
+  private saveHomeCache(): void {
+    if (this.context === undefined || this.savedLinks.length === 0) {
+      return;
+    }
+    const bots = new BotsSnapshot();
+    bots.bots = this.bots.slice();
+    writeHomeSnapshot(this.context, this.savedLinks, this.service.installationFingerprint(),
+      this.runtimeId, this.endpoint, this.rows.slice(), this.repos.slice(), bots)
+      .then((): void => {}, (): void => {});
   }
 
   /** Bounded backoff; a drop or a cold start both land here. */
@@ -190,18 +233,30 @@ struct Index {
         }
       }
       this.status = STATUS_CONNECTING;
+      const attemptStartedAt = Date.now();
       try {
-        const result: ConnectResult = await this.service.connect(links);
+        const result: ConnectResult = await this.service.connect(links,
+          (partial: ConnectResult): void => {
+            // Primary computer rows/bots/repos land first; relay servers merge when ready.
+            this.linkStates = this.service.linkStatuses();
+            this.applyResult(partial);
+            this.retryNote = '';
+            this.status = STATUS_CONNECTED;
+            this.saveHomeCache();
+            hilog.info(DOMAIN, TAG, 'connect phase1 applied rows=%{public}d in %{public}dms',
+              partial.rows.length, Date.now() - attemptStartedAt);
+          });
         this.linkStates = this.service.linkStatuses();
         this.applyResult(result);
+        this.saveHomeCache();
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
         // Pages that streamed before the drop re-read their fence and resubscribe.
         this.service.notifyRestored();
         Haptics.success();
         startNotifications(this.service, this.getUIContext().getHostContext() as common.UIAbilityContext);
-        hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots',
-          result.rows.length, result.bots.bots.length);
+        hilog.info(DOMAIN, TAG, 'render: %{public}d workspaces, %{public}d bots, full connect in %{public}dms',
+          result.rows.length, result.bots.bots.length, Date.now() - attemptStartedAt);
         this.loadAvatars();
         this.loadAutomationCount();
         return;
@@ -332,7 +387,12 @@ struct Index {
       return;
     }
     if (this.service.isConnected()) {
-      this.service.probeNow();
+      const probeStartedAt = Date.now();
+      this.service.probeNow((): void => {
+        hilog.info(DOMAIN, TAG, 'foreground decisive probe ok in %{public}dms',
+          Date.now() - probeStartedAt);
+        this.doRefresh();
+      });
       return;
     }
     if (this.status !== STATUS_CONNECTING) {
@@ -397,6 +457,10 @@ struct Index {
       this.wantConnection = false;
       stopNotifications(this.service);
       this.service.close();
+      if (this.context !== undefined) {
+        clearHomeCache(this.context);
+        clearChatCache(this.context);
+      }
       this.linkStates = [];
       this.rows = [];
       this.bots = [];
@@ -434,6 +498,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.saveHomeCache();
       this.loadAvatars();
       this.loadAutomationCount();
       Haptics.soft();
@@ -456,8 +521,10 @@ struct Index {
   private async reloadDetail(): Promise<void> {
     this.detailLoading = true;
     try {
-      this.detailSessions = await this.service.listSessions(this.selected.id, this.selected.hostId);
-      this.detailTerminals = await this.service.listTerminals(this.selected.id, this.selected.hostId);
+      const sessionsPromise = this.service.listSessions(this.selected.id, this.selected.hostId);
+      const terminalsPromise = this.service.listTerminals(this.selected.id, this.selected.hostId);
+      this.detailSessions = await sessionsPromise;
+      this.detailTerminals = await terminalsPromise;
       this.detailError = '';
     } catch (err) {
       this.detailError = '读取会话失败：' + hostErrorText(err);
@@ -617,17 +684,25 @@ struct Index {
   /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
   private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
     isPinned: boolean | undefined): Promise<void> {
+    if (!this.service.isConnected()) {
+      return;
+    }
     try {
       await this.service.setWorkspaceFlags(row.id, isUnread, isPinned, row.hostId);
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.saveHomeCache();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'worktree.set failed');
     }
   }
 
   private async deleteSelected(): Promise<void> {
+    if (!this.service.isConnected()) {
+      this.detailError = '连接恢复后才能删除';
+      return;
+    }
     try {
       await this.service.deleteWorkspace(this.selected.id, this.selected.hostId);
       Haptics.success();
@@ -635,6 +710,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.saveHomeCache();
     } catch (err) {
       this.detailError = '删除失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'worktree.rm failed');
@@ -642,6 +718,10 @@ struct Index {
   }
 
   private async createWorkspace(): Promise<void> {
+    if (!this.service.isConnected()) {
+      this.errorText = '连接恢复后才能新建工作区';
+      return;
+    }
     if (this.creating || this.repos.length === 0) {
       return;
     }
@@ -654,6 +734,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.saveHomeCache();
       Haptics.success();
     } catch (err) {
       this.errorText = '新建失败：' + hostErrorText(err);
@@ -669,6 +750,10 @@ struct Index {
     this.service.close();
     if (clearSaved && this.store !== undefined) {
       await this.store.clear();
+    }
+    if (clearSaved && this.context !== undefined) {
+      clearHomeCache(this.context);
+      clearChatCache(this.context);
     }
     if (clearSaved) {
       this.input = '';

@@ -89,6 +89,8 @@ export interface OrcaRpcClientOptions {
   relay?: PairingRelay
   /** The credential relay-auth presents; the offer's invite when omitted. */
   relayCredential?: RelayCredential
+  /** Socket-open -> E2EE-ready budget; direct links use a short budget, relay links a longer one. */
+  handshakeTimeoutMs?: number
 }
 
 /** A host that stops answering must surface as an error so the page can retry. */
@@ -102,7 +104,8 @@ const RELAY_TIMEOUT_MS: number = 25000;
 const LIVENESS_IDLE_MS: number = 20000;
 const LIVENESS_PROBE_TIMEOUT_MS: number = 8000;
 /** On foreground the link may already be gone: one miss is decisive, not three. */
-const LIVENESS_DECISIVE_TIMEOUT_MS: number = 4000;
+const LIVENESS_DECISIVE_TIMEOUT_MS: number = 1800;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS: number = 15000;
 const LIVENESS_MISS_LIMIT: number = 3;
 
 class LivenessProbeParams {
@@ -129,6 +132,8 @@ export class OrcaRpcClient {
   private readonly pendingTimers: Map<string, number> = new Map()
   private readonly streams: Map<string, (envelope: RpcEnvelope) => void> = new Map()
   private readonly onClosed: (reason: string) => void
+  private readonly handshakeTimeoutMs: number
+  private decisiveProbeCallback: (() => void) | undefined = undefined
   private closedNotified: boolean = false
   private handshakeTimer: number = -1
   private idleTimer: number = -1
@@ -160,6 +165,9 @@ export class OrcaRpcClient {
     this.onClosed = options.onClosed !== undefined
       ? options.onClosed
       : (reason: string): void => {}
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs !== undefined && options.handshakeTimeoutMs > 0
+      ? options.handshakeTimeoutMs
+      : DEFAULT_HANDSHAKE_TIMEOUT_MS
     this.session = E2EESession.create({
       hostPublicKeyB64: options.hostPublicKeyB64,
       transport: this.relay !== undefined ? 'relay' : 'direct',
@@ -203,7 +211,7 @@ export class OrcaRpcClient {
       this.handshakeReject = reject
       this.handshakeTimer = setTimeout(() => {
         this.failAll(new Error('handshake timed out'))
-      }, 15000)
+      }, this.handshakeTimeoutMs)
       // Only onOpen advances the handshake: a native adapter's connect() can resolve
       // before the socket is writable, and sending then throws.
       this.socket.connect(this.endpointUrl).catch((error: Error) => reject(error))
@@ -322,10 +330,11 @@ export class OrcaRpcClient {
    * Called when the app returns to the foreground: a link the OS froze while backgrounded must
    * fail here so the page reconnects, instead of staying "ready" and timing out every call.
    */
-  probeNow(): void {
+  probeNow(onLive?: () => void): void {
     if (this.state !== 'ready') {
       return
     }
+    this.decisiveProbeCallback = onLive
     this.sendProbe(true)
   }
 
@@ -562,19 +571,40 @@ export class OrcaRpcClient {
   }
 
   private handleSealedResponse(raw: string): void {
+    const plaintextPre = this.session.openText(raw)
+    let preEnvelope: RpcEnvelope | null = null
+    if (plaintextPre !== null) {
+      try {
+        preEnvelope = JSON.parse(plaintextPre) as RpcEnvelope
+      } catch (err) {
+        preEnvelope = null
+      }
+    }
+    const wasDecisiveProbe = preEnvelope !== null && this.probingDecisively
+      && preEnvelope.id === this.probeId
+    const probeOk = wasDecisiveProbe && preEnvelope !== null && preEnvelope.ok
+    const callback = this.decisiveProbeCallback
     this.noteInbound()
-    const plaintext = this.session.openText(raw)
+    const plaintext = plaintextPre
     if (plaintext === null) {
       this.log('warn', 'dropped a frame that failed to open (rx#' + this.session.receivedCount +
         ' len=' + raw.length + ')')
       return
     }
     let envelope: RpcEnvelope
-    try {
-      envelope = JSON.parse(plaintext) as RpcEnvelope
-    } catch (err) {
-      this.log('warn', 'dropped a non-JSON payload')
-      return
+    if (preEnvelope !== null) {
+      envelope = preEnvelope
+    } else {
+      try {
+        envelope = JSON.parse(plaintext) as RpcEnvelope
+      } catch (err) {
+        this.log('warn', 'dropped a non-JSON payload')
+        return
+      }
+    }
+    if (probeOk && callback !== undefined) {
+      this.decisiveProbeCallback = undefined
+      callback()
     }
     // Read the pending entry before deleting it: delete-then-get made every reply look unsolicited.
     const settle = this.pending.get(envelope.id)

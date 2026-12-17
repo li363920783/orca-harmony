@@ -1,6 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { decryptText, encryptText } from './SecureStore';
 import type { RelayInstallationStore, RelayResumeRecord, RelayResumeStore } from '../protocol/relay';
 
 const DOMAIN: number = 0x0000;
@@ -13,6 +15,10 @@ const OFFERS_KEY: string = 'pairing_offers';
 const RESUME_KEY: string = 'relay_resume';
 /** Which installation each relay link reaches, learned over its socket (the offer names none). */
 const RELAY_INSTALL_KEY: string = 'relay_installation';
+const DIR_NAME: string = 'secure-offer';
+const LINKS_FILE: string = 'links';
+const RESUMES_FILE: string = 'relay_resume';
+const INSTALLS_FILE: string = 'relay_installation';
 
 class RelayInstallationRecord {
   relayHostId: string = '';
@@ -20,8 +26,9 @@ class RelayInstallationRecord {
 }
 
 /**
- * Persists the raw pairing link (it carries the device token) in preferences.
- * Phase 1 only; HUKS-wrapped storage is the next step.
+ * Persists pairing links (they carry device tokens), relay resume credentials and relay
+ * installation ids in HUKS-encrypted files. Legacy plaintext preferences are migrated on
+ * first read and deleted; encryption failures never fall back to plaintext.
  */
 export class OfferStore implements RelayResumeStore, RelayInstallationStore {
   private prefs: preferences.Preferences | undefined = undefined;
@@ -38,32 +45,130 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
     return this.prefs;
   }
 
+  private dir(): string {
+    return this.context.filesDir + '/' + DIR_NAME;
+  }
+
+  private pathOf(name: string): string {
+    return this.dir() + '/' + name + '.enc';
+  }
+
+  private hasEncrypted(name: string): boolean {
+    try {
+      return fileIo.accessSync(this.pathOf(name));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  private async readEncrypted(name: string): Promise<string | null> {
+    try {
+      const path = this.pathOf(name);
+      if (!fileIo.accessSync(path)) {
+        return null;
+      }
+      return await decryptText(fileIo.readTextSync(path), 'offer:' + name);
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'secure read failed (%{public}s): %{public}s', name,
+        err instanceof Error ? err.message : 'unknown');
+      return null;
+    }
+  }
+
+  private async writeEncrypted(name: string, plainText: string): Promise<void> {
+    const dir = this.dir();
+    if (!fileIo.accessSync(dir)) {
+      fileIo.mkdirSync(dir);
+    }
+    const sealed = await encryptText(plainText, 'offer:' + name);
+    const file = fileIo.openSync(this.pathOf(name),
+      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+    fileIo.writeSync(file.fd, sealed);
+    fileIo.closeSync(file);
+  }
+
+  private removeEncrypted(name: string): void {
+    try {
+      const path = this.pathOf(name);
+      if (fileIo.accessSync(path)) {
+        fileIo.unlinkSync(path);
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'secure unlink failed (%{public}s)', name);
+    }
+  }
+
+  private async legacyValue(key: string): Promise<string> {
+    try {
+      const p = await this.open();
+      const value = await p.get(key, '') as string;
+      return value !== undefined && value !== null ? value : '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  private async deleteLegacy(keys: string[]): Promise<void> {
+    try {
+      const p = await this.open();
+      let changed = false;
+      for (let i = 0; i < keys.length; i++) {
+        const existing = await p.get(keys[i], '') as string;
+        if (existing.length > 0) {
+          await p.delete(keys[i]);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await p.flush();
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'legacy cleanup failed');
+    }
+  }
+
+  /** All pairing links; a legacy plaintext install migrates on first read. */
+  async loadAll(): Promise<string[]> {
+    if (this.hasEncrypted(LINKS_FILE)) {
+      // Never fall back to legacy plaintext when an encrypted store exists but cannot open.
+      const sealed = await this.readEncrypted(LINKS_FILE);
+      return sealed !== null ? this.parseLinks(sealed) : [];
+    }
+    const modern = await this.legacyValue(OFFERS_KEY);
+    const legacy = modern.length > 0 ? modern : await this.legacyValue(OFFER_KEY);
+    if (legacy.length === 0) {
+      return [];
+    }
+    const out = this.parseLinks(legacy);
+    try {
+      await this.writeEncrypted(LINKS_FILE, JSON.stringify(out));
+      await this.deleteLegacy([OFFERS_KEY, OFFER_KEY]);
+      hilog.info(DOMAIN, TAG, 'migrated legacy pairing links to HUKS storage');
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'pairing link migration failed; plaintext left untouched');
+    }
+    return out;
+  }
+
+  private parseLinks(raw: string): string[] {
+    try {
+      const parsed = JSON.parse(raw) as string[];
+      const out: string[] = [];
+      for (let i = 0; i < parsed.length; i++) {
+        if (typeof parsed[i] === 'string' && parsed[i].length > 0) {
+          out.push(parsed[i]);
+        }
+      }
+      return out;
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'pairing links parse failed');
+      return [];
+    }
+  }
+
   async load(): Promise<string> {
     const all = await this.loadAll();
     return all.length > 0 ? all[0] : '';
-  }
-
-  /** All pairing links; a legacy single-link install migrates on first read. */
-  async loadAll(): Promise<string[]> {
-    try {
-      const p = await this.open();
-      const raw = await p.get(OFFERS_KEY, '') as string;
-      if (raw.length > 0) {
-        const parsed = JSON.parse(raw) as string[];
-        const out: string[] = [];
-        for (let i = 0; i < parsed.length; i++) {
-          if (typeof parsed[i] === 'string' && parsed[i].length > 0) {
-            out.push(parsed[i]);
-          }
-        }
-        return out;
-      }
-      const legacy = await p.get(OFFER_KEY, '') as string;
-      return legacy.length > 0 ? [legacy] : [];
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'loadAll failed: %{public}s', JSON.stringify(err));
-      return [];
-    }
   }
 
   async save(link: string): Promise<void> {
@@ -71,17 +176,20 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
   }
 
   async saveAll(links: string[]): Promise<void> {
-    const p = await this.open();
-    await p.put(OFFERS_KEY, JSON.stringify(links));
-    await p.delete(OFFER_KEY);
-    await p.flush();
+    await this.writeEncrypted(LINKS_FILE, JSON.stringify(links));
+    await this.deleteLegacy([OFFERS_KEY, OFFER_KEY]);
   }
 
   async clear(): Promise<void> {
     try {
+      this.removeEncrypted(LINKS_FILE);
+      this.removeEncrypted(RESUMES_FILE);
+      this.removeEncrypted(INSTALLS_FILE);
       const p = await this.open();
       await p.delete(OFFERS_KEY);
       await p.delete(OFFER_KEY);
+      await p.delete(RESUME_KEY);
+      await p.delete(RELAY_INSTALL_KEY);
       await p.flush();
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'clear failed: %{public}s', JSON.stringify(err));
@@ -109,9 +217,7 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
       }
     }
     kept.push(record);
-    const p = await this.open();
-    await p.put(RESUME_KEY, JSON.stringify(kept));
-    await p.flush();
+    await this.writeEncrypted(RESUMES_FILE, JSON.stringify(kept));
   }
 
   async removeResume(relayHostId: string): Promise<void> {
@@ -122,9 +228,7 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
         kept.push(all[i]);
       }
     }
-    const p = await this.open();
-    await p.put(RESUME_KEY, JSON.stringify(kept));
-    await p.flush();
+    await this.writeEncrypted(RESUMES_FILE, JSON.stringify(kept));
   }
 
   /** This relay link's installation, or '' until its socket has reported one. */
@@ -154,18 +258,31 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
     record.relayHostId = relayHostId;
     record.installationId = installationId;
     next.push(record);
-    const p = await this.open();
-    await p.put(RELAY_INSTALL_KEY, JSON.stringify(next));
-    await p.flush();
+    await this.writeEncrypted(INSTALLS_FILE, JSON.stringify(next));
   }
 
   private async loadRelayInstallations(): Promise<RelayInstallationRecord[]> {
+    if (this.hasEncrypted(INSTALLS_FILE)) {
+      const stored = await this.readEncrypted(INSTALLS_FILE);
+      return stored !== null ? this.parseInstallations(stored) : [];
+    }
+    const legacy = await this.legacyValue(RELAY_INSTALL_KEY);
+    if (legacy.length === 0) {
+      return [];
+    }
+    const out = this.parseInstallations(legacy);
     try {
-      const p = await this.open();
-      const raw = await p.get(RELAY_INSTALL_KEY, '') as string;
-      if (raw.length === 0) {
-        return [];
-      }
+      await this.writeEncrypted(INSTALLS_FILE, JSON.stringify(out));
+      await this.deleteLegacy([RELAY_INSTALL_KEY]);
+      hilog.info(DOMAIN, TAG, 'migrated legacy relay installations to HUKS storage');
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'relay installation migration failed; plaintext left untouched');
+    }
+    return out;
+  }
+
+  private parseInstallations(raw: string): RelayInstallationRecord[] {
+    try {
       const parsed = JSON.parse(raw) as RelayInstallationRecord[];
       const out: RelayInstallationRecord[] = [];
       for (let i = 0; i < parsed.length; i++) {
@@ -179,18 +296,33 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
       }
       return out;
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'loadRelayInstallations failed: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, TAG, 'relay installations parse failed');
       return [];
     }
   }
 
   private async loadRelayResumes(): Promise<RelayResumeRecord[]> {
+    if (this.hasEncrypted(RESUMES_FILE)) {
+      const stored = await this.readEncrypted(RESUMES_FILE);
+      return stored !== null ? this.parseResumes(stored) : [];
+    }
+    const legacy = await this.legacyValue(RESUME_KEY);
+    if (legacy.length === 0) {
+      return [];
+    }
+    const out = this.parseResumes(legacy);
     try {
-      const p = await this.open();
-      const raw = await p.get(RESUME_KEY, '') as string;
-      if (raw.length === 0) {
-        return [];
-      }
+      await this.writeEncrypted(RESUMES_FILE, JSON.stringify(out));
+      await this.deleteLegacy([RESUME_KEY]);
+      hilog.info(DOMAIN, TAG, 'migrated legacy relay resumes to HUKS storage');
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'relay resume migration failed; plaintext left untouched');
+    }
+    return out;
+  }
+
+  private parseResumes(raw: string): RelayResumeRecord[] {
+    try {
       const parsed = JSON.parse(raw) as RelayResumeRecord[];
       const out: RelayResumeRecord[] = [];
       for (let i = 0; i < parsed.length; i++) {
@@ -200,7 +332,7 @@ export class OfferStore implements RelayResumeStore, RelayInstallationStore {
       }
       return out;
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'loadRelayResumes failed: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, TAG, 'relay resumes parse failed');
       return [];
     }
   }
