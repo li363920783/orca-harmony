@@ -25,6 +25,8 @@ export struct SettingsPage {
   @Param computers: string[] = [];
   /** Automation rows on this host; the entry stays hidden while it is 0. */
   @Param automationCount: number = 0;
+  /** Demo mode shows sample data and hides every real-connection control. */
+  @Param demoMode: boolean = false;
   /** Every saved pairing link and what the last connect did with it. */
   @Param links: LinkStatus[] = [];
   @Event onAddLink: (link: string) => void = (link: string): void => {};
@@ -37,6 +39,9 @@ export struct SettingsPage {
   @Event onOpenAutomations: () => void = (): void => {};
   @Event onOpenMcp: () => void = (): void => {};
   @Event onOpenOptics: () => void = (): void => {};
+  @Event onExitDemo: () => void = (): void => {};
+  @Event onReplayGuide: () => void = (): void => {};
+  @Event onEnterDemo: () => void = (): void => {};
 
   @Local newLink: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
@@ -233,12 +238,49 @@ export struct SettingsPage {
 
       Scroll() {
         Column({ space: 12 }) {
+          if (this.demoMode) {
+            Column({ space: 10 }) {
+              this.cardTitle('演示模式')
+              Text('当前展示的是虚构示例数据，不会连接或上传任何内容。退出后回到配对页。')
+                .fontSize(this.fs(12))
+                .fontColor($r('app.color.ink_soft'))
+                .lineHeight(18)
+                .width('100%')
+              Button('再看一遍新手引导')
+                .width('100%')
+                .height(44)
+                .fontSize(14)
+                .fontColor($r('app.color.ink'))
+                .backgroundColor(Color.Transparent)
+                .backgroundBlurStyle(GLASS_BLUR_THIN)
+                .systemMaterial(glassThin())
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .borderRadius(16)
+                .onClick((): void => { this.onReplayGuide(); })
+              Button('退出演示模式')
+                .width('100%')
+                .height(46)
+                .fontSize(14)
+                .fontColor($r('app.color.on_primary_action'))
+                .backgroundColor($r('app.color.primary_action'))
+                .borderRadius(18)
+                .onClick((): void => { this.onExitDemo(); })
+            }
+            .width('100%')
+            .padding(18)
+            .borderRadius(22)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.notice_warning') })
+          }
           // 连接
           Column({ space: 10 }) {
             this.cardTitle('连接')
             this.metaRow('状态', this.statusText)
-            this.metaRow('服务器', this.endpoint)
-            this.metaRow('运行时', this.runtimeId)
+            if (!this.demoMode) {
+              this.metaRow('服务器', this.endpoint)
+              this.metaRow('运行时', this.runtimeId)
+            }
             this.metaRow('工作区', this.workspaceCount + ' 个 · ' + this.botCount + ' 个机器人')
             this.metaRow('电脑', this.computers.length + ' 台')
             ForEach(this.computers, (name: string): void => {
@@ -271,117 +313,131 @@ export struct SettingsPage {
           .systemMaterial(glassSurface())
           .border({ width: 1, color: $r('app.color.card_border') })
 
-          Button('重新连接')
-            .width('100%')
-            .height(48)
-            .fontSize(14)
-            .fontColor($r('app.color.ink'))
-            .backgroundColor(Color.Transparent)
-            .backgroundBlurStyle(GLASS_BLUR_THIN)
-            .systemMaterial(glassThin())
-            .border({ width: 1, color: $r('app.color.card_border') })
-            .borderRadius(18)
-            .onClick((): void => { this.onReconnect(); })
-          Button('断开连接（保留配对）')
-            .width('100%')
-            .height(48)
-            .fontSize(14)
-            .fontColor($r('app.color.ink'))
-            .backgroundColor(Color.Transparent)
-            .backgroundBlurStyle(GLASS_BLUR_THIN)
-            .systemMaterial(glassThin())
-            .border({ width: 1, color: $r('app.color.card_border') })
-            .borderRadius(18)
-            .onClick((): void => { this.onDisconnectKeep(); })
-
-          // 已保存的链接：每条一个删除入口
-          Column({ space: 10 }) {
-            this.cardTitle('已保存的链接')
-            if (this.links.length === 0) {
-              Text('还没有保存任何配对链接。')
-                .fontSize(this.fs(12))
-                .fontColor($r('app.color.faint'))
-                .width('100%')
+          if (!this.demoMode) {
+            Column({ space: 4 }) {
+              this.cardTitle('引导与体验')
+              this.entryRow('新手引导', '3 页快速了解 Orca 与首页', this.onReplayGuide)
+              this.entryRow('演示模式', '用虚构示例数据体验，不需要配对电脑', this.onEnterDemo)
             }
-            ForEach(this.links, (link: LinkStatus): void => {
-              Row({ space: 8 }) {
-                Column({ space: 2 }) {
-                  Row({ space: 6 }) {
-                    Circle({ width: 7, height: 7 })
-                      .fill(this.linkStateColor(link))
-                    Text(link.label)
-                      .fontSize(this.fs(13))
-                      .fontColor($r('app.color.ink_soft'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .layoutWeight(1)
-                  }
-                  .width('100%')
-                  Text(this.linkStateText(link) +
-                    (link.kind.length > 0 ? ' · ' + (link.kind === 'relay' ? '中转' : '直连') : '') +
-                    (link.detail.length > 0 ? ' · ' + link.detail : ''))
-                    .fontSize(this.fs(10))
-                    .fontColor(link.state === 'failed' ? $r('app.color.danger') : $r('app.color.faint'))
-                    .width('100%')
-                    .maxLines(3)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding(18)
+            .borderRadius(22)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
 
-                Button('删除这条链接')
-                  .height(32)
-                  .fontSize(11)
-                  .fontColor($r('app.color.danger'))
-                  .backgroundColor(Color.Transparent)
-                  .border({ width: 1, color: $r('app.color.danger') })
-                  .borderRadius(12)
-                  .onClick((): void => { this.onRemoveLink(link.index); })
-              }
+            Button('重新连接')
               .width('100%')
-              .alignItems(VerticalAlign.Top)
-            }, (link: LinkStatus): string => 'link|' + link.index + '|' + link.state + '|' + link.detail)
-          }
-          .width('100%')
-          .padding(18)
-          .borderRadius(22)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
-
-          // 再连一台电脑
-          Column({ space: 10 }) {
-            this.cardTitle('再连一台电脑')
-            TextInput({ text: this.newLink, placeholder: '粘贴另一台机器的 orca://pair 链接' })
-              .type(InputType.Password)
-              .height(44)
-              .fontSize(13)
-              .onChange((value: string): void => { this.newLink = value; })
-            Button('添加并连接')
-              .width('100%')
-              .height(44)
+              .height(48)
               .fontSize(14)
               .fontColor($r('app.color.ink'))
               .backgroundColor(Color.Transparent)
               .backgroundBlurStyle(GLASS_BLUR_THIN)
               .systemMaterial(glassThin())
               .border({ width: 1, color: $r('app.color.card_border') })
-              .borderRadius(16)
-              .onClick((): void => {
-                const link = this.newLink;
-                this.newLink = '';
-                this.onAddLink(link);
-              })
-            Text('每台电脑一条独立连接，列表按电脑分段；配对链接含 device token，不要外发。')
-              .fontSize(11)
-              .fontColor($r('app.color.faint'))
+              .borderRadius(18)
+              .onClick((): void => { this.onReconnect(); })
+            Button('断开连接（保留配对）')
+              .width('100%')
+              .height(48)
+              .fontSize(14)
+              .fontColor($r('app.color.ink'))
+              .backgroundColor(Color.Transparent)
+              .backgroundBlurStyle(GLASS_BLUR_THIN)
+              .systemMaterial(glassThin())
+              .border({ width: 1, color: $r('app.color.card_border') })
+              .borderRadius(18)
+              .onClick((): void => { this.onDisconnectKeep(); })
+
+            // 已保存的链接：每条一个删除入口
+            Column({ space: 10 }) {
+              this.cardTitle('已保存的链接')
+              if (this.links.length === 0) {
+                Text('还没有保存任何配对链接。')
+                  .fontSize(this.fs(12))
+                  .fontColor($r('app.color.faint'))
+                  .width('100%')
+              }
+              ForEach(this.links, (link: LinkStatus): void => {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Row({ space: 6 }) {
+                      Circle({ width: 7, height: 7 })
+                        .fill(this.linkStateColor(link))
+                      Text(link.label)
+                        .fontSize(this.fs(13))
+                        .fontColor($r('app.color.ink_soft'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }
+                    .width('100%')
+                    Text(this.linkStateText(link) +
+                      (link.kind.length > 0 ? ' · ' + (link.kind === 'relay' ? '中转' : '直连') : '') +
+                      (link.detail.length > 0 ? ' · ' + link.detail : ''))
+                      .fontSize(this.fs(10))
+                      .fontColor(link.state === 'failed' ? $r('app.color.danger') : $r('app.color.faint'))
+                      .width('100%')
+                      .maxLines(3)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Button('删除这条链接')
+                    .height(32)
+                    .fontSize(11)
+                    .fontColor($r('app.color.danger'))
+                    .backgroundColor(Color.Transparent)
+                    .border({ width: 1, color: $r('app.color.danger') })
+                    .borderRadius(12)
+                    .onClick((): void => { this.onRemoveLink(link.index); })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              }, (link: LinkStatus): string => 'link|' + link.index + '|' + link.state + '|' + link.detail)
+            }
+            .width('100%')
+            .padding(18)
+            .borderRadius(22)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
+
+            // 再连一台电脑
+            Column({ space: 10 }) {
+              this.cardTitle('再连一台电脑')
+              TextInput({ text: this.newLink, placeholder: '粘贴另一台机器的 orca://pair 链接' })
+                .type(InputType.Password)
+                .height(44)
+                .fontSize(13)
+                .onChange((value: string): void => { this.newLink = value; })
+              Button('添加并连接')
+                .width('100%')
+                .height(44)
+                .fontSize(14)
+                .fontColor($r('app.color.ink'))
+                .backgroundColor(Color.Transparent)
+                .backgroundBlurStyle(GLASS_BLUR_THIN)
+                .systemMaterial(glassThin())
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .borderRadius(16)
+                .onClick((): void => {
+                  const link = this.newLink;
+                  this.newLink = '';
+                  this.onAddLink(link);
+                })
+              Text('每台电脑一条独立连接，列表按电脑分段；配对链接含 device token，不要外发。')
+                .fontSize(11)
+                .fontColor($r('app.color.faint'))
+            }
+            .width('100%')
+            .padding(18)
+            .borderRadius(22)
+            .backgroundBlurStyle(GLASS_BLUR)
+            .systemMaterial(glassSurface())
+            .border({ width: 1, color: $r('app.color.card_border') })
           }
-          .width('100%')
-          .padding(18)
-          .borderRadius(22)
-          .backgroundBlurStyle(GLASS_BLUR)
-          .systemMaterial(glassSurface())
-          .border({ width: 1, color: $r('app.color.card_border') })
 
           // 任务
           Column({ space: 10 }) {
@@ -525,17 +581,19 @@ export struct SettingsPage {
           .systemMaterial(glassSurface())
           .border({ width: 1, color: $r('app.color.card_border') })
 
-          Button('更换配对链接')
-            .width('100%')
-            .height(48)
-            .fontSize(14)
-            .fontColor($r('app.color.danger'))
-            .backgroundColor(Color.Transparent)
-            .backgroundBlurStyle(GLASS_BLUR_THIN)
-            .systemMaterial(glassThin())
-            .border({ width: 1, color: $r('app.color.danger') })
-            .borderRadius(18)
-            .onClick((): void => { this.onChangeLink(); })
+          if (!this.demoMode) {
+            Button('更换配对链接')
+              .width('100%')
+              .height(48)
+              .fontSize(14)
+              .fontColor($r('app.color.danger'))
+              .backgroundColor(Color.Transparent)
+              .backgroundBlurStyle(GLASS_BLUR_THIN)
+              .systemMaterial(glassThin())
+              .border({ width: 1, color: $r('app.color.danger') })
+              .borderRadius(18)
+              .onClick((): void => { this.onChangeLink(); })
+          }
           Text('Orca Native · 原生鸿蒙客户端')
             .fontSize(11)
             .fontColor($r('app.color.faint'))

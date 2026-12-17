@@ -62,6 +62,8 @@ function botsOf(bots: BotRow[], label: string): BotRow[] {
 export struct BotsTab {
   @Param bots: BotRow[] = [];
   @Param refreshing: boolean = false;
+  /** Demo mode hides the reorder sheet, which talks to the real host. */
+  @Param demoMode: boolean = false;
   @Param service: ConnectionService = new ConnectionService();
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
@@ -113,7 +115,7 @@ export struct BotsTab {
 
   /** Opens the order sheet for the computer a group of rows belongs to. */
   private openOrder(rows: BotRow[]): void {
-    if (rows.length === 0) {
+    if (this.demoMode || rows.length === 0) {
       return;
     }
     this.orderHostId = rows[0].hostId;
@@ -130,7 +132,7 @@ export struct BotsTab {
         .fontColor($r('app.color.muted'))
         .layoutWeight(1)
         .maxLines(1)
-      if (rows.length > 1) {
+      if (rows.length > 1 && !this.demoMode) {
         // Android keeps its reorder sheet behind the sidebar's Manual mode; this is its only door.
         Text('排序')
           .fontSize(11)
@@ -292,7 +294,7 @@ export struct BotsTab {
           refreshing: this.refreshing,
           showRefresh: true,
           showSettings: true,
-          showFilter: hostLabels(this.bots).length <= 1 && this.bots.length > 1,
+          showFilter: !this.demoMode && hostLabels(this.bots).length <= 1 && this.bots.length > 1,
           filterLabel: '排序',
           onRefresh: this.onRefresh,
           onSettings: this.onSettings,

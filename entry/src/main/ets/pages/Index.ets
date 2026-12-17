@@ -62,6 +62,15 @@ import { readAutomations } from '../orca/app/automationApi';
 import { hostErrorText } from '../orca/app/hostErrors';
 import { clearHomeCache, HomeSnapshot, readHomeSnapshot, writeHomeSnapshot } from '../orca/app/homeSnapshotCache';
 import { clearChatCache, migrateLegacyChatCache } from '../orca/app/chatSnapshotCache';
+import { DemoFlags, loadDemoFlags, saveDemoMode, saveGuideSeen } from '../orca/platform/DemoStore';
+import {
+  buildDemoBots, buildDemoRepos, buildDemoRows, DEMO_AUTOMATION_LINES, DEMO_HISTORY_LINES,
+  DEMO_MCP_LINES, DEMO_TASKS_LINES, DEMO_USAGE_LINES
+} from '../orca/app/demoData';
+import { GuidePage } from './GuidePage';
+import { DemoChatPage } from './DemoChatPage';
+import { DemoWorkspacePage } from './DemoWorkspacePage';
+import { DemoPlaceholderPage } from './DemoPlaceholderPage';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -94,6 +103,16 @@ struct Index {
   @Local input: string = '';
   @Local status: number = STATUS_IDLE;
   @Local restoring: boolean = true;
+  /** Local sample mode for app-market review: no socket, no real storage writes. */
+  @Local demoMode: boolean = false;
+  /** Full-screen onboarding guide overlay, above navigation destinations. */
+  @Local showGuide: boolean = false;
+  @Local demoTitle: string = '';
+  @Local demoSubtitle: string = '';
+  @Local demoLines: string[] = [];
+  @Local demoNote: string = '';
+  /** True when the guide was opened before pairing: 开始体验 enters demo, 跳过 stays on pairing. */
+  private guideFirstRun: boolean = false;
   @Local errorText: string = '';
   @Local retryNote: string = '';
   @Local runtimeId: string = '';
@@ -207,8 +226,33 @@ struct Index {
     if (this.store !== undefined) {
       saved = await this.store.loadAll();
     }
+    let flags: DemoFlags = new DemoFlags();
+    if (this.context !== undefined) {
+      flags = await loadDemoFlags(this.context);
+    }
     hilog.info(DOMAIN, TAG, 'timing restore store_ms=%{public}d links=%{public}d',
       Date.now() - restoreAt, saved.length);
+    if (saved.length === 0) {
+      if (this.context !== undefined && !flags.guideSeen) {
+        // First unpaired launch: onboarding guide comes before anything else.
+        this.guideFirstRun = true;
+        this.showGuide = true;
+        this.restoring = false;
+        hilog.info(DOMAIN, TAG, 'restore: first unpaired launch, showing guide');
+        return;
+      }
+      if (flags.demoMode) {
+        this.enterDemo(false);
+        hilog.info(DOMAIN, TAG, 'restore: entering demo mode from saved flag');
+        return;
+      }
+      this.restoring = false;
+      return;
+    }
+    // A real pairing always wins over any leftover demo flag.
+    if (flags.demoMode && this.context !== undefined) {
+      saveDemoMode(this.context, false);
+    }
     if (saved.length > 0 && this.context !== undefined) {
       const cached = await readHomeSnapshot(this.context, saved);
       if (cached !== null) {
@@ -255,7 +299,7 @@ struct Index {
   }
 
   private saveHomeCache(): void {
-    if (this.context === undefined || this.savedLinks.length === 0) {
+    if (this.demoMode || this.context === undefined || this.savedLinks.length === 0) {
       return;
     }
     const bots = new BotsSnapshot();
@@ -263,6 +307,141 @@ struct Index {
     writeHomeSnapshot(this.context, this.savedLinks, this.service.installationFingerprint(),
       this.runtimeId, this.endpoint, this.rows.slice(), this.repos.slice(), bots)
       .then((): void => {}, (): void => {});
+  }
+
+  /** Enter local demo mode: fictional rows/bots, no socket, never written to the home cache. */
+  private enterDemo(persist: boolean = true): void {
+    this.wantConnection = false;
+    if (this.pollTimer !== -1) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+    stopNotifications(this.service);
+    this.service.close();
+    this.demoMode = true;
+    if (persist && this.context !== undefined) {
+      saveDemoMode(this.context, true);
+      saveGuideSeen(this.context, true);
+    }
+    const now = Date.now();
+    this.rows = buildDemoRows(now);
+    this.repos = buildDemoRepos();
+    this.bots = buildDemoBots(now);
+    this.runtimeId = '';
+    this.endpoint = '';
+    this.linkStates = [];
+    this.errorText = '';
+    this.retryNote = '';
+    this.status = STATUS_IDLE;
+    this.rebinding = false;
+    this.refreshing = false;
+    this.creating = false;
+    this.showCreate = false;
+    this.showGuide = false;
+    this.paths.clear();
+    this.activeTab = 0;
+    this.drift = 0;
+    this.restoring = false;
+    this.detailLoading = false;
+    this.automationCount = 0;
+    hilog.info(DOMAIN, TAG, 'demo mode entered rows=%{public}d bots=%{public}d',
+      this.rows.length, this.bots.length);
+  }
+
+  /** Leave demo: clear every sample row and return to pairing (or reconnect a real pairing). */
+  private async exitDemo(): Promise<void> {
+    this.demoMode = false;
+    if (this.context !== undefined) {
+      await saveDemoMode(this.context, false);
+    }
+    this.rows = [];
+    this.bots = [];
+    this.repos = [];
+    this.runtimeId = '';
+    this.endpoint = '';
+    this.linkStates = [];
+    this.errorText = '';
+    this.retryNote = '';
+    this.status = STATUS_IDLE;
+    this.showGuide = false;
+    this.showCreate = false;
+    this.paths.clear();
+    this.activeTab = 0;
+    this.drift = 0;
+    this.detailLoading = false;
+    this.restoring = true;
+    hilog.info(DOMAIN, TAG, 'demo mode exited');
+    await this.restore();
+  }
+
+  /** Guide finished: first-run enters demo; a replay closes back to where it was opened. */
+  private finishGuide(): void {
+    this.showGuide = false;
+    if (this.context !== undefined) {
+      saveGuideSeen(this.context, true);
+    }
+    if (this.guideFirstRun) {
+      this.guideFirstRun = false;
+      this.enterDemo(true);
+    }
+  }
+
+  /** Guide skipped: stays on the pairing page (or returns to the screen that opened it). */
+  private skipGuide(): void {
+    this.showGuide = false;
+    if (this.context !== undefined) {
+      saveGuideSeen(this.context, true);
+    }
+    this.guideFirstRun = false;
+  }
+
+  private replayGuide(): void {
+    this.guideFirstRun = false;
+    this.showGuide = true;
+  }
+
+  private openGuideFromPair(): void {
+    Haptics.soft();
+    this.guideFirstRun = true;
+    this.showGuide = true;
+  }
+
+  private refresher(): void {
+    if (this.demoMode) {
+      promptAction.showToast({ message: '演示模式使用固定示例数据' });
+      return;
+    }
+    this.doRefresh();
+  }
+
+  private openDemoPlaceholder(title: string, subtitle: string, lines: string[], note: string): void {
+    this.demoTitle = title;
+    this.demoSubtitle = subtitle;
+    this.demoLines = lines;
+    this.demoNote = note;
+    this.paths.pushPath({ name: 'demo-placeholder' });
+  }
+
+  private openDemoBotChat(bot: BotRow): void {
+    const agent = new AgentSession();
+    agent.paneKey = 'demo-bot-pane-' + bot.id;
+    agent.sessionId = 'demo-bot-' + bot.id;
+    agent.agent = bot.agent;
+    agent.agentType = bot.agent;
+    agent.state = bot.status.length > 0 ? bot.status : 'done';
+    agent.title = bot.name;
+    agent.conversationName = bot.name;
+    agent.lastAssistantMessage = bot.preview;
+    agent.updatedAt = bot.lastActivityAt;
+    agent.structured = true;
+    const ref = new SessionRef();
+    ref.workspaceId = '';
+    ref.workspaceName = bot.name;
+    ref.repo = '';
+    ref.path = '';
+    ref.hostId = bot.hostId;
+    ref.agent = agent;
+    this.openSession(ref);
   }
 
   /**
@@ -471,7 +650,7 @@ struct Index {
    * restore notification, and only a rebound failure escalates to CONNECTING/ERROR.
    */
   private handleDrop(): void {
-    if (!this.wantConnection) {
+    if (this.demoMode || !this.wantConnection) {
       return;
     }
     this.dropCount++;
@@ -487,7 +666,7 @@ struct Index {
    * already gone, so reconnect now instead of letting every call time out one by one.
    */
   private handleForeground(): void {
-    if (!this.wantConnection) {
+    if (this.demoMode || !this.wantConnection) {
       return;
     }
     if (this.service.isConnected()) {
@@ -647,6 +826,10 @@ struct Index {
    * pass so a refresh that raced a write cannot land stale.
    */
   private async doRefresh(quiet: boolean = false): Promise<void> {
+    if (this.demoMode) {
+      this.refreshing = false;
+      return;
+    }
     if (!this.service.isConnected()) {
       this.refreshing = false;
       return;
@@ -705,6 +888,9 @@ struct Index {
 
   /** Refresh only when home is the visible screen; quiet refreshes are throttled for tab churn. */
   private refreshHome(quiet: boolean = true): void {
+    if (this.demoMode) {
+      return;
+    }
     if (this.status !== STATUS_CONNECTED || this.paths.size() > 0) {
       return;
     }
@@ -728,6 +914,10 @@ struct Index {
     this.detailSessions = [];
     this.detailTerminals = [];
     this.detailError = '';
+    if (this.demoMode) {
+      this.paths.pushPath({ name: 'demo-workspace' });
+      return;
+    }
     this.paths.pushPath({ name: 'workspace' });
     await this.reloadDetail();
   }
@@ -749,6 +939,11 @@ struct Index {
 
   private openBot(bot: BotRow): void {
     this.selectedBot = bot;
+    if (this.demoMode) {
+      Haptics.soft();
+      this.openDemoBotChat(bot);
+      return;
+    }
     this.paths.pushPath({ name: 'bot' });
   }
 
@@ -838,6 +1033,12 @@ struct Index {
     this.chatWorktreeId = ref.workspaceId;
     this.chatProject = projectLabel(ref.repo, ref.path);
     this.chatDraft = ref.draft;
+    if (this.demoMode) {
+      this.chatHost = '';
+      this.chatDraft = '';
+      this.paths.pushPath({ name: 'demo-chat' });
+      return;
+    }
     this.paths.pushPath({ name: 'chat' });
   }
 
@@ -851,6 +1052,11 @@ struct Index {
    * openBotHome. Bot settings stay one tap away from the 机器人 tab instead.
    */
   private async openBotHome(bot: BotRow, ask: string = ''): Promise<void> {
+    if (this.demoMode) {
+      Haptics.soft();
+      this.openDemoBotChat(bot);
+      return;
+    }
     if (!this.service.isConnected()) {
       return;
     }
@@ -940,6 +1146,11 @@ struct Index {
   }
 
   private openTasks(): void {
+    if (this.demoMode) {
+      this.openDemoPlaceholder('Linear 任务', '示例任务 · 演示模式', DEMO_TASKS_LINES,
+        '演示模式不连接真实电脑，任务列表为虚构示例。');
+      return;
+    }
     this.paths.pushPath({ name: 'tasks' });
   }
 
@@ -949,10 +1160,20 @@ struct Index {
   }
 
   private openAutomations(): void {
+    if (this.demoMode) {
+      this.openDemoPlaceholder('自动化', '示例任务 · 演示模式', DEMO_AUTOMATION_LINES,
+        '演示模式不连接真实电脑，自动化列表为虚构示例。');
+      return;
+    }
     this.paths.pushPath({ name: 'automations' });
   }
 
   private openMcp(): void {
+    if (this.demoMode) {
+      this.openDemoPlaceholder('MCP 服务器', '示例列表 · 演示模式', DEMO_MCP_LINES,
+        '演示模式不连接真实电脑，MCP 服务器列表为虚构示例。');
+      return;
+    }
     this.paths.pushPath({ name: 'mcp' });
   }
 
@@ -961,12 +1182,21 @@ struct Index {
   }
 
   private openHistory(): void {
+    if (this.demoMode) {
+      this.openDemoPlaceholder('历史会话', '示例会话 · 演示模式', DEMO_HISTORY_LINES,
+        '演示模式不连接真实电脑，历史会话为虚构示例。');
+      return;
+    }
     this.paths.pushPath({ name: 'agent-history' });
   }
 
   /** Swipe/menu pin and read marks go to the host, then the list is re-read from it. */
   private async setFlags(row: WorkspaceRow, isUnread: boolean | undefined,
     isPinned: boolean | undefined): Promise<void> {
+    if (this.demoMode) {
+      promptAction.showToast({ message: '演示模式使用固定示例数据' });
+      return;
+    }
     if (!this.service.isConnected()) {
       return;
     }
@@ -1067,6 +1297,9 @@ struct Index {
   }
 
   private statusText(): string {
+    if (this.demoMode) {
+      return '演示模式 · 本地示例数据';
+    }
     if (this.status === STATUS_CONNECTING) {
       return this.retryNote.length > 0 ? this.retryNote : '正在连接…';
     }
@@ -1094,7 +1327,55 @@ struct Index {
 
   @Builder
   destination(name: string) {
-    if (name === 'workspace') {
+    if (name === 'demo-workspace') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop({ parallax: this.drift })
+          DemoWorkspacePage({
+            row: this.selected,
+            onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
+            onBack: (): void => { this.popHome(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.canvas'))
+    } else if (name === 'demo-chat') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          DemoChatPage({
+            session: this.selectedChat,
+            project: this.chatProject,
+            onBack: (): void => { this.popHome(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.canvas'))
+      .systemTransition(NavigationSystemTransitionType.NONE)
+    } else if (name === 'demo-placeholder') {
+      NavDestination() {
+        Stack() {
+          OrcaBackdrop()
+          DemoPlaceholderPage({
+            title: this.demoTitle,
+            subtitle: this.demoSubtitle,
+            lines: this.demoLines,
+            note: this.demoNote,
+            onBack: (): void => { this.popHome(); }
+          })
+        }
+        .width('100%')
+        .height('100%')
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.canvas'))
+    } else if (name === 'workspace') {
       NavDestination() {
         Stack() {
           OrcaBackdrop({ parallax: this.drift })
@@ -1310,6 +1591,7 @@ struct Index {
             computers: this.computerLabels(),
             links: this.linkStates,
             automationCount: this.automationCount,
+            demoMode: this.demoMode,
             onAddLink: (link: string): void => { this.addHostLink(link); },
             onRemoveLink: (index: number): void => { this.removeLink(index); },
             onReconnect: (): void => { this.retryNow(); },
@@ -1319,6 +1601,9 @@ struct Index {
             onOpenAutomations: (): void => { this.openAutomations(); },
             onOpenMcp: (): void => { this.openMcp(); },
             onOpenOptics: (): void => { this.openOptics(); },
+            onExitDemo: (): void => { Haptics.soft(); this.exitDemo(); },
+            onReplayGuide: (): void => { Haptics.soft(); this.replayGuide(); },
+            onEnterDemo: (): void => { Haptics.soft(); this.enterDemo(true); },
             onBack: (): void => { this.popHome(); }
           })
         }
@@ -1628,6 +1913,33 @@ struct Index {
             Haptics.soft();
             this.scanPairingCode();
           })
+        Button('先体验演示模式')
+          .width('100%')
+          .height(48)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .backgroundColor($r('app.color.subtle'))
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .borderRadius(24)
+          .onClick((): void => {
+            Haptics.soft();
+            this.enterDemo(true);
+          })
+        Row({ space: 10 }) {
+          Text('没有桌面端？演示模式使用虚构示例数据，不会连接或上传任何内容。')
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+            .lineHeight(16)
+            .layoutWeight(1)
+          Text('查看引导')
+            .fontSize(12)
+            .fontColor($r('app.color.primary_action'))
+            .padding({ left: 4, top: 4, bottom: 4 })
+            .onClick((): void => { this.openGuideFromPair(); })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
         Text('桌面端运行 orca pair 获取链接或二维码；手机需能访问该主机地址。链接保存在本机，下次启动自动重连。')
           .fontSize(11)
           .fontColor($r('app.color.faint'))
@@ -1652,6 +1964,11 @@ struct Index {
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  /** Tab headers sit under the demo banner, which already absorbs the status-bar inset. */
+  private tabTopInset(): number {
+    return this.demoMode ? 2 : this.topInset();
   }
 
   /**
@@ -1699,17 +2016,21 @@ struct Index {
     HdsTabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
       TabContent() {
         OverviewTab({
-          topInset: this.topInset(),
+          topInset: this.tabTopInset(),
           bots: this.bots,
           rows: this.rows,
           refreshing: this.refreshing,
-          onRefresh: (): void => { this.doRefresh(); },
+          onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onOpenBot: (bot: BotRow): void => { this.openBotHome(bot); },
           onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
           onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
           onNewWorkspace: (): void => {
             Haptics.soft();
+            if (this.demoMode) {
+              promptAction.showToast({ message: '演示模式不支持新建工作区' });
+              return;
+            }
             this.showCreate = true;
           },
           onOpenTasks: (): void => { this.openTasks(); },
@@ -1731,14 +2052,19 @@ struct Index {
       .tabBar(this.tabItem(0, '总览', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
       TabContent() {
         BotsTab({
-          topInset: this.topInset(),
+          topInset: this.tabTopInset(),
           bots: this.bots,
           service: this.service,
+          demoMode: this.demoMode,
           refreshing: this.refreshing,
-          onRefresh: (): void => { this.doRefresh(); },
+          onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onNewBot: (): void => {
             Haptics.soft();
+            if (this.demoMode) {
+              promptAction.showToast({ message: '演示模式不支持新建机器人' });
+              return;
+            }
             this.openNewBot();
           },
           onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
@@ -1748,10 +2074,10 @@ struct Index {
       .tabBar(this.tabItem(1, '机器人', $r('sys.symbol.person_2'), $r('sys.symbol.person_2_fill')))
       TabContent() {
         SessionsTab({
-          topInset: this.topInset(),
+          topInset: this.tabTopInset(),
           rows: this.rows,
           refreshing: this.refreshing,
-          onRefresh: (): void => { this.doRefresh(); },
+          onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
           onScrollY: (offset: number): void => { this.drift = offset; }
@@ -1760,10 +2086,10 @@ struct Index {
       .tabBar(this.tabItem(2, '会话', $r('sys.symbol.text_bubble_left_2'), $r('sys.symbol.text_bubble_left_2')))
       TabContent() {
         WorkspacesTab({
-          topInset: this.topInset(),
+          topInset: this.tabTopInset(),
           rows: this.rows,
           refreshing: this.refreshing,
-          onRefresh: (): void => { this.doRefresh(); },
+          onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onOpenWorkspace: (row: WorkspaceRow): void => { this.openWorkspace(row); },
           onTogglePin: (row: WorkspaceRow): void => { this.setFlags(row, undefined, !row.isPinned); },
@@ -1773,20 +2099,42 @@ struct Index {
       }
       .tabBar(this.tabItem(3, '工作区', $r('sys.symbol.folder'), $r('sys.symbol.folder_fill')))
       TabContent() {
-        AutomationsPage({
-          service: this.service,
-          hostId: '',
-          embedded: true,
-          onBack: (): void => {}
-        })
+        if (this.demoMode) {
+          DemoPlaceholderPage({
+            title: '自动化',
+            subtitle: '示例任务 · 演示模式',
+            lines: DEMO_AUTOMATION_LINES,
+            note: '演示模式不连接真实电脑，自动化列表为虚构示例。',
+            showBack: false,
+            topInset: this.tabTopInset()
+          })
+        } else {
+          AutomationsPage({
+            service: this.service,
+            hostId: '',
+            embedded: true,
+            onBack: (): void => {}
+          })
+        }
       }
       .tabBar(this.tabItem(4, '自动化', $r('sys.symbol.calendar_badge_clock'),
         $r('sys.symbol.calendar_badge_clock')))
       TabContent() {
-        UsageTab({
-          service: this.service,
-          topInset: this.topInset()
-        })
+        if (this.demoMode) {
+          DemoPlaceholderPage({
+            title: '使用情况',
+            subtitle: '示例统计 · 演示模式',
+            lines: DEMO_USAGE_LINES,
+            note: '演示模式不连接真实电脑，以上为虚构示例数据。',
+            showBack: false,
+            topInset: this.tabTopInset()
+          })
+        } else {
+          UsageTab({
+            service: this.service,
+            topInset: this.topInset()
+          })
+        }
       }
       .tabBar(this.tabItem(5, '使用情况', $r('sys.symbol.gauge_with_dots_needle_33percent'),
         $r('sys.symbol.gauge_with_dots_needle_33percent')))
@@ -1892,87 +2240,158 @@ struct Index {
     .height('100%')
   }
 
+  @Builder
+  demoBanner() {
+    Row({ space: 8 }) {
+      Row({ space: 6 }) {
+        Circle({ width: 7, height: 7 })
+          .fill($r('app.color.active_dot'))
+        Text('演示模式 · 虚构示例数据')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+
+      Text('引导')
+        .fontSize(11)
+        .fontColor($r('app.color.ink_soft'))
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .borderRadius(12)
+        .backgroundColor($r('app.color.subtle'))
+        .onClick((): void => {
+          Haptics.soft();
+          this.replayGuide();
+        })
+      Text('退出演示')
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.on_primary_action'))
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .borderRadius(12)
+        .backgroundColor($r('app.color.primary_action'))
+        .onClick((): void => {
+          Haptics.soft();
+          this.exitDemo();
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 14, top: this.topInset() + 6, bottom: 8 })
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassThin())
+    .border({ width: { bottom: 1 }, color: $r('app.color.header_border') })
+    .alignItems(VerticalAlign.Center)
+  }
+
   build() {
-    HdsNavigation(this.paths) {
-      Stack() {
-        Column()
+    Stack() {
+      HdsNavigation(this.paths) {
+        Stack() {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.canvas'))
+          // 底纹和点阵合成一层，给透镜当「玻璃下面那层」抓。
+          Stack() {
+            OrcaBackdrop()
+            // 首页点阵：叠在底纹之上、卡片之下，跟着滚动起伏；透明度压到 0.25 只做气氛。
+            if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
+              DotField({ gap: 34, frameMs: 33, drift: this.drift, alphaBase: 0.25 })
+                .width('100%')
+                .height('100%')
+                .hitTestBehavior(HitTestMode.Transparent)
+            }
+          }
           .width('100%')
           .height('100%')
-          .backgroundColor($r('app.color.canvas'))
-        // 底纹和点阵合成一层，给透镜当「玻璃下面那层」抓。
-        Stack() {
-          OrcaBackdrop()
-          // 首页点阵：叠在底纹之上、卡片之下，跟着滚动起伏；透明度压到 0.25 只做气氛。
-          if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
-            DotField({ gap: 34, frameMs: 33, drift: this.drift, alphaBase: 0.25 })
+          .id(BACKDROP_ID)
+          if (this.restoring) {
+            // 有保存的链接就只停留在加载态：绝不能在中转/直连还没回来时把人拽回配对页。
+            Column({ space: 12 }) {
+              LoadingProgress()
+                .width(40)
+                .height(40)
+                .color($r('app.color.ink'))
+              Text(this.retryNote.length > 0 ? this.retryNote : '正在连接已保存的电脑…')
+                .fontSize(12)
+                .fontColor($r('app.color.muted'))
+                .textAlign(TextAlign.Center)
+                .padding({ left: 32, right: 32 })
+            }
+          } else if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
+            if (this.demoMode) {
+              Column() {
+                this.demoBanner()
+                Stack() {
+                  this.tabsView()
+                }
+                .width('100%')
+                .layoutWeight(1)
+              }
               .width('100%')
               .height('100%')
-              .hitTestBehavior(HitTestMode.Transparent)
+            } else {
+              this.tabsView()
+            }
+          } else {
+            this.pairView()
+          }
+          // A drop keeps the page and its content; this pill is the only sign the link is re-dialing.
+          if (this.linkPillVisible()) {
+            Row({ space: 7 }) {
+              if (this.status === STATUS_ERROR) {
+                Circle({ width: 7, height: 7 })
+                  .fill($r('app.color.danger'))
+              } else {
+                LoadingProgress()
+                  .width(13)
+                  .height(13)
+                  .color($r('app.color.muted'))
+              }
+              Text(this.linkPillText())
+                .fontSize(11)
+                .fontColor($r('app.color.ink_soft'))
+            }
+            .padding({ left: 12, right: 14, top: 6, bottom: 6 })
+            .borderRadius(20)
+            .backgroundBlurStyle(GLASS_BLUR_THIN)
+            .systemMaterial(glassThin())
+            .border({ width: 1, color: $r('app.color.card_border') })
+            .align(Alignment.Top)
+            .margin({ top: this.topInset() + 8 })
+            .hitTestBehavior(this.status === STATUS_ERROR ? HitTestMode.Default : HitTestMode.Transparent)
+            .onClick((): void => {
+              if (this.status === STATUS_ERROR) {
+                this.retryNow();
+              }
+            })
+            .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
+          }
+          if (this.showCreate) {
+            this.createSheet()
           }
         }
         .width('100%')
         .height('100%')
-        .id(BACKDROP_ID)
-        if (this.restoring) {
-          // 有保存的链接就只停留在加载态：绝不能在中转/直连还没回来时把人拽回配对页。
-          Column({ space: 12 }) {
-            LoadingProgress()
-              .width(40)
-              .height(40)
-              .color($r('app.color.ink'))
-            Text(this.retryNote.length > 0 ? this.retryNote : '正在连接已保存的电脑…')
-              .fontSize(12)
-              .fontColor($r('app.color.muted'))
-              .textAlign(TextAlign.Center)
-              .padding({ left: 32, right: 32 })
-          }
-        } else if (this.status === STATUS_CONNECTED || this.rows.length > 0) {
-          this.tabsView()
-        } else {
-          this.pairView()
-        }
-        // A drop keeps the page and its content; this pill is the only sign the link is re-dialing.
-        if (this.linkPillVisible()) {
-          Row({ space: 7 }) {
-            if (this.status === STATUS_ERROR) {
-              Circle({ width: 7, height: 7 })
-                .fill($r('app.color.danger'))
-            } else {
-              LoadingProgress()
-                .width(13)
-                .height(13)
-                .color($r('app.color.muted'))
-            }
-            Text(this.linkPillText())
-              .fontSize(11)
-              .fontColor($r('app.color.ink_soft'))
-          }
-          .padding({ left: 12, right: 14, top: 6, bottom: 6 })
-          .borderRadius(20)
-          .backgroundBlurStyle(GLASS_BLUR_THIN)
-          .systemMaterial(glassThin())
-          .border({ width: 1, color: $r('app.color.card_border') })
-          .align(Alignment.Top)
-          .margin({ top: this.topInset() + 8 })
-          .hitTestBehavior(this.status === STATUS_ERROR ? HitTestMode.Default : HitTestMode.Transparent)
-          .onClick((): void => {
-            if (this.status === STATUS_ERROR) {
-              this.retryNow();
-            }
-          })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
-        }
-        if (this.showCreate) {
-          this.createSheet()
-        }
       }
+      .navDestination(this.destination)
+      .mode(NavigationMode.Stack)
+      .hideTitleBar(true)
+      .hideBackButton(true)
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       .width('100%')
       .height('100%')
+
+      if (this.showGuide) {
+        GuidePage({
+          onFinish: (): void => { this.finishGuide(); },
+          onSkip: (): void => { this.skipGuide(); }
+        })
+      }
     }
-    .navDestination(this.destination)
-    .mode(NavigationMode.Stack)
-    .hideTitleBar(true)
-    .hideBackButton(true)
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    .width('100%')
+    .height('100%')
   }
 }
