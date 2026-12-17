@@ -1,9 +1,7 @@
 import { common } from '@kit.AbilityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
 import { curves, promptAction } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { parsePairingInput } from '../orca/protocol/pairing';
+import { scanPairingLink } from '../orca/platform/scanPairing';
 import { HdsNavigation, hdsMaterial, HdsTabs, HdsTabsController, SystemMaterialParams } from '@kit.UIDesignKit';
 import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab, projectLabel } from '../orca/app/WorkspaceModels';
@@ -56,7 +54,6 @@ import { LinearIssueInfo } from '../orca/app/tasksApi';
 import { AutomationsPage } from './automations/AutomationsPage';
 import { UsageTab } from './stats/UsageTab';
 import { McpServersPage } from './mcp/McpServersPage';
-import { OpticsLabPage } from './optics/OpticsLabPage';
 import { AgentHistoryPage } from './history/AgentHistoryPage';
 import { readAutomations } from '../orca/app/automationApi';
 import { hostErrorText } from '../orca/app/hostErrors';
@@ -525,9 +522,8 @@ struct Index {
   }
 
   /**
-   * Scan the desktop pairing QR with the system scan UI. The default UI is pre-granted camera
-   * access by the system, so no CAMERA permission is requested or declared. The scanned text is
-   * the same `orca://pair?code=...` link the desktop copies, so it goes through manualConnect.
+   * Scan the desktop pairing QR with the system scan UI. The scanned text is the same
+   * `orca://pair?code=...` link the desktop copies, so it goes through manualConnect.
    */
   private async scanPairingCode(): Promise<void> {
     if (this.scanning || this.status === STATUS_CONNECTING) {
@@ -539,35 +535,14 @@ struct Index {
     }
     this.scanning = true;
     this.errorText = '';
-    try {
-      const options: scanBarcode.ScanOptions = {
-        scanTypes: [scanCore.ScanType.QR_CODE]
-      };
-      const result: scanBarcode.ScanResult = await scanBarcode.startScanForResult(this.context, options);
-      const scanned: string = result.originalValue.trim();
-      if (parsePairingInput(scanned) === null) {
-        hilog.warn(DOMAIN, TAG, 'scan rejected: not a valid pairing link');
-        this.errorText = '扫到的二维码不是有效的 Orca 配对链接';
-        return;
-      }
-      hilog.info(DOMAIN, TAG, 'scan accepted a pairing link');
-      this.input = scanned;
-      await this.manualConnect();
-    } catch (err) {
-      const code: number = (err as BusinessError).code;
-      if (code === 1000500002) {
-        hilog.info(DOMAIN, TAG, 'scan cancelled by user');
-        this.errorText = '已取消扫码';
-      } else if (code === 201) {
-        hilog.warn(DOMAIN, TAG, 'scan denied: camera permission, code=%{public}d', code);
-        this.errorText = '没有相机权限，请在系统设置中允许后重试，或粘贴配对链接';
-      } else {
-        hilog.warn(DOMAIN, TAG, 'scan failed, code=%{public}d', code);
-        this.errorText = '扫码失败，请重试或粘贴配对链接';
-      }
-    } finally {
-      this.scanning = false;
+    const result = await scanPairingLink(this.context);
+    this.scanning = false;
+    if (!result.ok) {
+      this.errorText = result.message;
+      return;
     }
+    this.input = result.link;
+    await this.manualConnect();
   }
 
   private async retryNow(): Promise<void> {
@@ -956,10 +931,6 @@ struct Index {
     this.paths.pushPath({ name: 'mcp' });
   }
 
-  private openOptics(): void {
-    this.paths.pushPath({ name: 'optics' });
-  }
-
   private openHistory(): void {
     this.paths.pushPath({ name: 'agent-history' });
   }
@@ -1318,7 +1289,6 @@ struct Index {
             onOpenTasks: (): void => { this.openTasks(); },
             onOpenAutomations: (): void => { this.openAutomations(); },
             onOpenMcp: (): void => { this.openMcp(); },
-            onOpenOptics: (): void => { this.openOptics(); },
             onBack: (): void => { this.popHome(); }
           })
         }
@@ -1355,19 +1325,6 @@ struct Index {
             hostId: '',
             onBack: (): void => { this.popHome(); }
           })
-        }
-        .width('100%')
-        .height('100%')
-      }
-      .hideTitleBar(true)
-      // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
-      // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
-      .backgroundColor($r('app.color.canvas'))
-    } else if (name === 'optics') {
-      NavDestination() {
-        Stack() {
-          OrcaBackdrop()
-          OpticsLabPage({ onBack: (): void => { this.popHome(); } })
         }
         .width('100%')
         .height('100%')
@@ -1568,7 +1525,7 @@ struct Index {
       .border({ width: 1, color: $r('app.color.card_border') })
 
       Column({ space: 14 }) {
-        Text('Orca 原生客户端')
+        Text('Orca')
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink'))

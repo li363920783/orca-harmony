@@ -6,6 +6,8 @@ import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, SPRING } from '..
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { GlassChip } from './PageChips';
 import { LinkStatus } from '../orca/app/ConnectionService';
+import { Haptics } from '../orca/platform/Haptics';
+import { scanPairingLink } from '../orca/platform/scanPairing';
 import {
   applyAppearanceMode, AppearancePrefs, appearanceStore, FONT_LARGE, FONT_NORMAL, FONT_SMALL, fontLabel,
   loadAppearance, MODE_DARK, MODE_LIGHT, MODE_SYSTEM, modeLabel, persistAppearance, scaled
@@ -36,9 +38,10 @@ export struct SettingsPage {
   @Event onOpenTasks: () => void = (): void => {};
   @Event onOpenAutomations: () => void = (): void => {};
   @Event onOpenMcp: () => void = (): void => {};
-  @Event onOpenOptics: () => void = (): void => {};
 
   @Local newLink: string = '';
+  @Local scanning: boolean = false;
+  @Local scanError: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local versionName: string = '';
   @Local versionCode: number = 0;
@@ -69,6 +72,22 @@ export struct SettingsPage {
 
   private context(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
+  }
+
+  private async scanAndAdd(): Promise<void> {
+    if (this.scanning) {
+      return;
+    }
+    this.scanning = true;
+    this.scanError = '';
+    const result = await scanPairingLink(this.context());
+    this.scanning = false;
+    if (!result.ok) {
+      this.scanError = result.message;
+      return;
+    }
+    this.newLink = result.link;
+    this.onAddLink(result.link);
   }
 
   private chooseMode(mode: string): void {
@@ -262,7 +281,6 @@ export struct SettingsPage {
               this.automationCount > 0 ? this.automationCount + ' 个任务 · 定时、事件与一次性' : '定时、事件与一次性任务',
               this.onOpenAutomations)
             this.entryRow('MCP 服务器', '命令、URL、Agent 开关与登录状态', this.onOpenMcp)
-            this.entryRow('光学与场', '贝塞尔节点图、7×7 取色放大镜、磁力微点场', this.onOpenOptics)
           }
           .width('100%')
           .padding(18)
@@ -357,21 +375,45 @@ export struct SettingsPage {
               .height(44)
               .fontSize(13)
               .onChange((value: string): void => { this.newLink = value; })
-            Button('添加并连接')
-              .width('100%')
-              .height(44)
-              .fontSize(14)
-              .fontColor($r('app.color.ink'))
-              .backgroundColor(Color.Transparent)
-              .backgroundBlurStyle(GLASS_BLUR_THIN)
-              .systemMaterial(glassThin())
-              .border({ width: 1, color: $r('app.color.card_border') })
-              .borderRadius(16)
-              .onClick((): void => {
-                const link = this.newLink;
-                this.newLink = '';
-                this.onAddLink(link);
-              })
+            Row({ space: 10 }) {
+              Button(this.scanning ? '扫码中…' : '扫码添加')
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(14)
+                .fontColor($r('app.color.ink'))
+                .backgroundColor(Color.Transparent)
+                .backgroundBlurStyle(GLASS_BLUR_THIN)
+                .systemMaterial(glassThin())
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .borderRadius(16)
+                .enabled(!this.scanning)
+                .onClick((): void => {
+                  Haptics.soft();
+                  this.scanAndAdd();
+                })
+              Button('添加并连接')
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(14)
+                .fontColor($r('app.color.ink'))
+                .backgroundColor(Color.Transparent)
+                .backgroundBlurStyle(GLASS_BLUR_THIN)
+                .systemMaterial(glassThin())
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .borderRadius(16)
+                .onClick((): void => {
+                  const link = this.newLink;
+                  this.newLink = '';
+                  this.onAddLink(link);
+                })
+            }
+            .width('100%')
+            if (this.scanError.length > 0) {
+              Text(this.scanError)
+                .fontSize(11)
+                .fontColor($r('app.color.error_text'))
+                .width('100%')
+            }
             Text('每台电脑一条独立连接，列表按电脑分段；配对链接含 device token，不要外发。')
               .fontSize(11)
               .fontColor($r('app.color.faint'))
@@ -511,7 +553,7 @@ export struct SettingsPage {
           // 关于
           Column({ space: 10 }) {
             this.cardTitle('关于')
-            this.metaRow('应用', 'Orca Native')
+            this.metaRow('应用', 'Orca')
             this.metaRow('版本', this.versionName.length > 0 ? this.versionName : '未知')
             this.metaRow('构建号', this.versionCode > 0 ? '' + this.versionCode : '未知')
             this.metaRow('构建类型', this.isDebug ? '调试' : '发布')
@@ -536,7 +578,7 @@ export struct SettingsPage {
             .border({ width: 1, color: $r('app.color.danger') })
             .borderRadius(18)
             .onClick((): void => { this.onChangeLink(); })
-          Text('Orca Native · 原生鸿蒙客户端')
+          Text('Orca')
             .fontSize(11)
             .fontColor($r('app.color.faint'))
             .width('100%')
