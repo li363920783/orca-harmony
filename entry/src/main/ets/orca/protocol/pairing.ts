@@ -33,12 +33,76 @@ interface PairingOfferJson {
   relay?: PairingRelayJson
 }
 
+const WEB_PAIRING_KEYS: string[] = ['pairing', 'pair', 'code', 'token']
+
 /**
- * Accepts the copied deep link or the bare base64url code. Returns null for anything
- * that is not a v2 offer with a canonical 32-byte public key.
+ * Accepts the copied deep link, the bare base64url code, or a desktop web pairing URL
+ * (`https://<host>/web-index.html#pairing=<orca://pair?code=...>` and the web app's
+ * `pairing` / `pair` / `code` / `token` query params). Returns null for anything that is
+ * not a v2 offer with a canonical 32-byte public key.
  */
 export function parsePairingInput(input: string): PairingOffer | null {
   const trimmed = input.trim()
+  if (trimmed.length === 0) {
+    return null
+  }
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith('orca://')) {
+    return decodeOfferUrl(trimmed)
+  }
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return decodeWebPairingUrl(trimmed)
+  }
+  return decodeCode(trimmed)
+}
+
+/**
+ * Mirrors desktop `readPairingInputFromLocation` + `parseWebPairingInput`: query params
+ * win over the hash, hash keys are read in the same order, and a raw `orca://pair...` or
+ * bare code hash is accepted as-is.
+ */
+function decodeWebPairingUrl(url: string): PairingOffer | null {
+  const schemeEnd = url.indexOf('://')
+  if (schemeEnd < 0) {
+    return null
+  }
+  const rest = url.substring(schemeEnd + 3)
+  let hostEnd = rest.length
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest.charAt(i)
+    if (ch === '/' || ch === '?' || ch === '#') {
+      hostEnd = i
+      break
+    }
+  }
+  if (hostEnd === 0) {
+    return null
+  }
+  const hashStart = rest.indexOf('#')
+  const beforeHash = hashStart >= 0 ? rest.substring(0, hashStart) : rest
+  const hash = hashStart >= 0 ? rest.substring(hashStart + 1).trim() : ''
+  const queryStart = beforeHash.indexOf('?')
+  const search = queryStart >= 0 ? beforeHash.substring(queryStart + 1) : ''
+
+  const fromSearch = findWebParam(search)
+  if (fromSearch !== null) {
+    return decodeUnwrapped(fromSearch)
+  }
+  if (hash.length === 0) {
+    return null
+  }
+  if (hash.toLowerCase().startsWith('orca://pair')) {
+    return decodeOfferUrl(hash)
+  }
+  const fromHash = findWebParam(hash)
+  if (fromHash !== null) {
+    return decodeUnwrapped(fromHash)
+  }
+  return decodeUnwrapped(hash)
+}
+
+function decodeUnwrapped(value: string): PairingOffer | null {
+  const trimmed = value.trim()
   if (trimmed.length === 0) {
     return null
   }
@@ -46,6 +110,33 @@ export function parsePairingInput(input: string): PairingOffer | null {
     return decodeOfferUrl(trimmed)
   }
   return decodeCode(trimmed)
+}
+
+/** First non-empty value for the web app's pairing keys, in key order. */
+function findWebParam(params: string): string | null {
+  if (params.length === 0) {
+    return null
+  }
+  const pairs = params.split('&')
+  for (let k = 0; k < WEB_PAIRING_KEYS.length; k++) {
+    const key = WEB_PAIRING_KEYS[k]
+    for (let i = 0; i < pairs.length; i++) {
+      const part = pairs[i]
+      const equals = part.indexOf('=')
+      const name = decodeFormComponent(equals >= 0 ? part.substring(0, equals) : part)
+      if (name === key && equals >= 0) {
+        const value = decodeFormComponent(part.substring(equals + 1)).trim()
+        if (value.length > 0) {
+          return value
+        }
+      }
+    }
+  }
+  return null
+}
+
+function decodeFormComponent(value: string): string {
+  return decodeURIComponentSafe(value.replace(/\+/g, ' '))
 }
 
 export function decodeOfferUrl(url: string): PairingOffer | null {

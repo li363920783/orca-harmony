@@ -903,15 +903,26 @@ struct Index {
       result.message = '请先粘贴配对链接';
       return result;
     }
-    if (parsePairingInput(trimmed) === null) {
+    const offer = parsePairingInput(trimmed);
+    if (offer === null) {
       result.message = '不是有效的 Orca 配对链接';
       return result;
     }
+    hilog.info(DOMAIN, TAG, 'addHostLink accepted endpoint=%{public}s kind=%{public}s',
+      offer.endpoint, offer.relay !== undefined ? 'relay' : 'direct');
     const existed: boolean = this.savedLinks.indexOf(trimmed) >= 0;
     this.wantConnection = true;
     const next: string[] = existed ? this.savedLinks.slice() : this.savedLinks.concat([trimmed]);
+    let saveFailed: boolean = false;
     if (!existed && this.store !== undefined) {
-      await this.store.saveAll(next);
+      try {
+        await this.store.saveAll(next);
+      } catch (err) {
+        // Keystore failure must not block using the link in this session.
+        saveFailed = true;
+        hilog.warn(DOMAIN, TAG, 'addHostLink save failed, continuing in memory: %{public}s',
+          err instanceof Error ? err.message : 'unknown');
+      }
     }
     if (this.connecting) {
       await new Promise<void>((resolve: () => void): void => {
@@ -942,6 +953,9 @@ struct Index {
     } else {
       result.ok = false;
       result.message = '连接未完成，请稍后重试';
+    }
+    if (saveFailed) {
+      result.message = result.message + '（链接未能保存到本机，重启后需重新配对）';
     }
     return result;
   }

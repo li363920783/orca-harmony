@@ -4,10 +4,13 @@
 import {
   decodeBase64,
   encodeBase64,
+  encodeBase64Url,
   utf8Encode
 } from './bytes'
 import { boxSharedKey, secretboxOpen, secretboxSeal, x25519 } from './nacl'
 import { hkdfSha256, sha256 } from './sha256'
+import { parsePairingInput } from '../protocol/pairing'
+import type { PairingOffer } from '../protocol/pairing'
 import { parseRelayHello, relayCredentialHash, relayHelloRefusal } from '../protocol/relay'
 import type { RelayCredential } from '../protocol/relay'
 
@@ -104,6 +107,69 @@ export function runSelfTests(): SelfTestResult {
       resumed.acceptedCredentialVersion === 3 && resumed.resumeExpiresAt === 2 &&
       relayHelloRefusal(stale, resume).indexOf('version mismatch') >= 0 &&
       relayHelloRefusal(refused, invite) === 'relay refused the invite credential: 4401'
+  }) && ok
+
+  ok = check(lines, 'pairing: web #pairing=, query params, orca:// and bare code parse v2 offers', () => {
+    const key = encodeBase64(Uint8Array.from(SEQUENCE_32))
+    const json = '{"v":2,"endpoint":"wss://demo.example","deviceToken":"fake-device-token",' +
+      '"publicKeyB64":"' + key + '","pairedDeviceId":"demo-device","scope":"runtime"}'
+    const code = encodeBase64Url(utf8Encode(json))
+    const inner = 'orca://pair?code=' + code
+    const offers: Array<PairingOffer | null> = [
+      parsePairingInput('orca://pair?code=' + code),
+      parsePairingInput(code),
+      parsePairingInput('https://demo.example/web-index.html#pairing=' + encodeURIComponent(inner)),
+      parsePairingInput('https://demo.example/web-index.html#pairing=' + inner),
+      parsePairingInput('https://demo.example/web-index.html#' + inner),
+      parsePairingInput('https://demo.example/web-index.html#pairing=' + code),
+      parsePairingInput('https://demo.example/web-index.html?pairing=' + encodeURIComponent(inner)),
+      parsePairingInput('https://demo.example/web-index.html?pair=' + encodeURIComponent(code)),
+      parsePairingInput('https://demo.example/web-index.html?code=' + encodeURIComponent(code)),
+      parsePairingInput('https://demo.example/web-index.html?token=' + encodeURIComponent(code))
+    ]
+    for (let i = 0; i < offers.length; i++) {
+      const offer = offers[i]
+      if (offer === null || offer.endpoint !== 'wss://demo.example' ||
+        offer.deviceToken !== 'fake-device-token' || offer.scope !== 'runtime' ||
+        offer.publicKeyB64 !== key || offer.relay !== undefined) {
+        return false
+      }
+    }
+    return true
+  }) && ok
+
+  ok = check(lines, 'pairing: invalid offers, bad keys and malformed web URLs are rejected', () => {
+    const key = encodeBase64(Uint8Array.from(SEQUENCE_32))
+    const key31 = encodeBase64(Uint8Array.from(range(31)))
+    const badVersion = encodeBase64Url(utf8Encode('{"v":3,"endpoint":"wss://demo.example",' +
+      '"deviceToken":"fake","publicKeyB64":"' + key + '"}'))
+    const missingToken = encodeBase64Url(utf8Encode('{"v":2,"endpoint":"wss://demo.example",' +
+      '"publicKeyB64":"' + key + '"}'))
+    const badKey = encodeBase64Url(utf8Encode('{"v":2,"endpoint":"wss://demo.example",' +
+      '"deviceToken":"fake","publicKeyB64":"not-a-key"}'))
+    const shortKey = encodeBase64Url(utf8Encode('{"v":2,"endpoint":"wss://demo.example",' +
+      '"deviceToken":"fake","publicKeyB64":"' + key31 + '"}'))
+    const cases: string[] = [
+      '   ',
+      'https://',
+      'https://?pairing=' + encodeURIComponent('orca://pair?code=' + badVersion),
+      'https://demo.example/web-index.html#pairing=',
+      'https://demo.example/web-index.html#pairing=not-a-code',
+      'https://demo.example/web-index.html?pairing=' + encodeURIComponent(badVersion),
+      'https://demo.example/web-index.html?code=' + encodeURIComponent(missingToken),
+      'https://demo.example/web-index.html?token=' + encodeURIComponent(badKey),
+      'https://demo.example/web-index.html#pairing=' +
+        encodeURIComponent('orca://pair?code=' + shortKey),
+      'orca://pair?code=not-a-code',
+      'orca://other?code=' + encodeURIComponent(badVersion),
+      'not a link'
+    ]
+    for (let i = 0; i < cases.length; i++) {
+      if (parsePairingInput(cases[i]) !== null) {
+        return false
+      }
+    }
+    return true
   }) && ok
 
   cachedSelfTest = { ok: ok, lines: lines }
