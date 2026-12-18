@@ -28,6 +28,12 @@ export function stateSpins(state: string): boolean {
   return state === 'working' || state === 'active';
 }
 
+/** States that draw a state badge over an agent brand mark. */
+export function stateHasBadge(state: string): boolean {
+  return stateSpins(state) || state === 'waiting' || state === 'blocked'
+    || state === 'permission' || state === 'done';
+}
+
 /**
  * One agent/session status mark: native spinner while working, a blue pause glyph while
  * waiting, an amber alert glyph when the row needs you, a green check when done, and a
@@ -109,7 +115,28 @@ export function itemStatusSymbol(status: string): Resource {
   return $r('sys.symbol.doc_plaintext');
 }
 
-/** Todo / inbox status tile: tinted vector glyph on the same rounded tile as shortcut rows. */
+/** Vector glyph, or an animated spinner while working, for a bot item status. */
+@ComponentV2
+export struct ItemStatusGlyph {
+  @Param status: string = '';
+  @Param glyphSize: number = 16;
+  @Param muted: boolean = false;
+
+  build() {
+    if (this.status === 'working') {
+      LoadingProgress()
+        .width(this.glyphSize + 2)
+        .height(this.glyphSize + 2)
+        .color(this.muted ? $r('app.color.muted') : itemStatusTint('working'))
+    } else {
+      SymbolGlyph(itemStatusSymbol(this.status))
+        .fontSize(this.glyphSize)
+        .fontColor([this.muted ? $r('app.color.muted') : itemStatusTint(this.status)])
+    }
+  }
+}
+
+/** Todo / inbox status tile: tinted vector glyph or animated working ring on the same rounded tile. */
 @ComponentV2
 export struct ItemStatusMark {
   @Param status: string = '';
@@ -118,9 +145,7 @@ export struct ItemStatusMark {
 
   build() {
     Stack() {
-      SymbolGlyph(itemStatusSymbol(this.status))
-        .fontSize(this.glyphSize)
-        .fontColor([itemStatusTint(this.status)])
+      ItemStatusGlyph({ status: this.status, glyphSize: this.glyphSize })
     }
     .width(this.tileSize)
     .height(this.tileSize)

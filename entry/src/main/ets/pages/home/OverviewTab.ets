@@ -11,8 +11,8 @@ import { agentRowPreview, botActivityLine } from '../../orca/app/androidLayout';
 import { HomeItemReplyInfo, HomeItemRow } from '../../orca/app/homeItems';
 import { ITEM_STATUS_NEEDS_YOU, statusLabel } from '../../orca/app/botItemsApi';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
-import { AgentMark } from '../../orca/ui/AgentMark';
-import { CountBadge, ItemStatusMark, StateMark } from '../../orca/ui/StatusDot';
+import { AgentStatusMark } from '../../orca/ui/AgentMark';
+import { CountBadge, ItemStatusMark } from '../../orca/ui/StatusDot';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { BACKDROP_ID, SPRING_SOFT } from '../../orca/ui/Chrome';
 
@@ -287,10 +287,14 @@ export struct OverviewTab {
   agentLine(ref: SessionRef) {
     Row({ space: 12 }) {
       Stack() {
-        StateMark({ state: ref.agent.state, diameter: 10 })
+        AgentStatusMark({
+          agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
+          state: ref.agent.state,
+          markSize: 20
+        })
       }
-      .width(24)
-      .height(24)
+      .width(26)
+      .height(26)
       .alignContent(Alignment.Top)
 
       Column({ space: 2 }) {
@@ -321,10 +325,6 @@ export struct OverviewTab {
           .width('100%')
 
         Row({ space: 6 }) {
-          AgentMark({
-            agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
-            markSize: 13
-          })
           Text(sessionFacts(ref, agentTitle(ref.agent)))
             .fontSize(12)
             .fontColor($r('app.color.muted'))
@@ -674,7 +674,7 @@ export struct OverviewTab {
             Blank().height(12)
           }
           .width('100%')
-          .padding({ left: 0, right: 0, bottom: 140 })
+          .padding({ left: 0, right: 0, bottom: 190 })
           .opacity(this.appear ? 1 : 0)
           .translate({ y: this.appear ? 0 : 12 })
           .animation({ duration: 240, curve: SPRING_SOFT })
@@ -706,7 +706,7 @@ export struct OverviewTab {
       })
       .opacity(this.fabIn ? 1 : 0)
       .animation({ duration: this.fabIn ? 220 : 140, curve: curves.springMotion(0.45, 0.8) })
-      .margin({ right: 18, bottom: 84 })
+      .margin({ right: 18, bottom: 120 })
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) {
           this.fabPressed = true;

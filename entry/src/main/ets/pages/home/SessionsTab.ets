@@ -4,8 +4,7 @@ import {
 } from '../../orca/app/WorkspaceModels';
 import { SESSION_PAGE_SIZE, hiddenOlderCount, visibleFlags } from '../../orca/app/sessionWindow';
 import { agentRowPreview } from '../../orca/app/androidLayout';
-import { StateMark } from '../../orca/ui/StatusDot';
-import { AgentMark } from '../../orca/ui/AgentMark';
+import { AgentStatusMark } from '../../orca/ui/AgentMark';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 
@@ -301,10 +300,14 @@ export struct SessionsTab {
   sessionRow(ref: SessionRef) {
     Row({ space: 12 }) {
       Stack() {
-        StateMark({ state: ref.agent.state, diameter: 10 })
+        AgentStatusMark({
+          agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
+          state: ref.agent.state,
+          markSize: 20
+        })
       }
-      .width(24)
-      .height(24)
+      .width(26)
+      .height(26)
       .alignContent(Alignment.Top)
 
       Column({ space: 2 }) {
@@ -334,10 +337,6 @@ export struct SessionsTab {
           .width('100%')
 
         Row({ space: 6 }) {
-          AgentMark({
-            agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
-            markSize: 13
-          })
           Text(sessionFacts(ref, agentTitle(ref.agent)))
             .fontSize(12)
             .fontColor($r('app.color.muted'))

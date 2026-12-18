@@ -338,6 +338,7 @@ struct Index {
   /** Enter local demo mode: fictional rows/bots, no socket, never written to the home cache. */
   private enterDemo(persist: boolean = true): void {
     this.wantConnection = false;
+    this.homeItemsEpoch++;
     if (this.pollTimer !== -1) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
@@ -386,6 +387,7 @@ struct Index {
   /** Leave demo: clear every sample row and return to pairing (or reconnect a real pairing). */
   private async exitDemo(): Promise<void> {
     this.demoMode = false;
+    this.homeItemsEpoch++;
     if (this.context !== undefined) {
       await saveDemoMode(this.context, false);
     }
@@ -2306,25 +2308,43 @@ struct Index {
     return this.demoMode ? 2 : this.topInset();
   }
 
-  /** Android-style bottom bar item: 22pt symbol + 10.5pt label, hairline top border, no pill. */
+  /**
+   * 高斯波浪 Dock：离激活项越近抬得越高，衰减按 exp(-d²/2σ²)，σ=1.15。
+   * 相邻项只抬一点，隔两项以上几乎不动——这样滑动切换时整条 bar 有起伏但不散架。
+   */
+  private dockLift(index: number): number {
+    const d = index - this.activeTab;
+    return Math.exp(-(d * d) / (2 * 1.15 * 1.15));
+  }
+
+  /** Floating glass dock item: filled symbol + ink label when active, light capsule and spring pop. */
   @Builder
   tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
     Column({ space: 2 }) {
       SymbolGlyph(this.activeTab === index ? activeIcon : icon)
-        .fontSize(22)
+        .fontSize(20)
         .fontColor([this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted')])
       Text(label)
-        .fontSize(10.5)
+        .fontSize(9)
         .fontWeight(this.activeTab === index ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.activeTab === index ? $r('app.color.ink') : $r('app.color.muted'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .height(56)
+    .height(46)
     .justifyContent(FlexAlign.Center)
-    .backgroundColor($r('app.color.canvas'))
-    .border({ width: { top: 1 }, color: $r('app.color.divider') })
+    .borderRadius(23)
+    // 激活态是浅色胶囊 + 细边：和玻璃面一致，不是一颗近黑实心圆。
+    .backgroundColor(this.activeTab === index ? $r('app.color.tab_selected') : Color.Transparent)
+    .border({ width: 1, color: this.activeTab === index ? $r('app.color.card_border') : Color.Transparent })
+    .scale({
+      x: 1 + 0.06 * this.dockLift(index),
+      y: 1 + 0.06 * this.dockLift(index)
+    })
+    // 邻居被抬起来一点点，越远越平；translateY 让波浪是「顶上去」而不是「放大」
+    .translate({ y: -3.2 * this.dockLift(index) })
+    .animation({ curve: SPRING_SOFT })
   }
 
   @Builder
@@ -2451,9 +2471,13 @@ struct Index {
         $r('sys.symbol.calendar_badge_clock')))
     }
     .vertical(false)
-    .barHeight(56)
-    .barOverlap(false)
-    .barBackgroundColor($r('app.color.canvas'))
+    .barOverlap(true)
+    .barBackgroundColor(Color.Transparent)
+    .barFloatingStyle({
+      barBottomMargin: 28,
+      adaptToHandedness: true,
+      systemMaterialEffect: GLASS_MATERIAL
+    })
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     .safeAreaPadding({ bottom: 0 })
     .onChange((index: number): void => {

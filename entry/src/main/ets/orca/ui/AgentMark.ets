@@ -1,3 +1,5 @@
+import { StateMark, stateHasBadge } from './StatusDot';
+
 /**
  * Shared agent mark. Every agent id renders its own brand icon ported from the Android app
  * (inline SVG paths for Claude/Codex/Pi/OMP/Aider/OpenCode Go/MiniMax, bundled favicons for the
@@ -144,5 +146,35 @@ export struct AgentMark {
         .objectFit(ImageFit.Contain)
         .borderRadius(Math.max(3, Math.round(this.markSize * 0.24)))
     }
+  }
+}
+
+/**
+ * Agent brand mark with a state badge on its lower-right corner. Working spins a green ring,
+ * waiting/blocked/done carry their semantic glyph; idle rows stay a clean brand mark.
+ */
+@ComponentV2
+export struct AgentStatusMark {
+  @Param agent: string = '';
+  @Param state: string = '';
+  @Param markSize: number = 20;
+
+  build() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      AgentMark({ agent: this.agent, markSize: this.markSize })
+      if (stateHasBadge(this.state)) {
+        Stack() {
+          StateMark({ state: this.state, diameter: 6 })
+        }
+        .width(15)
+        .height(15)
+        .borderRadius(7.5)
+        .backgroundColor($r('app.color.raised'))
+        .alignContent(Alignment.Center)
+        .offset({ x: 4, y: 4 })
+      }
+    }
+    .width(this.markSize + 6)
+    .height(this.markSize + 6)
   }
 }

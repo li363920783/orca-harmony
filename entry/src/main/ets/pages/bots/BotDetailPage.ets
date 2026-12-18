@@ -16,7 +16,7 @@ import { setAutomationEnabled } from '../../orca/app/automationApi';
 import { buildDemoBotItems } from '../../orca/app/demoData';
 import { itemGroupFoldedByDefault, itemGroupTitle, itemStatusText } from '../../orca/app/androidLayout';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
-import { StateMark, itemStatusSymbol, itemStatusTint } from '../../orca/ui/StatusDot';
+import { StateMark, ItemStatusGlyph } from '../../orca/ui/StatusDot';
 import { GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
@@ -661,13 +661,15 @@ export struct BotDetailPage {
   itemRow(group: BotItemGroupInfo, item: BotItemInfo) {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph(itemStatusSymbol(item.status))
-          .fontSize(18)
-          .fontColor([this.isGreyGroup(group.id) ? $r('app.color.muted') : itemStatusTint(item.status)])
+        ItemStatusGlyph({
+          status: item.status,
+          glyphSize: 18,
+          muted: this.isGreyGroup(group.id)
+        })
       }
       .width(24)
       .height(24)
-      .alignContent(Alignment.Top)
+      .alignContent(Alignment.Center)
 
       Column({ space: 2 }) {
         Row({ space: 6 }) {

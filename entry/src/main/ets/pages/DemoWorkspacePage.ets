@@ -7,8 +7,7 @@ import {
   GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING_SOFT, OrcaBackdrop
 } from '../orca/ui/Chrome';
 import { IconButton } from '../orca/ui/HomeHeader';
-import { StateMark } from '../orca/ui/StatusDot';
-import { AgentMark } from '../orca/ui/AgentMark';
+import { AgentStatusMark } from '../orca/ui/AgentMark';
 
 @ComponentV2
 export struct DemoWorkspacePage {
@@ -83,7 +82,11 @@ export struct DemoWorkspacePage {
   @Builder
   sessionRow(ref: SessionRef) {
     Row({ space: 11 }) {
-      StateMark({ state: ref.agent.state, diameter: 9 })
+      AgentStatusMark({
+        agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent,
+        state: ref.agent.state,
+        markSize: 18
+      })
       Column({ space: 2 }) {
         Text(this.titleOf(ref))
           .fontSize(15)
@@ -91,7 +94,6 @@ export struct DemoWorkspacePage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Row({ space: 5 }) {
-          AgentMark({ agent: ref.agent.agentType.length > 0 ? ref.agent.agentType : ref.agent.agent, markSize: 13 })
           Text(ref.agent.state)
             .fontSize(11)
             .fontColor($r('app.color.faint'))

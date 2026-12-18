@@ -196,7 +196,7 @@ export struct BotsTab {
     })
     .opacity(this.fabIn ? 1 : 0)
     .animation({ duration: this.fabIn ? 220 : 140, curve: curves.springMotion(0.45, 0.8) })
-    .margin({ right: 18, bottom: 84 })
+    .margin({ right: 18, bottom: 120 })
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) {
         this.fabPressed = true;
@@ -254,7 +254,7 @@ export struct BotsTab {
               }, (label: string): string => 'host|' + label + '|' + this.bots.length)
             }
             .width('100%')
-            .padding({ top: hostLabels(this.bots).length > 1 ? 0 : 8, bottom: 140 })
+            .padding({ top: hostLabels(this.bots).length > 1 ? 0 : 8, bottom: 200 })
           }
           .width('100%')
           .layoutWeight(1)

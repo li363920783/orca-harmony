@@ -12,6 +12,7 @@ import {
 } from '../../orca/app/botChatTreeApi';
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { StateMark } from '../../orca/ui/StatusDot';
+import { AgentStatusMark } from '../../orca/ui/AgentMark';
 import { GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { BOT_CARD_RADIUS } from './BotPageHeader';
 
@@ -522,10 +523,16 @@ export struct BotChatsSection {
   chatRow(chat: BotChatNode) {
     Column({ space: 0 }) {
       Row({ space: 10 }) {
-        StateMark({
-          state: chat.live === 'replying' ? 'working' : (chat.live === 'needs-you' ? 'permission' : ''),
-          diameter: 9
-        })
+        Stack() {
+          AgentStatusMark({
+            agent: this.agent.length > 0 ? this.agent : this.bot.agent,
+            state: chat.live === 'replying' ? 'working' : (chat.live === 'needs-you' ? 'permission' : ''),
+            markSize: 18
+          })
+        }
+        .width(24)
+        .height(24)
+        .alignContent(Alignment.Top)
         Column({ space: 2 }) {
           Row({ space: 6 }) {
             Text(chatName(chat, this.bot.name))
