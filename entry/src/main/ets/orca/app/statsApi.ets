@@ -8,6 +8,17 @@
 import { ConnectionService } from './ConnectionService';
 import { hostErrorText } from './hostErrors';
 import { OrcaRpcClient } from '../protocol/rpc';
+import {
+  assembleUsageReport,
+  hostRangeFor,
+  ProviderUsageInput,
+  providerSummaryTokens,
+  UsageBreakdownSource,
+  UsageReport,
+  usageProviders,
+  UsageProviderRef,
+  UsageSummarySource
+} from './usageMath';
 
 /** `stats.summary` reply; every field is optional because an account-less host sends `{}`. */
 interface SummarySource {
@@ -165,4 +176,146 @@ export async function readStatsSummary(service: ConnectionService,
     || (result.totalPRsCreated !== undefined && result.totalPRsCreated !== null)
     || (result.totalAgentTimeMs !== undefined && result.totalAgentTimeMs !== null);
   return out;
+}
+
+// ---- token usage: host `usage.call` (src/main/runtime/rpc/methods/host-management/usage-analytics.ts) ----
+
+const USAGE_SCOPE: string = 'orca';
+/** Summary/breakdown refresh scans on the host, so give each call a generous budget. */
+const USAGE_TIMEOUT_MS: number = 60000;
+
+class UsageBasicQuery {
+  scope: string = USAGE_SCOPE;
+  range: string = '';
+
+  constructor(range: string) {
+    this.range = range;
+  }
+}
+
+class UsageBreakdownQuery {
+  scope: string = USAGE_SCOPE;
+  range: string = '';
+  kind: string = 'model';
+
+  constructor(range: string) {
+    this.range = range;
+  }
+}
+
+class UsageCallBody {
+  method: string = '';
+  params: Object = new UsageBasicQuery('7d');
+
+  constructor(method: string, params: Object) {
+    this.method = method;
+    this.params = params;
+  }
+}
+
+function rawErrorText(err: Object): string {
+  return err instanceof Error ? err.message : '';
+}
+
+/**
+ * `usage.call` needs the host `workspace` permission and is absent from the mobile-scope
+ * allowlist, so a `--mobile` QR pairing refuses it; say that instead of leaking the English.
+ */
+function usageProblemOf(err: Object): string {
+  const lower = rawErrorText(err).toLowerCase();
+  if (lower.indexOf('not available to mobile') >= 0 || lower.indexOf('forbidden') >= 0
+    || lower.indexOf('permission') >= 0) {
+    return '当前配对方式不允许手机读取 token 用量，请用 orca pair 的运行时配对链接重新连接。';
+  }
+  if (lower.indexOf('usage analytics are not available') >= 0) {
+    return '这台电脑上的 Orca 版本还不支持 token 用量统计。';
+  }
+  if (lower.indexOf('usage service is stopping') >= 0) {
+    return '电脑上的用量服务正在停止，稍后重试。';
+  }
+  if (lower.indexOf('not supported') >= 0) {
+    return '这台电脑暂不支持读取该时间段的 token 用量。';
+  }
+  return hostErrorText(err);
+}
+
+async function usageCall<T>(client: OrcaRpcClient, executionHost: string | undefined,
+  method: string, params: Object): Promise<T | undefined> {
+  const reply = await client.call<T>('usage.call', new UsageCallBody(method, params),
+    executionHost, USAGE_TIMEOUT_MS);
+  return reply.result;
+}
+
+/** The RPC layer turns a missing result into `{}`; do not read that as a real all-zero answer. */
+function summaryLooksReal(summary: UsageSummarySource): boolean {
+  return (summary.inputTokens !== undefined && summary.inputTokens !== null)
+    || (summary.outputTokens !== undefined && summary.outputTokens !== null)
+    || (summary.totalTokens !== undefined && summary.totalTokens !== null)
+    || (summary.cacheReadTokens !== undefined && summary.cacheReadTokens !== null)
+    || (summary.cacheWriteTokens !== undefined && summary.cacheWriteTokens !== null);
+}
+
+async function readProviderUsage(client: OrcaRpcClient, executionHost: string | undefined,
+  provider: UsageProviderRef, rangeKey: string): Promise<ProviderUsageInput> {
+  const input = new ProviderUsageInput();
+  input.id = provider.id;
+  input.label = provider.label;
+  const range = hostRangeFor(rangeKey);
+  try {
+    const summary = await usageCall<UsageSummarySource>(client, executionHost,
+      provider.prefix + ':getSummary', new UsageBasicQuery(range));
+    if (summary === undefined || summary === null || !summaryLooksReal(summary)) {
+      input.totalError = '返回数据为空。';
+    } else {
+      input.totalAnswered = true;
+      input.totalTokens = providerSummaryTokens(provider.id, summary);
+    }
+  } catch (err) {
+    input.totalError = usageProblemOf(err);
+  }
+  try {
+    const rows = await usageCall<UsageBreakdownSource[]>(client, executionHost,
+      provider.prefix + ':getBreakdown', new UsageBreakdownQuery(range));
+    if (rows === undefined || rows === null || !Array.isArray(rows)) {
+      input.breakdownError = '返回数据为空。';
+    } else {
+      input.breakdownAnswered = true;
+      input.breakdownRows = rows;
+    }
+  } catch (err) {
+    input.breakdownError = usageProblemOf(err);
+  }
+  return input;
+}
+
+function failedUsageReport(rangeKey: string, problem: string): UsageReport {
+  const report = new UsageReport();
+  report.rangeKey = rangeKey;
+  report.problem = problem;
+  return report;
+}
+
+/**
+ * Token totals plus model ranking for one computer and one range. Total and breakdown are
+ * read per provider; a provider that fails becomes a warning while the rest still answer.
+ */
+export async function readUsageReport(service: ConnectionService, hostId: string,
+  rangeKey: string): Promise<UsageReport> {
+  let rpc = new StatsRpc();
+  try {
+    rpc = resolveRpc(service, hostId);
+  } catch (err) {
+    return failedUsageReport(rangeKey, '未连接：' + problemOf(err));
+  }
+  const client = rpc.client;
+  if (client === undefined) {
+    return failedUsageReport(rangeKey, '未连接');
+  }
+  const providers = usageProviders();
+  const jobs: Promise<ProviderUsageInput>[] = [];
+  for (let i = 0; i < providers.length; i++) {
+    jobs.push(readProviderUsage(client, rpc.executionHost, providers[i], rangeKey));
+  }
+  const inputs = await Promise.all(jobs);
+  return assembleUsageReport(rangeKey, inputs);
 }

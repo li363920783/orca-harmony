@@ -4,10 +4,36 @@
  * and a host that answers `{}` or cannot be reached reads 暂无数据, never zeros.
  */
 import { ConnectionService } from '../../orca/app/ConnectionService';
-import { listUsageHosts, readStatsSummary, StatsSummary, UsageHost } from '../../orca/app/statsApi';
+import { listUsageHosts, readStatsSummary, readUsageReport, StatsSummary, UsageHost } from '../../orca/app/statsApi';
+import {
+  formatExactTokens,
+  formatTokenCount,
+  ModelUsageRow,
+  RANGE_30D,
+  RANGE_7D,
+  RANGE_TODAY,
+  UsageReport
+} from '../../orca/app/usageMath';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE,
   SPRING_SOFT } from '../../orca/ui/Chrome';
 import { HomeHeader } from '../../orca/ui/HomeHeader';
+
+/** One range chip; `key` maps to the host range contract (`1d` / `7d` / `30d`). */
+class RangeOption {
+  key: string = '';
+  label: string = '';
+
+  constructor(key: string, label: string) {
+    this.key = key;
+    this.label = label;
+  }
+}
+
+const RANGE_OPTIONS: RangeOption[] = [
+  new RangeOption(RANGE_TODAY, '今天'),
+  new RangeOption(RANGE_7D, '7 天'),
+  new RangeOption(RANGE_30D, '一个月')
+];
 
 /** One computer plus the totals it answered with. */
 class HostStats {
@@ -67,6 +93,11 @@ export struct UsageTab {
   @Local loading: boolean = true;
   /** Pull gesture state, kept apart from `loading` so the header spinner and pull ring don't fight. */
   @Local refreshing: boolean = false;
+  @Local rangeKey: string = RANGE_7D;
+  @Local usage: UsageReport = new UsageReport();
+  @Local usageLoading: boolean = false;
+  /** Bumped per token request so a slow answer for an old host/range is dropped. */
+  private usageRequest: number = 0;
 
   aboutToAppear(): void {
     this.reload(false);
@@ -158,6 +189,37 @@ export struct UsageTab {
     }
     this.loading = false;
     this.refreshing = false;
+    await this.loadUsageForCurrent();
+  }
+
+  private rangeLabel(key: string): string {
+    if (key === RANGE_TODAY) {
+      return '今天';
+    }
+    if (key === RANGE_30D) {
+      return '近 30 天';
+    }
+    return '近 7 天';
+  }
+
+  /** Read token usage for the selected host and range, ignoring stale answers. */
+  private async loadUsageForCurrent(): Promise<void> {
+    this.usageRequest = this.usageRequest + 1;
+    const token = this.usageRequest;
+    this.usageLoading = true;
+    this.usage = new UsageReport();
+    if (this.entries.length === 0) {
+      this.usageLoading = false;
+      return;
+    }
+    const hostId = this.current().hostId;
+    const range = this.rangeKey;
+    const report = await readUsageReport(this.service, hostId, range);
+    if (token !== this.usageRequest || range !== this.rangeKey || hostId !== this.currentKey()) {
+      return;
+    }
+    this.usage = report;
+    this.usageLoading = false;
   }
 
   private currentKey(): string {
@@ -258,7 +320,12 @@ export struct UsageTab {
               ? $r('app.color.primary_action') : Color.Transparent)
             .border({ width: 1, color: $r('app.color.card_border') })
             .animation({ curve: SPRING_SOFT })
-            .onClick((): void => { this.selected = index; })
+            .onClick((): void => {
+              if (this.selected !== index) {
+                this.selected = index;
+                this.loadUsageForCurrent();
+              }
+            })
         }, (entry: HostStats): string => 'host|' + entry.hostId)
       }
       .padding({ left: 14, right: 14 })
@@ -266,6 +333,174 @@ export struct UsageTab {
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
+  }
+
+  private barWidth(tokens: number, maxTokens: number): string {
+    if (!(maxTokens > 0) || !(tokens > 0)) {
+      return '0%';
+    }
+    const percent = Math.min(100, Math.max(4, Math.round(tokens / maxTokens * 100)));
+    return percent + '%';
+  }
+
+  @Builder
+  rangeChips() {
+    Row({ space: 8 }) {
+      ForEach(RANGE_OPTIONS, (option: RangeOption): void => {
+        Text(option.label)
+          .fontSize(12)
+          .fontWeight(option.key === this.rangeKey ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(option.key === this.rangeKey
+            ? $r('app.color.on_primary_action') : $r('app.color.ink'))
+          .maxLines(1)
+          .height(34)
+          .padding({ left: 14, right: 14 })
+          .borderRadius(17)
+          .backgroundBlurStyle(option.key === this.rangeKey ? BlurStyle.NONE : GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .backgroundColor(option.key === this.rangeKey
+            ? $r('app.color.primary_action') : Color.Transparent)
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .animation({ curve: SPRING_SOFT })
+          .onClick((): void => {
+            if (this.rangeKey !== option.key) {
+              this.rangeKey = option.key;
+              this.loadUsageForCurrent();
+            }
+          })
+      }, (option: RangeOption): string => 'range|' + option.key)
+    }
+    .width('100%')
+    .padding({ left: 2, right: 2 })
+  }
+
+  @Builder
+  modelRow(row: ModelUsageRow, rank: number, maxTokens: number) {
+    Column({ space: 5 }) {
+      Row({ space: 6 }) {
+        Text('' + rank)
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+          .width(16)
+        Text(row.model)
+          .fontSize(13)
+          .fontColor($r('app.color.ink'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(formatTokenCount(row.tokens))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Row() {
+        Row()
+          .width(this.barWidth(row.tokens, maxTokens))
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor($r('app.color.primary_action'))
+      }
+      .width('100%')
+      .height(4)
+      .borderRadius(2)
+      .backgroundColor($r('app.color.divider'))
+    }
+    .width('100%')
+  }
+
+  @Builder
+  tokenCard() {
+    Column({ space: 8 }) {
+      Row() {
+        Text('Token 用量')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+        Blank()
+        Text(this.rangeLabel(this.rangeKey))
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+      }
+      .width('100%')
+      if (this.usageLoading) {
+        Row({ space: 10 }) {
+          LoadingProgress().width(20).height(20).color($r('app.color.muted'))
+          Text('正在读取 token 用量…').fontSize(13).fontColor($r('app.color.muted'))
+        }
+        .width('100%')
+        .padding({ top: 6, bottom: 6 })
+      } else if (this.usage.problem.length > 0) {
+        Text('暂无法读取')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+        Text(this.usage.problem)
+          .fontSize(12)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+      } else {
+        Column({ space: 2 }) {
+          Text(formatTokenCount(this.usage.totalTokens))
+            .fontSize(30)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.ink'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text('消耗的总 token · ' + this.rangeLabel(this.rangeKey))
+            .fontSize(11)
+            .fontColor($r('app.color.muted'))
+          if (formatExactTokens(this.usage.totalTokens) !== formatTokenCount(this.usage.totalTokens)) {
+            Text('精确值 ' + formatExactTokens(this.usage.totalTokens))
+              .fontSize(11)
+              .fontColor($r('app.color.faint'))
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        if (this.usage.warnings.length > 0) {
+          ForEach(this.usage.warnings, (warning: string): void => {
+            Text(warning)
+              .fontSize(11)
+              .fontColor($r('app.color.muted'))
+              .width('100%')
+          }, (warning: string): string => 'warn|' + warning)
+        }
+        Divider()
+          .color($r('app.color.divider'))
+          .margin({ top: 4, bottom: 2 })
+        Text('按使用的模型')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+        if (this.usage.modelsProblem.length > 0) {
+          Text('读取模型分布失败：' + this.usage.modelsProblem)
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
+            .width('100%')
+        } else if (this.usage.modelRows.length === 0) {
+          Text('所选时间段内没有模型用量记录。')
+            .fontSize(12)
+            .fontColor($r('app.color.muted'))
+            .width('100%')
+        } else {
+          ForEach(this.usage.modelRows, (row: ModelUsageRow, index: number): void => {
+            this.modelRow(row, index + 1, this.usage.modelRows[0].tokens)
+          }, (row: ModelUsageRow): string => 'model|' + row.model + '|' + row.tokens)
+        }
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(18)
+    .borderRadius(20)
+    .backgroundBlurStyle(GLASS_BLUR)
+    .systemMaterial(glassSurface())
+    .border({ width: 1, color: $r('app.color.card_border') })
+    .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 8 })
   }
 
   @Builder
@@ -312,18 +547,24 @@ export struct UsageTab {
               }
               .width('100%')
               .padding(16)
-            } else if (this.hasData()) {
-              Column() {
-                this.statsCard()
-              }
-              .width('100%')
-              .borderRadius(20)
-              .backgroundBlurStyle(GLASS_BLUR)
-              .systemMaterial(glassSurface())
-              .border({ width: 1, color: $r('app.color.card_border') })
-              .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 8 })
             } else {
-              this.emptyCard()
+              if (this.hasData()) {
+                Column() {
+                  this.statsCard()
+                }
+                .width('100%')
+                .borderRadius(20)
+                .backgroundBlurStyle(GLASS_BLUR)
+                .systemMaterial(glassSurface())
+                .border({ width: 1, color: $r('app.color.card_border') })
+                .shadow({ radius: 18, color: $r('app.color.shadow'), offsetY: 8 })
+              } else {
+                this.emptyCard()
+              }
+              if (this.entries.length > 0) {
+                this.rangeChips()
+                this.tokenCard()
+              }
             }
           }
           .width('100%')
