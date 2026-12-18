@@ -206,12 +206,25 @@ export struct BotDetailPage {
     return this.config.itemsStale.length > 0 ? Number(this.config.itemsStale) : 5;
   }
 
+  /** Groups that actually had items on the last load; an empty group must still count as new
+   *  when an item later lands in it, so the poll can expand it. */
   private groupIds(page: BotItemsPageInfo): string[] {
     const ids: string[] = [];
     for (let i = 0; i < page.groups.length; i++) {
-      ids.push(page.groups[i].id);
+      if (page.groups[i].items.length > 0) {
+        ids.push(page.groups[i].id);
+      }
     }
     return ids;
+  }
+
+  private groupCount(page: BotItemsPageInfo, id: string): number {
+    for (let i = 0; i < page.groups.length; i++) {
+      if (page.groups[i].id === id) {
+        return page.groups[i].items.length;
+      }
+    }
+    return 0;
   }
 
   /** Opens default-open groups on first load and preserves the owner's collapse choices on polls. */
@@ -275,8 +288,11 @@ export struct BotDetailPage {
           this.markedOpened = true;
           markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId).catch((): void => {});
         }
-        hilog.info(DOMAIN, TAG, 'timing bot_items_load ms=%{public}d needs=%{public}d total=%{public}d',
-          Date.now() - startedAt, page.needsYou, page.total);
+        hilog.info(DOMAIN, TAG,
+          'timing bot_items_load ms=%{public}d needs=%{public}d working=%{public}d waiting=%{public}d planned=%{public}d stale=%{public}d total=%{public}d',
+          Date.now() - startedAt, page.needsYou, this.groupCount(page, 'working'),
+          this.groupCount(page, 'waiting'), this.groupCount(page, 'planned'),
+          this.groupCount(page, 'stale'), page.total);
       }
     } catch (err) {
       if (!silent) {

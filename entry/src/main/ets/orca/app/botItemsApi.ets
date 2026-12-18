@@ -22,7 +22,6 @@ export const GROUP_STALE: string = 'stale';
 export const GROUP_CLOSED: string = 'closed';
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
-const PLANNED_STALE_FACTOR: number = 3;
 
 /** One quick reply of an ask's question line. */
 export class BotItemReplyInfo {
@@ -137,9 +136,16 @@ interface WaitSource {
   at?: number;
 }
 
+interface PrLinkSource {
+  shown?: boolean;
+  state?: string;
+}
+
 interface LinkSource {
   kind?: string;
   state?: string;
+  active?: boolean;
+  pr?: PrLinkSource | null;
 }
 
 interface ItemSource {
@@ -269,13 +275,30 @@ function parseDecision(source: DecisionSource): BotItemDecisionInfo {
   return decision;
 }
 
-/** A linked worker that may still be working: running, or unreadable. */
+/**
+ * Host shared stale rule's active check (`fn` in node-workers-zod-light): a linked worker that
+ * may still run (working/unknown), an active automation, or an open/draft linked PR keeps the
+ * item out of 长期无活动.
+ */
 function hasLiveWorker(links: LinkSource[]): boolean {
   for (let i = 0; i < links.length; i++) {
-    if (links[i].kind === 'dispatch') {
-      const state = textOf(links[i].state);
+    const link = links[i];
+    if (link.kind === 'dispatch') {
+      const state = textOf(link.state);
       if (state === 'working' || state === 'unknown') {
         return true;
+      }
+    }
+    if (link.kind === 'automation' && link.active === true) {
+      return true;
+    }
+    if (link.kind === 'pr' || link.kind === 'dispatch') {
+      const pr = link.pr !== undefined && link.pr !== null ? link.pr : undefined;
+      if (pr !== undefined && pr.shown === true) {
+        const state = textOf(pr.state);
+        if (state === 'open' || state === 'draft') {
+          return true;
+        }
       }
     }
   }
@@ -415,22 +438,20 @@ function activityAt(item: BotItemInfo, now: number): number {
     ? Math.max(item.lastActivityAt, item.snoozedUntil) : item.lastActivityAt;
 }
 
-/** Stale is derived, never a status: see the shared rules. */
+/**
+ * Stale is derived, never a status: host shared rule `Dn` applies the same `staleDays` to
+ * planned/working/waiting only (needs_you never goes stale) and keeps items with a live worker,
+ * an active automation or an open/draft PR out of it.
+ */
 function isStale(item: BotItemInfo, staleDays: number | null, now: number): boolean {
   if (staleDays === null || isSnoozed(item, now)) {
     return false;
   }
-  const idle = now - activityAt(item, now);
-  if (item.status === ITEM_STATUS_NEEDS_YOU) {
-    return idle >= staleDays * DAY_MS;
+  if (item.status !== ITEM_STATUS_PLANNED && item.status !== ITEM_STATUS_WORKING
+    && item.status !== ITEM_STATUS_WAITING) {
+    return false;
   }
-  if (item.status === ITEM_STATUS_WORKING || item.status === ITEM_STATUS_WAITING) {
-    return idle >= staleDays * DAY_MS && !item.hasLiveWorker;
-  }
-  if (item.status === ITEM_STATUS_PLANNED) {
-    return idle >= staleDays * PLANNED_STALE_FACTOR * DAY_MS;
-  }
-  return false;
+  return now - activityAt(item, now) >= staleDays * DAY_MS && !item.hasLiveWorker;
 }
 
 export function groupOf(item: BotItemInfo, staleDays: number | null, now: number): string {

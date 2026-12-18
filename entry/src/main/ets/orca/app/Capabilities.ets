@@ -33,6 +33,9 @@ export const ORCA_CLIENT_CAPABILITIES: string[] = [
   'agentSession.create.message.v1',
   'agent-session.queued-image-cards.v1',
   'terminal.host-pane-respawn.v1',
+  // Without this the host folds waiting items into working for this client, so bot detail shows
+  // "进行中" for items the desktop has in 等待中 (bots.items.owner.list -> z.dn / z.cn).
+  'bots.item-waiting.v1',
   // Relay: the host may then route calls to its configured servers and keep its relay watches.
   'mobile.desktop-relay.v1',
   'mobile.relay-host-worktree-deltas.v1',
