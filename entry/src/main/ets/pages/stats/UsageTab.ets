@@ -477,7 +477,7 @@ export struct UsageTab {
           .fontColor($r('app.color.ink'))
           .width('100%')
         if (this.usage.modelsProblem.length > 0) {
-          Text('读取模型分布失败：' + this.usage.modelsProblem)
+          Text(this.usage.modelsProblem)
             .fontSize(12)
             .fontColor($r('app.color.muted'))
             .width('100%')

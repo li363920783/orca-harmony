@@ -1,16 +1,14 @@
 /**
  * Pure token-usage aggregation for the phone's 使用情况 tab, plus its Node check.
  *
- * Definitions mirror the host `usage.call` contract (host commit 149ae1e4220):
- * - Every provider sends `totalTokens` on summary and breakdown rows; Claude's is
- *   input + output + cacheRead + cacheWrite (`claude-usage-report-aggregation.ts`).
- *   Older hosts lacked Claude's `totalTokens`, so Claude falls back to the component
- *   sum (summary: all four fields; breakdown: input + output as before).
- * - Host ranges are local-calendar days, both ends inclusive: `1d` is today only,
- *   `7d` is today and the 6 days before it, `30d` is today and the 29 days before it
- *   (`usage-calendar-range.ts` `getUsageRangeCutoff`).
- * - Model breakdown supports every range, including `1d`; the host sorts its rows
- *   by `totalTokens` descending and the client re-sorts after merging providers.
+ * Definitions follow the host `usage.call` reply seen on host 1.4.313:
+ * - Claude sends components only (no `totalTokens`): its total is input + output +
+ *   cacheRead + cacheWrite, on both summary and breakdown rows.
+ * - Codex, OpenCode and Muse send `totalTokens`; it wins over component sums.
+ * - Host 1.4.313 maps only `7d`/`30d` to calendar windows; `1d` falls through to
+ *   the host's 90-day default (`usage-calendar-range.ts`). "今天" therefore reads
+ *   `getDaily` with `7d` and sums only the local today row; per-day model rows are
+ *   not exposed by that host, so today carries a models gap note instead of 7d data.
  */
 
 export const RANGE_TODAY: string = 'today';
@@ -67,6 +65,18 @@ export interface UsageBreakdownSource {
   totalTokens?: number | null;
 }
 
+/** One `getDaily` row: Claude sends four components, the other providers send totalTokens. */
+export interface DailyUsageSource {
+  day?: string | null;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  reasoningOutputTokens?: number | null;
+  totalTokens?: number | null;
+}
+
 export class ModelUsageRow {
   model: string = '';
   tokens: number = 0;
@@ -97,6 +107,8 @@ export class ProviderUsageInput {
   breakdownAnswered: boolean = false;
   breakdownRows: UsageBreakdownSource[] = [];
   breakdownError: string = '';
+  /** Known host gap (not a failure): shown once under models, never as a provider warning. */
+  breakdownNote: string = '';
 }
 
 export function numOrZero(value: number | null | undefined): number {
@@ -118,15 +130,50 @@ function hasNumber(value: number | null | undefined): boolean {
   return value !== undefined && value !== null && !Number.isNaN(value) && Number.isFinite(value);
 }
 
-/** Host `range` parameter for a phone range chip: today is the host's `1d` range. */
+/**
+ * Host `range` for a phone range chip. Today asks for `7d` daily rows and filters to
+ * today client-side: host 1.4.313 treats `1d` as its 90-day default.
+ */
 export function hostRangeFor(rangeKey: string): string {
   if (rangeKey === RANGE_30D) {
     return '30d';
   }
-  if (rangeKey === RANGE_7D) {
-    return '7d';
+  return '7d';
+}
+
+/** Local calendar day key (`YYYY-MM-DD`), matching the host's daily row `day`. */
+export function dayKeyOf(date: Date): string {
+  const year = '' + date.getFullYear();
+  const monthValue = date.getMonth() + 1;
+  const dayValue = date.getDate();
+  const month = monthValue < 10 ? '0' + monthValue : '' + monthValue;
+  const day = dayValue < 10 ? '0' + dayValue : '' + dayValue;
+  return year + '-' + month + '-' + day;
+}
+
+/** Tokens on one `getDaily` row; mirrors `providerSummaryTokens` for legacy providers. */
+export function providerDailyTokens(providerId: string,
+  row: DailyUsageSource): number {
+  if (hasNumber(row.totalTokens)) {
+    return numOrZero(row.totalTokens);
   }
-  return '1d';
+  if (isClaudeProvider(providerId)) {
+    return numOrZero(row.inputTokens) + numOrZero(row.outputTokens)
+      + numOrZero(row.cacheReadTokens) + numOrZero(row.cacheWriteTokens);
+  }
+  return 0;
+}
+
+/** Sum one provider's daily rows whose `day` is the requested local day. */
+export function todayTokensFromDaily(providerId: string, rows: DailyUsageSource[],
+  todayKey: string): number {
+  let total = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (textOr(rows[i].day, '') === todayKey) {
+      total += providerDailyTokens(providerId, rows[i]);
+    }
+  }
+  return total;
 }
 
 export function isClaudeProvider(providerId: string): boolean {
@@ -146,14 +193,15 @@ export function providerSummaryTokens(providerId: string,
   return 0;
 }
 
-/** Model row tokens: prefer the host's `totalTokens`; old Claude rows only sent input + output. */
+/** Model row tokens: prefer the host's `totalTokens`; legacy Claude rows sum all components. */
 export function providerBreakdownTokens(providerId: string,
   row: UsageBreakdownSource): number {
   if (hasNumber(row.totalTokens)) {
     return numOrZero(row.totalTokens);
   }
   if (isClaudeProvider(providerId)) {
-    return numOrZero(row.inputTokens) + numOrZero(row.outputTokens);
+    return numOrZero(row.inputTokens) + numOrZero(row.outputTokens)
+      + numOrZero(row.cacheReadTokens) + numOrZero(row.cacheWriteTokens);
   }
   return 0;
 }
@@ -232,6 +280,7 @@ export function assembleUsageReport(rangeKey: string,
   let answeredCount = 0;
   const totalErrors: string[] = [];
   const breakdownErrors: string[] = [];
+  const breakdownNotes: string[] = [];
   const parts: ModelUsageRow[][] = [];
   let breakdownAnsweredCount = 0;
 
@@ -252,6 +301,8 @@ export function assembleUsageReport(rangeKey: string,
       if (input.breakdownError !== input.totalError) {
         pushUnique(report.warnings, input.label + '：' + input.breakdownError);
       }
+    } else if (input.breakdownNote.length > 0) {
+      pushUnique(breakdownNotes, input.breakdownNote);
     }
   }
 
@@ -264,8 +315,11 @@ export function assembleUsageReport(rangeKey: string,
   }
   if (breakdownAnsweredCount > 0) {
     report.modelRows = mergeModelRows(parts);
-  } else if (breakdownErrors.length > 0) {
-    report.modelsProblem = breakdownErrors.join('；');
+  } else {
+    const problems = breakdownErrors.concat(breakdownNotes);
+    if (problems.length > 0) {
+      report.modelsProblem = problems.join('；');
+    }
   }
   return report;
 }

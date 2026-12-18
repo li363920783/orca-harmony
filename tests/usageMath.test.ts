@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {
   assembleUsageReport,
+  dayKeyOf,
   formatExactTokens,
   formatTokenCount,
   hostRangeFor,
@@ -19,13 +20,29 @@ import {
   RANGE_30D,
   RANGE_7D,
   RANGE_TODAY,
+  todayTokensFromDaily,
   UNKNOWN_MODEL
 } from '../entry/src/main/ets/orca/app/usageMath.ts';
 
-// ---- host range mapping: today is the host's `1d` range ----
-assert.equal(hostRangeFor(RANGE_TODAY), '1d');
+// ---- host range mapping: today reads `7d` daily rows and filters to the local today ----
+assert.equal(hostRangeFor(RANGE_TODAY), '7d');
 assert.equal(hostRangeFor(RANGE_7D), '7d');
 assert.equal(hostRangeFor(RANGE_30D), '30d');
+assert.equal(dayKeyOf(new Date(2026, 11, 18, 23, 59)), '2026-12-18');
+assert.equal(dayKeyOf(new Date(2026, 0, 5)), '2026-01-05');
+
+// ---- getDaily today aggregation (host 1.4.313 has no 1d range) ----
+const claudeDaily = [
+  { day: '2026-12-17', inputTokens: 10, outputTokens: 1, cacheReadTokens: 100, cacheWriteTokens: 0 },
+  { day: '2026-12-18', inputTokens: 500, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 3 }
+];
+assert.equal(todayTokensFromDaily(PROVIDER_CLAUDE, claudeDaily, '2026-12-18'), 2523);
+assert.equal(todayTokensFromDaily(PROVIDER_CLAUDE, claudeDaily, '2026-12-16'), 0);
+const codexDaily = [
+  { day: '2026-12-18', inputTokens: 100, cachedInputTokens: 50, outputTokens: 20, totalTokens: 170 }
+];
+assert.equal(todayTokensFromDaily(PROVIDER_CODEX, codexDaily, '2026-12-18'), 170);
+assert.equal(todayTokensFromDaily(PROVIDER_CODEX, codexDaily, '2026-12-17'), 0);
 
 // ---- token definitions ----
 // New host: every provider sends totalTokens; it wins over component sums.
@@ -46,7 +63,7 @@ assert.equal(providerSummaryTokens(PROVIDER_CODEX, { totalTokens: 900, inputToke
 assert.equal(providerSummaryTokens(PROVIDER_CODEX, {}), 0);
 
 assert.equal(providerBreakdownTokens(PROVIDER_CLAUDE, claudeSummary), 1170);
-assert.equal(providerBreakdownTokens(PROVIDER_CLAUDE, legacyClaudeSummary), 150);
+assert.equal(providerBreakdownTokens(PROVIDER_CLAUDE, legacyClaudeSummary), 1170);
 assert.equal(providerBreakdownTokens(PROVIDER_CODEX, { totalTokens: 900 }), 900);
 
 // ---- breakdown rows + merge/sort ----
@@ -166,6 +183,24 @@ const reportNoBreakdown = assembleUsageReport(RANGE_7D, [noBreakdown]);
 assert.equal(reportNoBreakdown.answered, true);
 assert.equal(reportNoBreakdown.totalTokens, 150);
 assert.equal(reportNoBreakdown.modelsProblem, '返回数据为空。');
+
+// today gap note: shown once as modelsProblem, never as repeated provider warnings
+function todayGapInput(id: string, label: string, tokens: number): ProviderUsageInput {
+  const input = new ProviderUsageInput();
+  input.id = id;
+  input.label = label;
+  input.totalAnswered = true;
+  input.totalTokens = tokens;
+  input.breakdownNote = '该版本宿主未提供按天的模型分布，切换到 7 天或一个月可查看。';
+  return input;
+}
+const reportTodayGap = assembleUsageReport(RANGE_TODAY, [
+  todayGapInput(PROVIDER_CLAUDE, 'Claude', 189249430),
+  todayGapInput(PROVIDER_CODEX, 'Codex', 0)
+]);
+assert.equal(reportTodayGap.totalTokens, 189249430);
+assert.deepEqual(reportTodayGap.warnings, []);
+assert.equal(reportTodayGap.modelsProblem, '该版本宿主未提供按天的模型分布，切换到 7 天或一个月可查看。');
 
 // ---- formatting ----
 assert.equal(formatTokenCount(0), '0');

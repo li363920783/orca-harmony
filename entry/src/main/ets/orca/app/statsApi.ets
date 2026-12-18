@@ -5,14 +5,19 @@
  * (the same hostArg `bots.list` uses). A host without account data answers `{}`;
  * that is "no data yet", and a failed read is a problem string, never a row of zeros.
  */
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from './ConnectionService';
 import { hostErrorText } from './hostErrors';
 import { OrcaRpcClient } from '../protocol/rpc';
 import {
   assembleUsageReport,
+  DailyUsageSource,
+  dayKeyOf,
   hostRangeFor,
   ProviderUsageInput,
   providerSummaryTokens,
+  RANGE_TODAY,
+  todayTokensFromDaily,
   UsageBreakdownSource,
   UsageReport,
   usageProviders,
@@ -158,11 +163,19 @@ export async function readStatsSummary(service: ConnectionService,
   try {
     reply = await client.call<SummarySource>('stats.summary', undefined, rpc.executionHost, 20000);
   } catch (err) {
-    const message = problemOf(err);
+    const raw = err instanceof Error ? err.message : '';
+    const lower = raw.toLowerCase();
     // A relay that never answers is a timeout in the RPC layer; keep the English out of the card.
-    out.problem = message.indexOf('timeout') >= 0
-      ? '读取超时，这台电脑可能没有响应；下拉可重试。'
-      : '读取使用情况失败：' + message;
+    if (raw.indexOf('timeout') >= 0) {
+      out.problem = '读取超时，这台电脑可能没有响应；下拉可重试。';
+    } else if (lower.indexOf('only this computer') >= 0 || lower.indexOf('relayed') >= 0) {
+      out.problem = '当前配对方式不支持读取中继电脑的使用情况，请直接与这台电脑配对。';
+    } else if (lower.indexOf('not available to mobile') >= 0 || lower.indexOf('forbidden') >= 0
+      || lower.indexOf('permission') >= 0) {
+      out.problem = '当前配对方式不允许手机读取使用情况，请用 orca pair 的运行时配对链接重新连接。';
+    } else {
+      out.problem = '读取使用情况失败：' + problemOf(err);
+    }
     return out;
   }
   const result = reply.result;
@@ -181,6 +194,8 @@ export async function readStatsSummary(service: ConnectionService,
 // ---- token usage: host `usage.call` (src/main/runtime/rpc/methods/host-management/usage-analytics.ts) ----
 
 const USAGE_SCOPE: string = 'orca';
+const DOMAIN: number = 0x0000;
+const TAG: string = 'OrcaNative';
 /** Summary/breakdown refresh scans on the host, so give each call a generous budget. */
 const USAGE_TIMEOUT_MS: number = 60000;
 
@@ -223,6 +238,9 @@ function rawErrorText(err: Object): string {
  */
 function usageProblemOf(err: Object): string {
   const lower = rawErrorText(err).toLowerCase();
+  if (lower.indexOf('only this computer') >= 0 || lower.indexOf('relayed') >= 0) {
+    return '当前配对方式不支持读取中继电脑的 token 用量，请直接与这台电脑配对。';
+  }
   if (lower.indexOf('not available to mobile') >= 0 || lower.indexOf('forbidden') >= 0
     || lower.indexOf('permission') >= 0) {
     return '当前配对方式不允许手机读取 token 用量，请用 orca pair 的运行时配对链接重新连接。';
@@ -261,29 +279,66 @@ async function readProviderUsage(client: OrcaRpcClient, executionHost: string | 
   input.id = provider.id;
   input.label = provider.label;
   const range = hostRangeFor(rangeKey);
+  if (rangeKey === RANGE_TODAY) {
+    const todayKey = dayKeyOf(new Date());
+    try {
+      const dailyRows = await usageCall<DailyUsageSource[]>(client, executionHost,
+        provider.prefix + ':getDaily', new UsageBasicQuery(range));
+      if (dailyRows === undefined || dailyRows === null || !Array.isArray(dailyRows)) {
+        input.totalError = '返回数据为空。';
+        hilog.warn(DOMAIN, TAG, 'usage daily %{public}s range=%{public}s empty',
+          provider.id, range);
+      } else {
+        input.totalAnswered = true;
+        input.totalTokens = todayTokensFromDaily(provider.id, dailyRows, todayKey);
+        hilog.info(DOMAIN, TAG, 'usage daily %{public}s range=%{public}s today=%{public}s total=%{public}d raw=%{public}s',
+          provider.id, range, todayKey, input.totalTokens, JSON.stringify(dailyRows));
+      }
+    } catch (err) {
+      input.totalError = usageProblemOf(err);
+      hilog.warn(DOMAIN, TAG, 'usage daily %{public}s range=%{public}s failed=%{public}s',
+        provider.id, range, rawErrorText(err));
+    }
+    input.breakdownNote = '该版本宿主未提供按天的模型分布，切换到 7 天或一个月可查看。';
+    hilog.info(DOMAIN, TAG, 'usage breakdown %{public}s today skipped',
+      provider.id);
+    return input;
+  }
   try {
     const summary = await usageCall<UsageSummarySource>(client, executionHost,
       provider.prefix + ':getSummary', new UsageBasicQuery(range));
     if (summary === undefined || summary === null || !summaryLooksReal(summary)) {
       input.totalError = '返回数据为空。';
+      hilog.warn(DOMAIN, TAG, 'usage summary %{public}s range=%{public}s empty',
+        provider.id, range);
     } else {
       input.totalAnswered = true;
       input.totalTokens = providerSummaryTokens(provider.id, summary);
+      hilog.info(DOMAIN, TAG, 'usage summary %{public}s range=%{public}s total=%{public}d raw=%{public}s',
+        provider.id, range, input.totalTokens, JSON.stringify(summary));
     }
   } catch (err) {
     input.totalError = usageProblemOf(err);
+    hilog.warn(DOMAIN, TAG, 'usage summary %{public}s range=%{public}s failed=%{public}s',
+      provider.id, range, rawErrorText(err));
   }
   try {
     const rows = await usageCall<UsageBreakdownSource[]>(client, executionHost,
       provider.prefix + ':getBreakdown', new UsageBreakdownQuery(range));
     if (rows === undefined || rows === null || !Array.isArray(rows)) {
       input.breakdownError = '返回数据为空。';
+      hilog.warn(DOMAIN, TAG, 'usage breakdown %{public}s range=%{public}s empty',
+        provider.id, range);
     } else {
       input.breakdownAnswered = true;
       input.breakdownRows = rows;
+      hilog.info(DOMAIN, TAG, 'usage breakdown %{public}s range=%{public}s rows=%{public}d top=%{public}s',
+        provider.id, range, rows.length, JSON.stringify(rows.slice(0, 3)));
     }
   } catch (err) {
     input.breakdownError = usageProblemOf(err);
+    hilog.warn(DOMAIN, TAG, 'usage breakdown %{public}s range=%{public}s failed=%{public}s',
+      provider.id, range, rawErrorText(err));
   }
   return input;
 }
