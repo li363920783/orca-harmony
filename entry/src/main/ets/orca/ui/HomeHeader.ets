@@ -57,6 +57,10 @@ export struct HomeHeader {
   @Param showFilter: boolean = false;
   /** What that third button reads; not every page that reuses it filters. */
   @Param filterLabel: string = '筛选';
+  /** 数据新鲜度标签：已刷新 HH:mm:ss 或 缓存数据 HH:mm:ss。空串不显示。 */
+  @Param syncLabel: string = '';
+  /** 正在连接/重连/离线时为 true：标签用警示色，表示当前展示的不是最新数据。 */
+  @Param syncStale: boolean = false;
   /** Status-bar height in vp; the header pads itself so the title never sits under it. */
   @Param topInset: number = 0;
   /** 长虹压纹玻璃的取景源（玻璃下面那层的组件 id）；留空就还是 blur + material。 */
@@ -93,10 +97,25 @@ export struct HomeHeader {
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.ink'))
         }
-        if (this.subtitle.length > 0) {
-          Text(this.subtitle)
-            .fontSize(11)
-            .fontColor($r('app.color.muted'))
+        if (this.subtitle.length > 0 || this.syncLabel.length > 0) {
+          Text() {
+            if (this.subtitle.length > 0) {
+              Span(this.subtitle)
+                .fontColor($r('app.color.muted'))
+            }
+            if (this.subtitle.length > 0 && this.syncLabel.length > 0) {
+              Span('  ')
+            }
+            if (this.syncLabel.length > 0) {
+              Span(this.syncLabel)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.syncStale
+                  ? $r('app.color.notice_warning') : $r('app.color.session_accent_text'))
+            }
+          }
+          .fontSize(11)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
       .alignItems(HorizontalAlign.Start)

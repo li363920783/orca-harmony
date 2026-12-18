@@ -57,6 +57,8 @@ function botsOf(bots: BotRow[], label: string): BotRow[] {
 export struct BotsTab {
   @Param bots: BotRow[] = [];
   @Param refreshing: boolean = false;
+  @Param syncLabel: string = '';
+  @Param syncStale: boolean = false;
   @Param demoMode: boolean = false;
   @Param service: ConnectionService = new ConnectionService();
   @Param topInset: number = 0;
@@ -237,6 +239,8 @@ export struct BotsTab {
           topInset: this.topInset,
           title: 'Bots',
           subtitle: this.bots.length > 0 ? this.bots.length + ' 个机器人' : '',
+          syncLabel: this.syncLabel,
+          syncStale: this.syncStale,
           refreshing: this.refreshing,
           showRefresh: true,
           showSettings: true,

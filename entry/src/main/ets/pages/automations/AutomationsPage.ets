@@ -83,6 +83,8 @@ export struct AutomationsPage {
   @Param hostId: string = '';
   /** True when the page is a bottom tab: no back chevron, and room for the floating bar. */
   @Param embedded: boolean = false;
+  @Param syncLabel: string = '';
+  @Param syncStale: boolean = false;
   @Event onBack: () => void = (): void => {};
 
   @Local loading: boolean = true;
@@ -372,6 +374,8 @@ export struct AutomationsPage {
           topInset: this.topInset(),
           title: '自动化',
           subtitle: this.automations.length + ' 个自动化',
+          syncLabel: this.syncLabel,
+          syncStale: this.syncStale,
           refreshing: this.loading,
           showRefresh: true,
           onRefresh: (): void => { this.load(); }

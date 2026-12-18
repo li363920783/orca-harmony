@@ -54,6 +54,8 @@ function isIdle(state: string): boolean {
 export struct SessionsTab {
   @Param rows: WorkspaceRow[] = [];
   @Param refreshing: boolean = false;
+  @Param syncLabel: string = '';
+  @Param syncStale: boolean = false;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
   @Event onOpenSession: (ref: SessionRef) => void = (ref: SessionRef): void => {};
@@ -429,6 +431,8 @@ export struct SessionsTab {
         topInset: this.topInset,
         title: '智能体',
         subtitle: this.filtered().length + ' 个智能体',
+        syncLabel: this.syncLabel,
+        syncStale: this.syncStale,
         refreshing: this.refreshing,
         showRefresh: true,
         showFilter: true,

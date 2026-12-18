@@ -149,6 +149,8 @@ export struct OverviewTab {
   @Param homeItemsError: string = '';
   @Param replyingUid: string = '';
   @Param refreshing: boolean = false;
+  @Param syncLabel: string = '';
+  @Param syncStale: boolean = false;
   @Param topInset: number = 0;
   @Event onRefresh: () => void = (): void => {};
   @Event onSettings: () => void = (): void => {};
@@ -606,6 +608,8 @@ export struct OverviewTab {
         HomeHeader({
           topInset: this.topInset,
           title: '动态',
+          syncLabel: this.syncLabel,
+          syncStale: this.syncStale,
           showRefresh: false,
           showSettings: true,
           reedSrcId: BACKDROP_ID,

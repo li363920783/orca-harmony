@@ -87,6 +87,8 @@ export struct UsageTab {
   @Param service: ConnectionService = new ConnectionService();
   /** Status-bar height in vp, handed down from the window insets. */
   @Param topInset: number = 0;
+  @Param syncLabel: string = '';
+  @Param syncStale: boolean = false;
 
   @Local entries: HostStats[] = [];
   @Local selected: number = 0;
@@ -530,6 +532,8 @@ export struct UsageTab {
         topInset: this.topInset,
         title: '使用情况',
         subtitle: this.subtitle(),
+        syncLabel: this.syncLabel,
+        syncStale: this.syncStale,
         refreshing: this.loading,
         showRefresh: true,
         onRefresh: (): void => { this.reload(false); }

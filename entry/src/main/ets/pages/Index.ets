@@ -12,6 +12,7 @@ import { OfferStore } from '../orca/platform/OfferStore';
 import { Haptics } from '../orca/platform/Haptics';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, OrcaBackdrop, SPRING_SOFT, BACKDROP_ID, CHAT_BACKDROP_ID } from '../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
+import { TopProgressBar } from '../orca/ui/TopProgressBar';
 import { setKeepScreenOn } from '../orca/platform/KeepScreen';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { TerminalPage } from './TerminalPage';
@@ -91,6 +92,17 @@ const HOME_POLL_MS: number = 15000;
 const HOME_ITEMS_POLL_MS: number = 4000;
 /** Bots/overview live work changes fast; a 4s light poll keeps rows, previews and statuses current. */
 const BOTS_POLL_MS: number = 4000;
+
+function twoDigits(value: number): string {
+  return value < 10 ? '0' + value : '' + value;
+}
+
+/** HH:mm:ss for the header's 已刷新/缓存数据 label. */
+function syncClock(at: number): string {
+  const date = new Date(at);
+  return twoDigits(date.getHours()) + ':' + twoDigits(date.getMinutes()) + ':'
+    + twoDigits(date.getSeconds());
+}
 
 /** Cheap change checks so a poll that returns the same snapshot does not rebuild the feed. */
 function sameAgentRows(a: AgentSession[], b: AgentSession[]): boolean {
@@ -261,6 +273,10 @@ struct Index {
   private tapHandler: () => void = (): void => {};
   /** A silent rebind is in flight: the pill says the link is being re-dialed, not that it hung. */
   @Local rebinding: boolean = false;
+  /** Last time fresh host data landed (connect/refresh), shown as 已刷新 HH:mm:ss. */
+  @Local freshAt: number = 0;
+  /** Snapshot write time while offline/reconnecting, shown as 缓存数据 HH:mm:ss. */
+  @Local cachedAt: number = 0;
   private refreshInFlight: boolean = false;
   private refreshQueued: boolean = false;
   private pollTimer: number = -1;
@@ -360,11 +376,15 @@ struct Index {
         this.savedLinks = saved;
         this.wantConnection = true;
         this.applyHomeSnapshot(cached);
+        this.freshAt = 0;
+        this.cachedAt = cached.savedAt > 0 ? cached.savedAt : Date.now();
         this.status = STATUS_CONNECTING;
         this.retryNote = '已显示上次内容，正在后台连接…';
         this.restoring = false;
         hilog.info(DOMAIN, TAG, 'restore cache hit rows=%{public}d in %{public}dms',
           this.rows.length, Date.now() - startedAt);
+        hilog.info(DOMAIN, TAG, 'sync state=cached at=%{public}d source=restore_cache',
+          this.cachedAt);
         // Background connect: the home snapshot is already usable (read-only until connected).
         this.connectWithRetry(saved);
         return;
@@ -625,6 +645,8 @@ struct Index {
             // Primary computer rows/bots/repos land first; relay servers merge when ready.
             this.linkStates = this.service.linkStatuses();
             this.applyResult(partial);
+            this.freshAt = Date.now();
+            this.cachedAt = 0;
             this.retryNote = '';
             this.status = STATUS_CONNECTED;
             this.saveHomeCache();
@@ -635,10 +657,14 @@ struct Index {
         const connectMs = Date.now() - attemptStartedAt;
         this.linkStates = this.service.linkStatuses();
         this.applyResult(result);
+        this.freshAt = Date.now();
+        this.cachedAt = 0;
         this.saveHomeCache();
         this.retryNote = '';
         this.status = STATUS_CONNECTED;
         this.rebinding = false;
+        hilog.info(DOMAIN, TAG, 'sync state=fresh at=%{public}d source=%{public}s',
+          this.freshAt, silent ? 'silent_rebind' : 'connect');
         // The phone is showing live state now; the point of this screen is to be readable at a glance.
         setKeepScreenOn(true);
         // Pages that streamed before the drop re-read their fence and resubscribe.
@@ -789,6 +815,8 @@ struct Index {
     this.detailLoading = false;
     // The rebind keeps `status` on CONNECTED, so this pill is the only thing saying it is re-dialing.
     this.rebinding = true;
+    hilog.info(DOMAIN, TAG, 'sync state=cached at=%{public}d source=rebind',
+      this.cachedAt > 0 ? this.cachedAt : this.freshAt);
     this.connectWithRetry(this.savedLinks, true);
   }
 
@@ -1011,6 +1039,8 @@ struct Index {
     const startedAt = Date.now();
     try {
       const snapshot = await this.service.refreshAll();
+      this.freshAt = Date.now();
+      this.cachedAt = 0;
       const rowsChanged = !sameWorkspaceRows(this.rows, snapshot.rows);
       if (rowsChanged) {
         this.rows = snapshot.rows;
@@ -1709,11 +1739,45 @@ struct Index {
   /** The pill only exists once there is content behind it; a first connect has its own screen. */
   private linkPillVisible(): boolean {
     return (this.status === STATUS_CONNECTED || this.rows.length > 0)
-      && (this.rebinding || this.status === STATUS_ERROR);
+      && (this.rebinding || this.status === STATUS_ERROR || this.status === STATUS_CONNECTING);
   }
 
   private linkPillText(): string {
-    return this.status === STATUS_ERROR ? '连接已断开，点此重试' : '重新连接…';
+    if (this.status === STATUS_ERROR) {
+      return '连接已断开，点此重试';
+    }
+    if (this.status === STATUS_CONNECTING && !this.rebinding) {
+      return '正在连接… 当前为缓存数据';
+    }
+    return '重新连接… 当前为缓存数据';
+  }
+
+  /** Indeterminate top bar while dialing or re-dialing; hidden once live or on error. */
+  private topProgressVisible(): boolean {
+    if (this.demoMode || this.restoring) {
+      return false;
+    }
+    return this.status === STATUS_CONNECTING || this.rebinding;
+  }
+
+  /** 已刷新 HH:mm:ss only while live; otherwise 缓存数据 with the shown data's real timestamp. */
+  private syncLabel(): string {
+    if (this.demoMode) {
+      return '';
+    }
+    const live = this.status === STATUS_CONNECTED && !this.rebinding && this.freshAt > 0;
+    if (live) {
+      return '已刷新 ' + syncClock(this.freshAt);
+    }
+    const at = this.cachedAt > 0 ? this.cachedAt : this.freshAt;
+    if (at > 0) {
+      return '缓存数据 ' + syncClock(at);
+    }
+    return '';
+  }
+
+  private syncStale(): boolean {
+    return !this.demoMode && this.syncLabel().indexOf('已刷新') !== 0;
   }
 
   private statusText(): string {
@@ -2496,6 +2560,8 @@ struct Index {
             this.quickReplyFromHome(row, decisionIndex, replyIndex);
           },
           refreshing: this.refreshing,
+          syncLabel: this.syncLabel(),
+          syncStale: this.syncStale(),
           onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
@@ -2533,6 +2599,8 @@ struct Index {
           service: this.service,
           demoMode: this.demoMode,
           refreshing: this.refreshing,
+          syncLabel: this.syncLabel(),
+          syncStale: this.syncStale(),
           onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onNewBot: (): void => {
@@ -2553,6 +2621,8 @@ struct Index {
           topInset: this.tabTopInset(),
           rows: this.rows,
           refreshing: this.refreshing,
+          syncLabel: this.syncLabel(),
+          syncStale: this.syncStale(),
           onRefresh: (): void => { this.refresher(); },
           onSettings: (): void => { this.openSettings(); },
           onOpenSession: (ref: SessionRef): void => { this.openSession(ref); },
@@ -2574,7 +2644,9 @@ struct Index {
         } else {
           UsageTab({
             service: this.service,
-            topInset: this.topInset()
+            topInset: this.topInset(),
+            syncLabel: this.syncLabel(),
+            syncStale: this.syncStale()
           })
         }
       }
@@ -2595,6 +2667,8 @@ struct Index {
             service: this.service,
             hostId: '',
             embedded: true,
+            syncLabel: this.syncLabel(),
+            syncStale: this.syncStale(),
             onBack: (): void => {}
           })
         }
@@ -2810,6 +2884,16 @@ struct Index {
             }
           } else {
             this.pairView()
+          }
+          // Top thin indeterminate bar while connecting / re-dialing; hidden once live.
+          // Stack children ignore `.align`; position a full-width wrapper at the top edge instead.
+          if (this.topProgressVisible()) {
+            Column() {
+              TopProgressBar()
+            }
+            .width('100%')
+            .position({ x: 0, y: this.topInset() })
+            .hitTestBehavior(HitTestMode.Transparent)
           }
           // A drop keeps the page and its content; this pill is the only sign the link is re-dialing.
           if (this.linkPillVisible()) {
