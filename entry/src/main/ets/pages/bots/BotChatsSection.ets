@@ -3,6 +3,7 @@
  * for the read, `bots.chat.reset` for a fresh Home Chat, `bots.chats.seen` on open.
  */
 import { promptAction } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, BotRow, relativeTime, SessionRef } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
@@ -22,6 +23,46 @@ const FINISHED_SHOWN: number = 2;
 const FINISHED_STEP: number = 8;
 /** Hosts before this refuse agentSession.delete from a paired phone. */
 const DELETE_PHONE_CAPABILITY: string = 'agent-session.delete.phone.v1';
+const DOMAIN: number = 0x0000;
+const TAG: string = 'OrcaNative';
+/** Chat live state and running workers change quickly; poll quietly while this panel is open. */
+const CHAT_POLL_MS: number = 4000;
+
+function sameWorkers(a: BotWorker[], b: BotWorker[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.key !== y.key || x.state !== y.state || x.title !== y.title
+      || x.startedAt !== y.startedAt || x.settledAt !== y.settledAt
+      || x.summary !== y.summary || x.branch !== y.branch) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameChats(a: BotChatNode[], b: BotChatNode[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.chatId !== y.chatId || x.title !== y.title || x.live !== y.live
+      || x.lastActiveAt !== y.lastActiveAt || x.unread !== y.unread || x.unseen !== y.unseen
+      || x.closed !== y.closed || x.preview !== y.preview
+      || x.runningTotal !== y.runningTotal || x.finishedTotal !== y.finishedTotal
+      || x.failedTotal !== y.failedTotal || x.running.length !== y.running.length
+      || x.finished.length !== y.finished.length
+      || !sameWorkers(x.running, y.running) || !sameWorkers(x.finished, y.finished)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** The mark a worker's host state draws: working / permission / done, hollow otherwise. */
 function workerMarkState(state: string): string {
@@ -156,9 +197,66 @@ export struct BotChatsSection {
   @Local hits: BotChatHit[] = [];
   @Local moreHits: number = 0;
   @Local searching: boolean = false;
+  private pollTimer: number = -1;
+  private polling: boolean = false;
 
   aboutToAppear(): void {
     this.load();
+    this.startChatPoll();
+  }
+
+  aboutToDisappear(): void {
+    if (this.pollTimer !== -1) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  private startChatPoll(): void {
+    if (this.pollTimer !== -1) {
+      return;
+    }
+    this.pollTimer = setInterval((): void => {
+      if (!this.service.isConnected() || this.polling || this.loading
+        || this.query.trim().length > 0 || this.deletingChatId.length > 0 || this.resetting) {
+        return;
+      }
+      this.pollChats();
+    }, CHAT_POLL_MS);
+  }
+
+  /** Quiet refresh: keeps expanded chats and paging, only reassigns when the tree changed. */
+  private chatKey(chat: BotChatNode): string {
+    let key = 'c|' + chat.chatId + '|' + chat.unread + '|' + chat.closed + '|' + chat.live
+      + '|' + chat.runningTotal + '|' + chat.finished.length + '|' + chat.failedTotal
+      + '|' + chat.preview + '|' + (chat.unseen ? '1' : '0') + '|'
+      + (this.isExpanded(chat.chatId) ? '1' : '0') + '|';
+    for (let i = 0; i < chat.running.length; i++) {
+      key += chat.running[i].key + ':' + chat.running[i].state + ';';
+    }
+    return key;
+  }
+
+  private async pollChats(): Promise<void> {
+    if (this.polling) {
+      return;
+    }
+    this.polling = true;
+    const startedAt = Date.now();
+    try {
+      const next = await readBotChatTree(this.service, this.hostId, this.bot.id, '', 0, '');
+      const changed = !sameChats(this.chats, next);
+      if (changed) {
+        this.chats = next;
+      }
+      hilog.info(DOMAIN, TAG,
+        'timing bot_chats_poll changed=%{public}s ui_ms=%{public}d chats=%{public}d',
+        changed ? 'true' : 'false', Date.now() - startedAt, next.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bot chats poll failed: %{public}s',
+        err instanceof Error ? err.message : 'unknown');
+    }
+    this.polling = false;
   }
 
   private async load(): Promise<void> {
@@ -716,9 +814,7 @@ export struct BotChatsSection {
       } else {
         ForEach(orderBotChats(this.chats), (chat: BotChatNode): void => {
           this.chatRow(chat);
-        }, (chat: BotChatNode): string => chat.chatId + '|' + chat.unread + '|' + chat.closed +
-          '|' + chat.live + '|' + chat.runningTotal + '|' + chat.finished.length + '|' +
-          this.isExpanded(chat.chatId))
+        }, (chat: BotChatNode): string => this.chatKey(chat))
       }
     }
     .width('100%')

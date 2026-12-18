@@ -27,12 +27,73 @@ class HostCard {
   needsYou: number = 0;
 }
 
-function topBots(bots: BotRow[]): BotRow[] {
-  const out: BotRow[] = [];
-  for (let i = 0; i < bots.length && out.length < MAX_BOTS; i++) {
-    out.push(bots[i]);
+function workingAgentsOf(bot: BotRow, rows: WorkspaceRow[]): number {
+  const ws = botWorkspaces(rows, bot);
+  let n = 0;
+  for (let i = 0; i < ws.length; i++) {
+    for (let j = 0; j < ws[i].agents.length; j++) {
+      const state = ws[i].agents[j].state;
+      if (state === 'working' || state === 'active') {
+        n++;
+      }
+    }
   }
-  return out;
+  if (n === 0 && bot.status === 'working') {
+    return 1;
+  }
+  return n;
+}
+
+/** A bot needs the front row when it asks something or has a live turn. */
+function botHasWork(bot: BotRow, rows: WorkspaceRow[]): boolean {
+  return bot.needsYou > 0 || bot.status === 'working' || bot.status === 'permission'
+    || workingAgentsOf(bot, rows) > 0;
+}
+
+function compareActiveBots(a: BotRow, b: BotRow): number {
+  const rankA = (a.needsYou > 0 ? 2 : 0) + (a.status === 'permission' ? 1 : 0);
+  const rankB = (b.needsYou > 0 ? 2 : 0) + (b.status === 'permission' ? 1 : 0);
+  if (rankA !== rankB) {
+    return rankB - rankA;
+  }
+  if (a.lastActivityAt !== b.lastActivityAt) {
+    return b.lastActivityAt - a.lastActivityAt;
+  }
+  return a.name.localeCompare(b.name);
+}
+
+function compareRecentBots(a: BotRow, b: BotRow): number {
+  if (a.lastActivityAt !== b.lastActivityAt) {
+    return b.lastActivityAt - a.lastActivityAt;
+  }
+  return a.name.localeCompare(b.name);
+}
+
+/**
+ * Feed Bots card: bots with work first (needs you / working), then by newest activity. When any
+ * bot has work, only those show so idle bots never fill the front row; otherwise show recent bots.
+ */
+function topBots(bots: BotRow[], rows: WorkspaceRow[]): BotRow[] {
+  const active: BotRow[] = [];
+  const idle: BotRow[] = [];
+  for (let i = 0; i < bots.length; i++) {
+    if (botHasWork(bots[i], rows)) {
+      active.push(bots[i]);
+    } else {
+      idle.push(bots[i]);
+    }
+  }
+  if (active.length > 0) {
+    active.sort(compareActiveBots);
+    return active.slice(0, MAX_BOTS);
+  }
+  idle.sort(compareRecentBots);
+  return idle.slice(0, MAX_BOTS);
+}
+
+function botFeedKey(bot: BotRow, rows: WorkspaceRow[]): string {
+  return 'b|' + bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew + '|' + bot.lastActivityAt
+    + '|' + bot.preview + '|' + bot.status + '|' + workingAgentsOf(bot, rows);
 }
 
 /** Live sessions first; when nothing is running fall back to the last 24h only. */
@@ -142,6 +203,10 @@ export struct OverviewTab {
       return 1;
     }
     return n;
+  }
+
+  private feedBots(): BotRow[] {
+    return topBots(this.bots, this.rows);
   }
 
   private hostCards(): HostCard[] {
@@ -552,13 +617,12 @@ export struct OverviewTab {
             if (this.bots.length > 0) {
               this.sectionHeading('Bots', this.bots.length, true, '查看全部 bots', this.onOpenInbox)
               Column() {
-                ForEach(topBots(this.bots), (bot: BotRow, index: number): void => {
+                ForEach(this.feedBots(), (bot: BotRow, index: number): void => {
                   if (index > 0) {
                     this.cardDivider(60)
                   }
                   this.botLine(bot)
-                }, (bot: BotRow): string => 'b|' + bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew
-                  + '|' + bot.lastActivityAt + '|' + bot.preview + '|' + bot.status)
+                }, (bot: BotRow): string => botFeedKey(bot, this.rows))
               }
               .width('100%')
               .backgroundColor($r('app.color.raised'))

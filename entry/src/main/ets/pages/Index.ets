@@ -89,6 +89,72 @@ const RETRY_DELAYS: number[] = [0, 600, 1200, 2400, 4800];
 const HOME_POLL_MS: number = 15000;
 /** Todos are refreshed on their own shorter timer, decoupled from the full workspace refresh. */
 const HOME_ITEMS_POLL_MS: number = 4000;
+/** Bots/overview live work changes fast; a 4s light poll keeps rows, previews and statuses current. */
+const BOTS_POLL_MS: number = 4000;
+
+/** Cheap change checks so a poll that returns the same snapshot does not rebuild the feed. */
+function sameAgentRows(a: AgentSession[], b: AgentSession[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.paneKey !== y.paneKey || x.parentPaneKey !== y.parentPaneKey
+      || x.state !== y.state || x.updatedAt !== y.updatedAt
+      || x.toolName !== y.toolName || x.toolInput !== y.toolInput
+      || x.lastAssistantMessage !== y.lastAssistantMessage
+      || x.conversationName !== y.conversationName || x.taskTitle !== y.taskTitle
+      || x.agentType !== y.agentType || x.agent !== y.agent || x.structured !== y.structured
+      || x.mainAgentState !== y.mainAgentState || x.childCount !== y.childCount) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameWorkspaceRows(a: WorkspaceRow[], b: WorkspaceRow[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.id !== y.id || x.hostId !== y.hostId || x.hostLabel !== y.hostLabel
+      || x.repo !== y.repo || x.branch !== y.branch || x.path !== y.path
+      || x.displayName !== y.displayName || x.bot !== y.bot
+      || x.status !== y.status || x.sidebarStatus !== y.sidebarStatus
+      || x.isActive !== y.isActive || x.unread !== y.unread || x.isPinned !== y.isPinned
+      || x.isArchived !== y.isArchived || x.lastActivityAt !== y.lastActivityAt
+      || x.preview !== y.preview || x.comment !== y.comment
+      || x.liveTerminalCount !== y.liveTerminalCount
+      || !sameAgentRows(x.agents, y.agents)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameBotRows(a: BotRow[], b: BotRow[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.id !== y.id || x.hostId !== y.hostId || x.hostLabel !== y.hostLabel
+      || x.name !== y.name || x.agent !== y.agent || x.avatar !== y.avatar
+      || x.avatarColor !== y.avatarColor || x.paused !== y.paused
+      || x.folder !== y.folder || x.homeId !== y.homeId || x.chatSessionId !== y.chatSessionId
+      || x.specialty !== y.specialty || x.needsYou !== y.needsYou || x.needsYouNew !== y.needsYouNew
+      || x.lastActivityAt !== y.lastActivityAt || x.preview !== y.preview
+      || x.status !== y.status || x.sidebarOrder !== y.sidebarOrder
+      || x.pngLoaded !== y.pngLoaded) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** Immersive material for the floating bar, same pair the system glass uses. */
 const GLASS_MATERIAL: SystemMaterialParams = {
@@ -199,6 +265,10 @@ struct Index {
   private refreshQueued: boolean = false;
   private pollTimer: number = -1;
   private homeItemsTimer: number = -1;
+  private botsTimer: number = -1;
+  /** Last tab index reported by HdsTabs onChange (after the switch animation settles). */
+  private settledTab: number = 0;
+  private tabClickAt: number = 0;
   private lastAutoRefreshAt: number = 0;
   /** Guards the todo fetch against overlap; writes bump `homeItemsEpoch` to drop stale answers. */
   private homeItemsInFlight: boolean = false;
@@ -232,6 +302,10 @@ struct Index {
     if (this.homeItemsTimer !== -1) {
       clearInterval(this.homeItemsTimer);
       this.homeItemsTimer = -1;
+    }
+    if (this.botsTimer !== -1) {
+      clearInterval(this.botsTimer);
+      this.botsTimer = -1;
     }
     setKeepScreenOn(false);
     stopNotifications(this.service);
@@ -347,6 +421,10 @@ struct Index {
       clearInterval(this.homeItemsTimer);
       this.homeItemsTimer = -1;
     }
+    if (this.botsTimer !== -1) {
+      clearInterval(this.botsTimer);
+      this.botsTimer = -1;
+    }
     stopNotifications(this.service);
     this.service.close();
     this.demoMode = true;
@@ -376,6 +454,7 @@ struct Index {
     this.showGuide = false;
     this.paths.clear();
     this.activeTab = 0;
+    this.settledTab = 0;
     this.drift = 0;
     this.restoring = false;
     this.detailLoading = false;
@@ -409,6 +488,7 @@ struct Index {
     this.showCreate = false;
     this.paths.clear();
     this.activeTab = 0;
+    this.settledTab = 0;
     this.drift = 0;
     this.detailLoading = false;
     this.restoring = true;
@@ -576,6 +656,7 @@ struct Index {
           connectMs, Date.now() - this.appearedAt, result.rows.length, result.bots.bots.length);
         this.startHomePoll();
         this.startHomeItemsPoll();
+        this.startHomeBotsPoll();
         this.loadHomeItems(false);
         this.loadAvatars();
         this.loadAutomationCount();
@@ -930,18 +1011,31 @@ struct Index {
     const startedAt = Date.now();
     try {
       const snapshot = await this.service.refreshAll();
-      this.rows = snapshot.rows;
-      this.bots = this.mergeBotFacts(snapshot.bots);
-      this.saveHomeCache();
+      const rowsChanged = !sameWorkspaceRows(this.rows, snapshot.rows);
+      if (rowsChanged) {
+        this.rows = snapshot.rows;
+      }
+      const nextBots = this.mergeBotFacts(snapshot.bots);
+      const botsChanged = !sameBotRows(this.bots, nextBots);
+      if (botsChanged) {
+        this.bots = nextBots;
+      }
+      if (rowsChanged || botsChanged) {
+        this.saveHomeCache();
+      }
       // Todos ride their own cheap call; they must not wait on the full workspace refresh.
       this.loadHomeItems(true);
-      this.loadAvatars();
+      if (botsChanged) {
+        this.loadAvatars();
+      }
       this.loadAutomationCount();
       if (!quiet) {
         Haptics.soft();
       }
-      hilog.info(DOMAIN, TAG, 'timing refresh_ms=%{public}d quiet=%{public}s rows=%{public}d bots=%{public}d',
-        Date.now() - startedAt, quiet ? 'true' : 'false', snapshot.rows.length, snapshot.bots.bots.length);
+      hilog.info(DOMAIN, TAG,
+        'timing refresh_ms=%{public}d quiet=%{public}s rows=%{public}d bots=%{public}d rows_changed=%{public}s bots_changed=%{public}s',
+        Date.now() - startedAt, quiet ? 'true' : 'false', snapshot.rows.length, snapshot.bots.bots.length,
+        rowsChanged ? 'true' : 'false', botsChanged ? 'true' : 'false');
     } catch (err) {
       if (!quiet) {
         this.errorText = '刷新失败';
@@ -985,6 +1079,28 @@ struct Index {
   }
 
   /**
+   * Short poll for 动态/Bots tabs: working/needsYou bots and previews change often. Skipped while a
+   * refresh is already in flight, so a slow host never stacks overlapping refreshAll calls.
+   */
+  private startHomeBotsPoll(): void {
+    if (this.botsTimer !== -1) {
+      return;
+    }
+    this.botsTimer = setInterval((): void => {
+      if (this.demoMode || !this.wantConnection || this.status !== STATUS_CONNECTED || this.restoring
+        || this.paths.size() > 0 || (this.activeTab !== 0 && this.activeTab !== 1)) {
+        return;
+      }
+      if (this.refreshInFlight) {
+        return;
+      }
+      hilog.info(DOMAIN, TAG, 'timing bots_poll_tick tab=%{public}d rows=%{public}d bots=%{public}d',
+        this.activeTab, this.rows.length, this.bots.length);
+      this.doRefresh(true);
+    }, BOTS_POLL_MS);
+  }
+
+  /**
    * Reads open todos across bots. Independent of `doRefresh`: no worktree/bot ps payload, so it
    * stays fast even when the full home refresh takes seconds. Writes bump the epoch so an answer
    * that started before the write cannot overwrite the optimistic state.
@@ -1004,6 +1120,8 @@ struct Index {
       return;
     }
     if (this.homeItemsInFlight) {
+      // A manual refresh waits for one follow-up pass; a 4s quiet tick just skips, so a slow host
+      // is not asked for another full todo sweep the instant the previous one finishes.
       if (!quiet) {
         this.homeItemsQueued = true;
       }
@@ -2317,6 +2435,19 @@ struct Index {
     return Math.exp(-(d * d) / (2 * 1.15 * 1.15));
   }
 
+  /** Set the selected index as soon as the bar is tapped/selected, before onChange settles. */
+  private selectTab(index: number): void {
+    if (this.activeTab !== index) {
+      const prev = this.activeTab;
+      this.activeTab = index;
+      if (this.tabClickAt === 0) {
+        this.tabClickAt = Date.now();
+      }
+      hilog.info(DOMAIN, TAG, 'timing tab_select index=%{public}d prev=%{public}d',
+        index, prev);
+    }
+  }
+
   /** Floating glass dock item: filled symbol + ink label when active, light capsule and spring pop. */
   @Builder
   tabItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
@@ -2344,7 +2475,8 @@ struct Index {
     })
     // 邻居被抬起来一点点，越远越平；translateY 让波浪是「顶上去」而不是「放大」
     .translate({ y: -3.2 * this.dockLift(index) })
-    .animation({ curve: SPRING_SOFT })
+    // Explicit duration: implicit .animation default is 1000ms, which made the tap feel laggy.
+    .animation({ duration: 280, curve: SPRING_SOFT })
   }
 
   @Builder
@@ -2471,6 +2603,7 @@ struct Index {
         $r('sys.symbol.calendar_badge_clock')))
     }
     .vertical(false)
+    .animationDuration(200)
     .barOverlap(true)
     .barBackgroundColor(Color.Transparent)
     .barFloatingStyle({
@@ -2480,10 +2613,19 @@ struct Index {
     })
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     .safeAreaPadding({ bottom: 0 })
+    // Tap/selected fire at the start of the switch, so the capsule/wave react on touch, not after it.
+    .onTabBarClick((index: number): void => { this.selectTab(index); })
+    .onSelected((index: number): void => { this.selectTab(index); })
     .onChange((index: number): void => {
-      const changed = this.activeTab !== index;
-      this.activeTab = index;
+      const changed = this.settledTab !== index;
+      this.settledTab = index;
+      if (this.activeTab !== index) {
+        this.activeTab = index;
+      }
       if (changed) {
+        hilog.info(DOMAIN, TAG, 'timing tab_settle index=%{public}d since_click_ms=%{public}d',
+          index, this.tabClickAt > 0 ? Date.now() - this.tabClickAt : 0);
+        this.tabClickAt = 0;
         this.refreshHome(true);
       }
     })

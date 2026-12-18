@@ -1,5 +1,6 @@
 /** Bot panel aligned with Android: header + 事项/聊天/文件 segmented tabs; settings stays behind the gear. */
 import { promptAction } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BotRow, SessionRef, WorkspaceRow, botWorkspaces, relativeTime, AgentSession } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
@@ -48,6 +49,43 @@ const TAB_ITEMS: string = 'items';
 const TAB_CHATS: string = 'chats';
 const TAB_FILES: string = 'files';
 const GROUP_ROWS_LIMIT: number = 5;
+const DOMAIN: number = 0x0000;
+const TAG: string = 'OrcaNative';
+/** Working items move quickly; the open items tab polls quietly so spinners/status stay live. */
+const ITEMS_POLL_MS: number = 4000;
+
+function sameItem(a: BotItemInfo, b: BotItemInfo): boolean {
+  return a.uid === b.uid && a.number === b.number && a.title === b.title
+    && a.description === b.description && a.status === b.status && a.questionId === b.questionId
+    && a.questionText === b.questionText && a.questionGist === b.questionGist
+    && a.waitText === b.waitText && a.snoozedUntil === b.snoozedUntil
+    && a.lastActivityAt === b.lastActivityAt && a.othersLastEventId === b.othersLastEventId
+    && a.hasLiveWorker === b.hasLiveWorker && a.decisions.length === b.decisions.length;
+}
+
+function sameItemsPage(a: BotItemsPageInfo | undefined, b: BotItemsPageInfo): boolean {
+  if (a === undefined) {
+    return false;
+  }
+  if (a.seenEventId !== b.seenEventId || a.needsYou !== b.needsYou || a.total !== b.total
+    || a.groups.length !== b.groups.length) {
+    return false;
+  }
+  for (let g = 0; g < a.groups.length; g++) {
+    const ga = a.groups[g];
+    const gb = b.groups[g];
+    if (ga.id !== gb.id || ga.title !== gb.title || ga.collapsed !== gb.collapsed
+      || ga.items.length !== gb.items.length) {
+      return false;
+    }
+    for (let i = 0; i < ga.items.length; i++) {
+      if (!sameItem(ga.items[i], gb.items[i])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 @ComponentV2
 export struct BotDetailPage {
@@ -82,6 +120,10 @@ export struct BotDetailPage {
   @Local insets: WindowInsets = windowInsets();
   @Local pressedKey: string = '';
   private markedOpened: boolean = false;
+  private itemsTimer: number = -1;
+  private itemsInFlight: boolean = false;
+  /** Group ids present on the last items load, used to open newly appearing groups on poll. */
+  private knownGroups: string[] = [];
 
   aboutToAppear(): void {
     if (this.demoMode) {
@@ -92,6 +134,27 @@ export struct BotDetailPage {
       return;
     }
     this.load();
+    this.startItemsPoll();
+  }
+
+  aboutToDisappear(): void {
+    if (this.itemsTimer !== -1) {
+      clearInterval(this.itemsTimer);
+      this.itemsTimer = -1;
+    }
+  }
+
+  private startItemsPoll(): void {
+    if (this.itemsTimer !== -1) {
+      return;
+    }
+    this.itemsTimer = setInterval((): void => {
+      if (!this.service.isConnected() || this.panelTab !== TAB_ITEMS || this.settingsOpen
+        || this.detail !== undefined || this.deleting || this.savingPaused) {
+        return;
+      }
+      this.loadItems(true);
+    }, ITEMS_POLL_MS);
   }
 
   private demoAutomations(): AutomationRow[] {
@@ -143,31 +206,87 @@ export struct BotDetailPage {
     return this.config.itemsStale.length > 0 ? Number(this.config.itemsStale) : 5;
   }
 
-  private async loadItems(): Promise<void> {
+  private groupIds(page: BotItemsPageInfo): string[] {
+    const ids: string[] = [];
+    for (let i = 0; i < page.groups.length; i++) {
+      ids.push(page.groups[i].id);
+    }
+    return ids;
+  }
+
+  /** Opens default-open groups on first load and preserves the owner's collapse choices on polls. */
+  private applyPolledItems(page: BotItemsPageInfo): void {
+    const next: string[] = [];
+    for (let i = 0; i < this.expanded.length; i++) {
+      next.push(this.expanded[i]);
+    }
+    for (let g = 0; g < page.groups.length; g++) {
+      const group = page.groups[g];
+      if (group.items.length > 0 && !itemGroupFoldedByDefault(group.id) && !group.collapsed
+        && this.knownGroups.indexOf(group.id) < 0 && next.indexOf(group.id) < 0) {
+        next.push(group.id);
+      }
+    }
+    this.knownGroups = this.groupIds(page);
+    if (next.length !== this.expanded.length) {
+      this.expanded = next;
+    }
+    this.page = page;
+  }
+
+  private async loadItems(silent: boolean = false): Promise<void> {
     if (this.demoMode) {
       this.page = buildDemoBotItems(this.bot.id, Date.now());
       this.initializeGroups();
       return;
     }
     if (!this.service.isConnected()) {
-      this.itemsError = '连接已断开';
+      if (!silent) {
+        this.itemsError = '连接已断开';
+      }
       return;
     }
-    this.itemsError = '';
+    if (this.itemsInFlight) {
+      return;
+    }
+    this.itemsInFlight = true;
+    if (!silent) {
+      this.itemsError = '';
+    }
+    const startedAt = Date.now();
     try {
       const options = new BotItemsOptions();
       options.staleDays = this.staleDays();
       options.now = Date.now();
       const page = await readBotItems(this.service, this.hostId, this.bot.id, options);
-      this.page = page;
-      this.initializeGroups();
-      if (!this.markedOpened && page.seenEventId.length > 0) {
-        this.markedOpened = true;
-        markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId).catch((): void => {});
+      if (silent) {
+        const changed = !sameItemsPage(this.page, page);
+        if (changed) {
+          this.applyPolledItems(page);
+        }
+        hilog.info(DOMAIN, TAG,
+          'timing bot_items_poll changed=%{public}s ui_ms=%{public}d needs=%{public}d total=%{public}d',
+          changed ? 'true' : 'false', Date.now() - startedAt, page.needsYou, page.total);
+      } else {
+        this.page = page;
+        this.knownGroups = this.groupIds(page);
+        this.initializeGroups();
+        if (!this.markedOpened && page.seenEventId.length > 0) {
+          this.markedOpened = true;
+          markBotItemsOpened(this.service, this.hostId, this.bot.id, page.seenEventId).catch((): void => {});
+        }
+        hilog.info(DOMAIN, TAG, 'timing bot_items_load ms=%{public}d needs=%{public}d total=%{public}d',
+          Date.now() - startedAt, page.needsYou, page.total);
       }
     } catch (err) {
-      this.itemsError = '无法加载事项：' + hostErrorText(err);
+      if (!silent) {
+        this.itemsError = '无法加载事项：' + hostErrorText(err);
+      } else {
+        hilog.warn(DOMAIN, TAG, 'bot items poll failed: %{public}s',
+          err instanceof Error ? err.message : 'unknown');
+      }
     }
+    this.itemsInFlight = false;
   }
 
   private async loadAutomations(): Promise<void> {
@@ -192,8 +311,22 @@ export struct BotDetailPage {
           open.push(group.id);
         }
       }
+      this.knownGroups = this.groupIds(page);
     }
     this.expanded = open;
+  }
+
+  /** ForEach key carries the group's item states, so a status flip redraws the row. */
+  private groupKey(group: BotItemGroupInfo): string {
+    let key = 'g|' + group.id + '|' + group.items.length + '|' + this.groupOpen(group) + '|'
+      + this.showAll(group) + '|' + this.freshClosedCount(group) + '|';
+    for (let i = 0; i < group.items.length; i++) {
+      const item = group.items[i];
+      key += item.uid + ':' + item.status + ':' + item.lastActivityAt + ':'
+        + (this.itemUnread(item) ? '1' : '0') + ':' + item.hasLiveWorker + ':'
+        + item.title + ':' + item.questionText + ':' + item.waitText + ';';
+    }
+    return key;
   }
 
   private goBack(): void {
@@ -759,7 +892,8 @@ export struct BotDetailPage {
             }
             this.itemRow(group, item)
           }, (item: BotItemInfo): string => 'i|' + item.uid + '|' + item.status + '|'
-            + item.lastActivityAt + '|' + this.itemUnread(item))
+            + item.lastActivityAt + '|' + (this.itemUnread(item) ? '1' : '0') + '|'
+            + item.hasLiveWorker + '|' + item.title + '|' + item.questionText + '|' + item.waitText)
           if (!this.showAll(group) && group.items.length > GROUP_ROWS_LIMIT) {
             Text('再显示 ' + (group.items.length - GROUP_ROWS_LIMIT) + ' 项')
               .fontSize(13)
@@ -912,8 +1046,7 @@ export struct BotDetailPage {
           Column({ space: 0 }) {
             ForEach(this.visibleGroups(), (group: BotItemGroupInfo): void => {
               this.groupSection(group)
-            }, (group: BotItemGroupInfo): string => 'g|' + group.id + '|' + group.items.length + '|'
-              + this.groupOpen(group) + '|' + this.showAll(group) + '|' + this.freshClosedCount(group))
+            }, (group: BotItemGroupInfo): string => this.groupKey(group))
           }
           .width('100%')
           .padding({ left: 16, right: 16 })

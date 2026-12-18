@@ -9,7 +9,7 @@ import { curves } from '@kit.ArkUI';
 import { SPRING_SOFT } from '../../orca/ui/Chrome';
 import { BotReorderSheet } from '../bots/BotReorderSheet';
 
-/** needs-you first, then newest activity, then name. */
+/** needs-you first, then working, then newest activity, then name. */
 function sortBots(list: BotRow[]): BotRow[] {
   const out: BotRow[] = [];
   for (let i = 0; i < list.length; i++) {
@@ -18,6 +18,11 @@ function sortBots(list: BotRow[]): BotRow[] {
   out.sort((a: BotRow, b: BotRow): number => {
     if (a.needsYou !== b.needsYou) {
       return b.needsYou - a.needsYou;
+    }
+    const workA = a.status === 'working' || a.status === 'permission' ? 1 : 0;
+    const workB = b.status === 'working' || b.status === 'permission' ? 1 : 0;
+    if (workA !== workB) {
+      return workB - workA;
     }
     if (a.lastActivityAt !== b.lastActivityAt) {
       return b.lastActivityAt - a.lastActivityAt;
@@ -168,7 +173,8 @@ export struct BotsTab {
         }
         this.botRow(bot)
       }, (bot: BotRow): string => label + '|' + bot.id + '|' + bot.needsYou + '|' + bot.needsYouNew
-        + '|' + bot.lastActivityAt + '|' + bot.preview)
+        + '|' + bot.lastActivityAt + '|' + bot.preview + '|' + bot.status + '|' + bot.paused
+        + '|' + bot.name)
     }
     .width('100%')
     .backgroundColor($r('app.color.raised'))
