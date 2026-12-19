@@ -129,16 +129,25 @@ export struct BotMemoryPage {
     this.busy = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
+    let success = '';
     try {
       const result = await editMemory(this.service, this.hostId, this.bot.id, '', text);
-      this.notice = result.alreadyInMemory ? '这条已经在记忆里了。' : '已记下。';
+      success = result.alreadyInMemory ? '这条已经在记忆里了。' : '已记下。';
       this.draft = '';
-      promptAction.showToast({ message: this.notice });
+      promptAction.showToast({ message: success });
     } catch (err) {
-      this.errorText = '添加失败：' + hostErrorText(err);
+      failure = '添加失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新记忆失败：' + this.errorText;
+    } else {
+      this.notice = success;
+    }
   }
 
   private async saveEdit(): Promise<void> {
@@ -149,17 +158,26 @@ export struct BotMemoryPage {
     this.busy = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
+    let success = '';
     try {
       const result = await editMemory(this.service, this.hostId, this.bot.id,
         this.editingFact.text, text);
-      this.notice = result.alreadyInMemory ? '这条已经在记忆里了。' : '已保存。';
+      success = result.alreadyInMemory ? '这条已经在记忆里了。' : '已保存。';
       this.editorOpen = false;
-      promptAction.showToast({ message: this.notice });
+      promptAction.showToast({ message: success });
     } catch (err) {
-      this.errorText = '保存失败：' + hostErrorText(err);
+      failure = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新记忆失败：' + this.errorText;
+    } else {
+      this.notice = success;
+    }
   }
 
   private async forget(fact: MemoryFactInfo): Promise<void> {
@@ -169,16 +187,25 @@ export struct BotMemoryPage {
     this.busy = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
+    let success = '';
     try {
       await forgetMemory(this.service, this.hostId, this.bot.id, fact.text);
-      this.notice = '已忘记这一条。';
+      success = '已忘记这一条。';
       this.editorOpen = false;
-      promptAction.showToast({ message: this.notice });
+      promptAction.showToast({ message: success });
     } catch (err) {
-      this.errorText = '忘记失败：' + hostErrorText(err);
+      failure = '忘记失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新记忆失败：' + this.errorText;
+    } else {
+      this.notice = success;
+    }
   }
 
   private async undo(row: MemoryRowInfo): Promise<void> {
@@ -188,15 +215,24 @@ export struct BotMemoryPage {
     this.busy = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
+    let success = '';
     try {
       await undoMemory(this.service, this.hostId, this.bot.id, row.id);
-      this.notice = '已撤销这次改动。';
-      promptAction.showToast({ message: this.notice });
+      success = '已撤销这次改动。';
+      promptAction.showToast({ message: success });
     } catch (err) {
-      this.errorText = '撤销失败：' + hostErrorText(err);
+      failure = '撤销失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新记忆失败：' + this.errorText;
+    } else {
+      this.notice = success;
+    }
   }
 
   private openEditor(fact: MemoryFactInfo): void {

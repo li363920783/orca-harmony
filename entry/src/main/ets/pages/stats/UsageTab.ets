@@ -89,6 +89,8 @@ export struct UsageTab {
   @Param topInset: number = 0;
   @Param syncLabel: string = '';
   @Param syncStale: boolean = false;
+  /** Incremented by the dock on tab changes; re-read when the user comes back. */
+  @Param refreshTick: number = 0;
 
   @Local entries: HostStats[] = [];
   @Local selected: number = 0;
@@ -100,8 +102,46 @@ export struct UsageTab {
   @Local usageLoading: boolean = false;
   /** Bumped per token request so a slow answer for an old host/range is dropped. */
   private usageRequest: number = 0;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.reload(false);
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.refreshing) {
+      this.restorePending = true;
+      return;
+    }
+    this.reload(false);
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.refreshing || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.reload(false);
+  }
+
+  @Monitor('refreshTick') onRefreshTick(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.refreshing) {
+      this.restorePending = true;
+      return;
+    }
     this.reload(false);
   }
 
@@ -192,6 +232,7 @@ export struct UsageTab {
     this.loading = false;
     this.refreshing = false;
     await this.loadUsageForCurrent();
+    this.runPendingRestore();
   }
 
   private rangeLabel(key: string): string {

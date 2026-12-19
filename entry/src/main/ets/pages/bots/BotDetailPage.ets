@@ -116,12 +116,15 @@ export struct BotDetailPage {
   @Local detail: BotItemInfo | undefined = undefined;
   @Local openingChat: boolean = false;
   @Local savingPaused: boolean = false;
+  @Local savingAutomationId: string = '';
   @Local deleting: boolean = false;
   @Local insets: WindowInsets = windowInsets();
   @Local pressedKey: string = '';
   private markedOpened: boolean = false;
   private itemsTimer: number = -1;
   private itemsInFlight: boolean = false;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
   /** Group ids present on the last items load, used to open newly appearing groups on poll. */
   private knownGroups: string[] = [];
 
@@ -133,15 +136,38 @@ export struct BotDetailPage {
       this.loading = false;
       return;
     }
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
     this.load();
     this.startItemsPoll();
   }
 
   aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
     if (this.itemsTimer !== -1) {
       clearInterval(this.itemsTimer);
       this.itemsTimer = -1;
     }
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.savingPaused || this.savingAutomationId.length > 0 || this.deleting) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.savingPaused
+      || this.savingAutomationId.length > 0 || this.deleting || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.load();
   }
 
   private startItemsPoll(): void {
@@ -181,6 +207,7 @@ export struct BotDetailPage {
       return;
     }
     this.loading = true;
+    this.errorText = '';
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       if (config === null) {
@@ -194,6 +221,7 @@ export struct BotDetailPage {
     await this.loadItems();
     await this.loadAutomations();
     this.loading = false;
+    this.runPendingRestore();
   }
 
   private staleDays(): number | null {
@@ -700,15 +728,26 @@ export struct BotDetailPage {
   }
 
   private async toggleAutomation(row: AutomationRow, enabled: boolean): Promise<void> {
-    if (this.demoMode) {
+    if (this.demoMode || this.savingAutomationId.length > 0) {
       return;
     }
+    this.savingAutomationId = row.key;
+    this.errorText = '';
+    let failure = '';
     try {
       await setAutomationEnabled(this.service, this.hostId, row.key, enabled);
-      await this.loadAutomations();
     } catch (err) {
-      promptAction.showToast({ message: '切换自动化失败：' + hostErrorText(err) });
+      failure = '切换自动化失败：' + hostErrorText(err);
     }
+    await this.loadAutomations();
+    if (failure.length > 0) {
+      promptAction.showToast({ message: failure });
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '已切换，但刷新自动化失败：' + this.errorText;
+    }
+    this.savingAutomationId = '';
+    this.runPendingRestore();
   }
 
   @Builder
@@ -959,7 +998,7 @@ export struct BotDetailPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: row.enabled })
-        .enabled(!this.demoMode)
+        .enabled(!this.demoMode && this.savingAutomationId.length === 0)
         .onChange((value: boolean): void => { this.toggleAutomation(row, value); })
     }
     .width('100%')

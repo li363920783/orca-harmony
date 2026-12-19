@@ -93,6 +93,50 @@ export struct SettingsPage {
     return this.scanning || this.adding;
   }
 
+  private confirmDisconnect(): void {
+    AlertDialog.show({
+      title: '断开连接？',
+      message: '会断开当前电脑。配对链接保留在本机，可随时重新连接。',
+      autoCancel: true,
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: {
+        value: '断开',
+        fontColor: $r('app.color.danger'),
+        action: (): void => { this.onDisconnectKeep(); }
+      }
+    });
+  }
+
+  private confirmRemoveLink(link: LinkStatus): void {
+    const last = this.links.length <= 1;
+    AlertDialog.show({
+      title: '删除这条配对链接？',
+      message: '会移除「' + link.label + '」的配对' + (last
+        ? '。这是最后一台，本机缓存的首页和聊天内容也会一并清除。' : '，不影响其他已保存的电脑。'),
+      autoCancel: true,
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.danger'),
+        action: (): void => { this.onRemoveLink(link.index); }
+      }
+    });
+  }
+
+  private confirmChangeLink(): void {
+    AlertDialog.show({
+      title: '更换配对链接？',
+      message: '会清除当前保存的配对和本机缓存的首页、聊天内容，然后回到配对页。',
+      autoCancel: true,
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: {
+        value: '更换',
+        fontColor: $r('app.color.danger'),
+        action: (): void => { this.onChangeLink(); }
+      }
+    });
+  }
+
   private async scanAndAdd(): Promise<void> {
     if (this.busy()) {
       return;
@@ -423,7 +467,7 @@ export struct SettingsPage {
               .systemMaterial(glassThin())
               .border({ width: 1, color: $r('app.color.card_border') })
               .borderRadius(18)
-              .onClick((): void => { this.onDisconnectKeep(); })
+              .onClick((): void => { this.confirmDisconnect(); })
 
             // 已保存的链接：每条一个删除入口
             Column({ space: 10 }) {
@@ -467,7 +511,7 @@ export struct SettingsPage {
                     .backgroundColor(Color.Transparent)
                     .border({ width: 1, color: $r('app.color.danger') })
                     .borderRadius(12)
-                    .onClick((): void => { this.onRemoveLink(link.index); })
+                    .onClick((): void => { this.confirmRemoveLink(link); })
                 }
                 .width('100%')
                 .alignItems(VerticalAlign.Top)
@@ -706,7 +750,7 @@ export struct SettingsPage {
               .systemMaterial(glassThin())
               .border({ width: 1, color: $r('app.color.danger') })
               .borderRadius(18)
-              .onClick((): void => { this.onChangeLink(); })
+              .onClick((): void => { this.confirmChangeLink(); })
           }
           Text('Orca')
             .fontSize(11)

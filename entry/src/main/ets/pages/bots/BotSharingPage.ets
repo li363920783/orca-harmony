@@ -47,20 +47,23 @@ export struct BotSharingPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  private async load(): Promise<boolean> {
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开';
-      return;
+      return false;
     }
     this.loading = true;
     try {
       this.link = await readBotShare(this.service, this.hostId, this.bot.id);
       this.errorText = '';
+      this.loading = false;
+      return true;
     } catch (err) {
       this.errorText = '读取分享状态失败：' + hostErrorText(err);
+      this.loading = false;
+      return false;
     }
-    this.loading = false;
   }
 
   /** Build the candidate first, so a blocked bot is never published. */
@@ -72,27 +75,42 @@ export struct BotSharingPage {
     this.errorText = '';
     try {
       this.candidate = await prepareBotShare(this.service, this.hostId, this.bot.id, false);
-      this.hasCandidate = this.candidate.candidateId.length > 0;
-      if (this.hasCandidate && !this.candidate.blocked) {
-        await this.publish();
-      }
     } catch (err) {
       this.errorText = '准备分享失败：' + hostErrorText(err);
+      this.busy = false;
+      return;
+    }
+    this.hasCandidate = this.candidate.candidateId.length > 0;
+    if (this.hasCandidate && !this.candidate.blocked) {
+      await this.publish();
     }
     this.busy = false;
   }
 
+  /** The publish RPC is the only failure that may be called 发布失败; refresh is separate. */
   private async publish(): Promise<void> {
     const wasShared = this.link.shared;
-    const outcome: BotShareOutcome = await publishBotShare(this.service, this.hostId, this.bot.id,
-      this.candidate.candidateId, '', this.link);
-    if (!outcome.ok) {
-      this.errorText = outcome.problem;
+    let outcome: BotShareOutcome = new BotShareOutcome();
+    try {
+      outcome = await publishBotShare(this.service, this.hostId, this.bot.id,
+        this.candidate.candidateId, '', this.link);
+    } catch (err) {
+      this.errorText = '发布失败：' + hostErrorText(err);
       return;
     }
-    await this.load();
+    if (!outcome.ok) {
+      this.errorText = outcome.problem.length > 0 ? outcome.problem : '发布失败';
+      promptAction.showToast({ message: this.errorText });
+      return;
+    }
+    // Published on the host: clear the candidate before the read-back so a refresh failure
+    // never invites a second publish.
     this.hasCandidate = false;
     promptAction.showToast({ message: wasShared ? '链接已更新' : '链接已生成' });
+    const ok = await this.load();
+    if (!ok) {
+      this.errorText = '链接已发布，但刷新状态失败：' + this.errorText;
+    }
   }
 
   private async stop(): Promise<void> {
@@ -102,16 +120,23 @@ export struct BotSharingPage {
     this.pendingStop = false;
     this.busy = true;
     this.errorText = '';
+    let outcome: BotShareOutcome = new BotShareOutcome();
     try {
-      const outcome: BotShareOutcome = await stopBotShare(this.service, this.hostId,
-        this.link.shareId, this.bot.id);
-      if (!outcome.ok) {
-        this.errorText = outcome.problem;
-      } else {
-        await this.load();
-      }
+      outcome = await stopBotShare(this.service, this.hostId, this.link.shareId, this.bot.id);
     } catch (err) {
       this.errorText = '停止分享失败：' + hostErrorText(err);
+      this.busy = false;
+      return;
+    }
+    if (!outcome.ok) {
+      this.errorText = outcome.problem.length > 0 ? outcome.problem : '停止分享失败';
+      this.busy = false;
+      return;
+    }
+    promptAction.showToast({ message: '已停止分享' });
+    const ok = await this.load();
+    if (!ok) {
+      this.errorText = '已停止分享，但刷新状态失败：' + this.errorText;
     }
     this.busy = false;
   }
@@ -120,9 +145,13 @@ export struct BotSharingPage {
     if (this.link.url.length === 0) {
       return;
     }
-    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.link.url);
-    await pasteboard.getSystemPasteboard().setData(data);
-    promptAction.showToast({ message: '链接已复制' });
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.link.url);
+      await pasteboard.getSystemPasteboard().setData(data);
+      promptAction.showToast({ message: '链接已复制' });
+    } catch (err) {
+      promptAction.showToast({ message: '复制失败，请长按链接手动复制' });
+    }
   }
 
   private partsLine(): string {

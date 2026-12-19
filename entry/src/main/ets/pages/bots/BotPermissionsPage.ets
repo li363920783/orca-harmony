@@ -23,8 +23,35 @@ export struct BotPermissionsPage {
   @Local config: BotConfig | undefined = undefined;
   @Local selected: string = '';
   @Local insets: WindowInsets = windowInsets();
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.saving) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.saving || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
     this.load();
   }
 
@@ -39,6 +66,7 @@ export struct BotPermissionsPage {
       return;
     }
     this.loading = true;
+    this.errorText = '';
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       if (config === null) {
@@ -51,6 +79,7 @@ export struct BotPermissionsPage {
       this.errorText = '读取失败：' + hostErrorText(err);
     }
     this.loading = false;
+    this.runPendingRestore();
   }
 
   private modes(): string[] {
@@ -75,6 +104,7 @@ export struct BotPermissionsPage {
       this.errorText = '保存失败：' + hostErrorText(err);
     }
     this.saving = false;
+    this.runPendingRestore();
   }
 
   @Builder
@@ -111,6 +141,7 @@ export struct BotPermissionsPage {
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .opacity(this.saving ? 0.5 : 1)
     .onClick((): void => { this.pick(mode); })
   }
 

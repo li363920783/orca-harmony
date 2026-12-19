@@ -37,8 +37,36 @@ export struct McpServersPage {
   @Local savingId: string = '';
   @Local detail: McpServerInfo | undefined = undefined;
   @Local insets: WindowInsets = windowInsets();
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.savingId.length > 0) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.savingId.length > 0
+      || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
     this.load();
   }
 
@@ -80,6 +108,7 @@ export struct McpServersPage {
       }
     }
     this.loading = false;
+    this.runPendingRestore();
   }
 
   /** Health checks spawn agent CLIs; a failure only removes the badges. */
@@ -113,24 +142,35 @@ export struct McpServersPage {
     }
     this.savingId = server.id;
     this.errorText = '';
+    let failure = '';
     try {
       const agents = this.agentsToToggle();
       for (let i = 0; i < agents.length; i++) {
         await setMcpAgentEnabled(this.service, this.hostId, server.id, agents[i], on);
       }
-      await this.load();
-      promptAction.showToast({ message: on ? '已为所有 Agent 启用' : '已为所有 Agent 停用' });
     } catch (err) {
       // MCP turned off between opening this page and the tap is a state, not a failure: `load`
       // below turns it into the same empty state, so do not also paint a red error.
       if (!isMcpUnavailable(err instanceof Error ? err.message : '')) {
-        const reason = hostErrorText(err);
-        promptAction.showToast({ message: '保存失败：' + reason });
-        this.errorText = '保存失败：' + reason;
+        failure = '保存失败：' + hostErrorText(err);
       }
+    }
+    if (failure.length > 0) {
+      promptAction.showToast({ message: failure });
       await this.load();
+      this.errorText = failure;
+      this.savingId = '';
+      this.runPendingRestore();
+      return;
+    }
+    // The switch is confirmed; a failed read-back must not be reported as a failed save.
+    promptAction.showToast({ message: on ? '已为所有 Agent 启用' : '已为所有 Agent 停用' });
+    await this.load();
+    if (this.errorText.length > 0) {
+      this.errorText = '已保存，但刷新列表失败：' + this.errorText;
     }
     this.savingId = '';
+    this.runPendingRestore();
   }
 
   private openDetail(server: McpServerInfo): void {
@@ -209,7 +249,7 @@ export struct McpServersPage {
       .onClick((): void => { this.openDetail(server); })
 
       Toggle({ type: ToggleType.Switch, isOn: this.isOn(server) })
-        .enabled(this.savingId.length === 0 || this.savingId === server.id)
+        .enabled(this.savingId.length === 0)
         .onChange((on: boolean): void => { this.toggle(server, on); })
     }
     .width('100%')

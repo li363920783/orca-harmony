@@ -24,6 +24,7 @@ import { DecodeText } from './optics/DecodeText';
 import { DotField } from './optics/DotField';
 import { SettingsPage } from './SettingsPage';
 import { AddLinkResult } from './SettingsPage';
+import { loadAppearance } from './AppearancePrefs';
 import { OverviewTab } from './home/OverviewTab';
 import { BotsTab } from './home/BotsTab';
 import { SessionsTab } from './home/SessionsTab';
@@ -198,6 +199,10 @@ struct Index {
   private guideFirstRun: boolean = false;
   @Local errorText: string = '';
   @Local retryNote: string = '';
+  /** Visible, retryable banner for a manual refresh/write refresh that could not complete. */
+  @Local refreshError: string = '';
+  /** Incremented when the dock switches tabs, so embedded tabs re-read on return. */
+  @Local tabRefreshTick: number = 0;
   @Local runtimeId: string = '';
   @Local endpoint: string = '';
   @Local rows: WorkspaceRow[] = [];
@@ -267,6 +272,12 @@ struct Index {
   private dropCount: number = 0;
   /** One connect at a time: a silent rebind no longer parks `status` on CONNECTING. */
   private connecting: boolean = false;
+  /** A manual retry/drop arrived while connecting: interrupt the backoff and dial again. */
+  private connectEpoch: number = 0;
+  private connectQueued: boolean = false;
+  private connectQueuedSilent: boolean = false;
+  private connectQueuedLinks: string[] = [];
+  private deletingSelected: boolean = false;
   /** Wakes a Settings "add link" request waiting for the connect already in flight. */
   private connectWaiter: (() => void) | undefined = undefined;
   private foregroundHandler: () => void = (): void => {};
@@ -298,6 +309,8 @@ struct Index {
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.context = ctx;
     this.store = new OfferStore(ctx);
+    // Apply the saved colour mode and text scale before any page paints, not only in Settings.
+    loadAppearance(ctx);
     this.service.resumeStore = this.store;
     this.service.installationStore = this.store;
     this.service.onDrop = (): void => { this.handleDrop(); };
@@ -600,14 +613,33 @@ struct Index {
    */
   private async connectWithRetry(links: string[], silent: boolean = false): Promise<void> {
     if (this.connecting) {
+      // A manual retry or another drop while connecting: stop the old backoff at the next slice
+      // and run one fresh pass once the current attempt finishes.
+      this.connectQueued = true;
+      this.connectQueuedSilent = silent;
+      this.connectQueuedLinks = links;
+      this.connectEpoch++;
       return;
     }
     this.connecting = true;
+    let nextLinks: string[] = links;
+    let nextSilent: boolean = silent;
     try {
-      // The tear takes every TCP socket on the device at once, so re-dialing the whole fleet is the
-      // right granularity here, not a per-host patch-up. Cost is ~1-2 s of socket downtime per
-      // cycle, hidden by the silent UI; revisit only if a call starts failing inside that window.
-      await this.runConnect(links, silent);
+      while (true) {
+        this.connectQueued = false;
+        this.connectQueuedSilent = false;
+        this.connectQueuedLinks = [];
+        await this.runConnect(nextLinks, nextSilent);
+        if (!this.connectQueued || !this.wantConnection) {
+          break;
+        }
+        if (this.status === STATUS_CONNECTED && !this.rebinding && this.service.isConnected()) {
+          this.connectQueued = false;
+          break;
+        }
+        nextLinks = this.connectQueuedLinks.length > 0 ? this.connectQueuedLinks : this.savedLinks;
+        nextSilent = this.connectQueuedSilent;
+      }
     } finally {
       this.connecting = false;
       const waiter = this.connectWaiter;
@@ -619,24 +651,38 @@ struct Index {
   }
 
   private async runConnect(links: string[], silent: boolean): Promise<void> {
+    const epoch = this.connectEpoch;
     this.savedLinks = links;
     let lastError: string = '';
     for (let attempt = 0; attempt < RETRY_DELAYS.length; attempt++) {
-      if (!this.wantConnection) {
+      if (!this.wantConnection || this.connectEpoch !== epoch) {
         return;
       }
       if (RETRY_DELAYS[attempt] > 0) {
         if (!silent) {
           this.retryNote = '第 ' + attempt + ' 次连接失败，' + Math.round(RETRY_DELAYS[attempt] / 1000) + ' 秒后自动重试…';
           this.status = STATUS_CONNECTING;
+        } else {
+          this.retryNote = '连接中断，第 ' + attempt + ' 次自动重连失败，正在重试…';
         }
-        await sleep(RETRY_DELAYS[attempt]);
-        if (!this.wantConnection) {
+        const delay = RETRY_DELAYS[attempt];
+        let waited = 0;
+        while (waited < delay) {
+          if (!this.wantConnection || this.connectEpoch !== epoch) {
+            return;
+          }
+          const step = Math.min(100, delay - waited);
+          await sleep(step);
+          waited += step;
+        }
+        if (!this.wantConnection || this.connectEpoch !== epoch) {
           return;
         }
       }
       if (!silent) {
         this.status = STATUS_CONNECTING;
+      } else {
+        this.retryNote = '连接中断，正在重新连接…';
       }
       const attemptStartedAt = Date.now();
       try {
@@ -648,9 +694,13 @@ struct Index {
             this.freshAt = Date.now();
             this.cachedAt = 0;
             this.retryNote = '';
+            this.rebinding = false;
+            this.refreshError = '';
             this.status = STATUS_CONNECTED;
             this.saveHomeCache();
             this.loadHomeItems(true);
+            // Pages on the primary can resubscribe now instead of waiting for relays.
+            this.service.notifyRestored();
             hilog.info(DOMAIN, TAG, 'connect phase1 applied rows=%{public}d in %{public}dms',
               partial.rows.length, Date.now() - attemptStartedAt);
           });
@@ -661,8 +711,10 @@ struct Index {
         this.cachedAt = 0;
         this.saveHomeCache();
         this.retryNote = '';
-        this.status = STATUS_CONNECTED;
         this.rebinding = false;
+        this.refreshError = '';
+        this.connectQueued = false;
+        this.status = STATUS_CONNECTED;
         hilog.info(DOMAIN, TAG, 'sync state=fresh at=%{public}d source=%{public}s',
           this.freshAt, silent ? 'silent_rebind' : 'connect');
         // The phone is showing live state now; the point of this screen is to be readable at a glance.
@@ -692,10 +744,16 @@ struct Index {
         this.linkStates = this.service.linkStatuses();
         hilog.error(DOMAIN, TAG, 'connect attempt %{public}d failed: %{public}s', attempt + 1, lastError);
         this.errorText = hostErrorText(err);
+        if (!this.wantConnection || this.connectEpoch !== epoch) {
+          return;
+        }
       }
     }
     this.status = STATUS_ERROR;
     this.rebinding = false;
+    if (this.cachedAt <= 0 && this.freshAt > 0) {
+      this.cachedAt = this.freshAt;
+    }
     this.retryNote = '多次自动重连失败，请检查桌面端是否在运行';
     // The link really is gone: nothing on this screen is live, so let the system lock again.
     setKeepScreenOn(false);
@@ -815,8 +873,12 @@ struct Index {
     this.detailLoading = false;
     // The rebind keeps `status` on CONNECTED, so this pill is the only thing saying it is re-dialing.
     this.rebinding = true;
-    hilog.info(DOMAIN, TAG, 'sync state=cached at=%{public}d source=rebind',
-      this.cachedAt > 0 ? this.cachedAt : this.freshAt);
+    // The shown data last matched the host at freshAt; that is the cache timestamp while offline.
+    if (this.cachedAt <= 0) {
+      this.cachedAt = this.freshAt > 0 ? this.freshAt : Date.now();
+    }
+    this.retryNote = '连接中断，正在重新连接…';
+    hilog.info(DOMAIN, TAG, 'sync state=cached at=%{public}d source=rebind', this.cachedAt);
     this.connectWithRetry(this.savedLinks, true);
   }
 
@@ -892,7 +954,18 @@ struct Index {
     }
     this.wantConnection = true;
     this.errorText = '';
+    this.refreshError = '';
+    this.retryNote = '正在重新连接…';
     await this.connectWithRetry(this.savedLinks);
+  }
+
+  private retryRefresh(): void {
+    Haptics.soft();
+    if (!this.service.isConnected() || this.status !== STATUS_CONNECTED) {
+      this.retryNow();
+      return;
+    }
+    this.refresher();
   }
 
   /** Settings' add-box: one more computer, saved with the others and connected in the same fleet. */
@@ -1038,23 +1111,31 @@ struct Index {
     }
     if (!this.service.isConnected()) {
       this.refreshing = false;
+      if (!quiet) {
+        this.refreshError = '连接已断开，暂时无法刷新';
+        promptAction.showToast({ message: this.refreshError });
+      }
       return;
     }
     if (this.refreshInFlight) {
       if (quiet) {
         this.refreshQueued = true;
+      } else {
+        this.refreshError = '正在刷新，请稍候…';
       }
       return;
     }
     this.refreshInFlight = true;
     if (!quiet) {
       this.refreshing = true;
+      this.refreshError = '';
     }
     const startedAt = Date.now();
     try {
       const snapshot = await this.service.refreshAll();
       this.freshAt = Date.now();
       this.cachedAt = 0;
+      this.refreshError = '';
       const rowsChanged = !sameWorkspaceRows(this.rows, snapshot.rows);
       if (rowsChanged) {
         this.rows = snapshot.rows;
@@ -1083,6 +1164,8 @@ struct Index {
     } catch (err) {
       if (!quiet) {
         this.errorText = '刷新失败';
+        this.refreshError = '刷新失败：' + hostErrorText(err);
+        promptAction.showToast({ message: this.refreshError });
       }
       hilog.warn(DOMAIN, TAG, 'refresh failed: %{public}s', err instanceof Error ? err.message : 'unknown');
     }
@@ -1662,16 +1745,33 @@ struct Index {
       return;
     }
     if (!this.service.isConnected()) {
+      const message = '连接已断开，暂时无法修改置顶/未读';
+      this.refreshError = message;
+      promptAction.showToast({ message: message });
       return;
     }
     try {
       await this.service.setWorkspaceFlags(row.id, isUnread, isPinned, row.hostId);
+    } catch (err) {
+      const message = '操作失败：' + hostErrorText(err);
+      this.refreshError = message;
+      promptAction.showToast({ message: message });
+      hilog.warn(DOMAIN, TAG, 'worktree.set failed');
+      return;
+    }
+    // The flag write is confirmed; a failed list refresh must not read as a failed write.
+    try {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.freshAt = Date.now();
+      this.cachedAt = 0;
+      this.refreshError = '';
       this.saveHomeCache();
     } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'worktree.set failed');
+      const message = '已更新，但刷新列表失败：' + hostErrorText(err);
+      this.refreshError = message;
+      promptAction.showToast({ message: message });
     }
   }
 
@@ -1680,42 +1780,76 @@ struct Index {
       this.detailError = '连接恢复后才能删除';
       return;
     }
+    if (this.deletingSelected) {
+      return;
+    }
+    this.deletingSelected = true;
     try {
       await this.service.deleteWorkspace(this.selected.id, this.selected.hostId);
-      Haptics.success();
-      this.paths.pop();
-      const snapshot = await this.service.refreshAll();
-      this.rows = snapshot.rows;
-      this.bots = this.mergeBotFacts(snapshot.bots);
-      this.saveHomeCache();
     } catch (err) {
       this.detailError = '删除失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'worktree.rm failed');
+      this.deletingSelected = false;
+      return;
     }
+    Haptics.success();
+    this.paths.pop();
+    // Deleted on the host; refresh the home list separately so a read failure is not called a delete failure.
+    try {
+      const snapshot = await this.service.refreshAll();
+      this.rows = snapshot.rows;
+      this.bots = this.mergeBotFacts(snapshot.bots);
+      this.freshAt = Date.now();
+      this.cachedAt = 0;
+      this.refreshError = '';
+      this.saveHomeCache();
+    } catch (err) {
+      const message = '已删除，但刷新列表失败：' + hostErrorText(err);
+      this.refreshError = message;
+      promptAction.showToast({ message: message });
+    }
+    this.deletingSelected = false;
   }
 
   private async createWorkspace(): Promise<void> {
     if (!this.service.isConnected()) {
       this.errorText = '连接恢复后才能新建工作区';
+      this.refreshError = this.errorText;
+      promptAction.showToast({ message: this.errorText });
       return;
     }
     if (this.creating || this.repos.length === 0) {
       return;
     }
     this.creating = true;
+    const repo = this.repos[this.repoIndex];
     try {
-      const repo = this.repos[this.repoIndex];
       await this.service.createWorkspace(repo.id, this.newName.trim());
-      this.showCreate = false;
-      this.newName = '';
+    } catch (err) {
+      this.errorText = '新建失败：' + hostErrorText(err);
+      this.refreshError = this.errorText;
+      promptAction.showToast({ message: this.errorText });
+      hilog.error(DOMAIN, TAG, 'worktree.create failed');
+      this.creating = false;
+      return;
+    }
+    this.showCreate = false;
+    this.newName = '';
+    promptAction.showToast({ message: '已创建工作区' });
+    Haptics.success();
+    // Created on the host; refresh separately so a read failure is not shown as 新建失败.
+    try {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.freshAt = Date.now();
+      this.cachedAt = 0;
+      this.refreshError = '';
       this.saveHomeCache();
-      Haptics.success();
     } catch (err) {
-      this.errorText = '新建失败：' + hostErrorText(err);
-      hilog.error(DOMAIN, TAG, 'worktree.create failed');
+      const message = '工作区已创建，但刷新列表失败：' + hostErrorText(err);
+      this.refreshError = message;
+      promptAction.showToast({ message: message });
     }
     this.creating = false;
   }
@@ -1761,7 +1895,11 @@ struct Index {
       return '连接已断开，点此重试';
     }
     if (this.status === STATUS_CONNECTING && !this.rebinding) {
-      return '正在连接… 当前为缓存数据';
+      return this.retryNote.length > 0 ? this.retryNote + ' 当前为缓存数据'
+        : '正在连接… 当前为缓存数据';
+    }
+    if (this.rebinding && this.retryNote.length > 0) {
+      return this.retryNote + ' 当前为缓存数据';
     }
     return '重新连接… 当前为缓存数据';
   }
@@ -2396,6 +2534,7 @@ struct Index {
           .fontColor($r('app.color.muted'))
           .width('100%')
         TextInput({ text: this.input, placeholder: 'orca://pair?code=...' })
+          .type(InputType.Password)
           .width('100%')
           .height(50)
           .fontSize(13)
@@ -2660,7 +2799,8 @@ struct Index {
             service: this.service,
             topInset: this.topInset(),
             syncLabel: this.syncLabel(),
-            syncStale: this.syncStale()
+            syncStale: this.syncStale(),
+            refreshTick: this.tabRefreshTick
           })
         }
       }
@@ -2683,6 +2823,7 @@ struct Index {
             embedded: true,
             syncLabel: this.syncLabel(),
             syncStale: this.syncStale(),
+            refreshTick: this.tabRefreshTick,
             onBack: (): void => {}
           })
         }
@@ -2710,6 +2851,7 @@ struct Index {
       if (this.activeTab !== index) {
         this.activeTab = index;
       }
+      this.tabRefreshTick++;
       if (changed) {
         hilog.info(DOMAIN, TAG, 'timing tab_settle index=%{public}d since_click_ms=%{public}d',
           index, this.tabClickAt > 0 ? Date.now() - this.tabClickAt : 0);
@@ -2846,6 +2988,84 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  /**
+   * Connection state lives above the whole navigation stack: the top progress bar, the
+   * reconnect pill (always tappable) and a retryable failure banner stay visible on subpages.
+   */
+  @Builder
+  globalStatusOverlay() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column({ space: 6 }) {
+        if (this.topProgressVisible()) {
+          TopProgressBar()
+        }
+        if (this.linkPillVisible()) {
+          Row({ space: 7 }) {
+            if (this.status === STATUS_ERROR) {
+              Circle({ width: 7, height: 7 })
+                .fill($r('app.color.danger'))
+            } else {
+              LoadingProgress()
+                .width(13)
+                .height(13)
+                .color($r('app.color.muted'))
+            }
+            Text(this.linkPillText())
+              .fontSize(11)
+              .fontColor($r('app.color.ink_soft'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .constraintSize({ minHeight: 36 })
+          .padding({ left: 12, right: 14, top: 6, bottom: 6 })
+          .borderRadius(20)
+          .backgroundBlurStyle(GLASS_BLUR_THIN)
+          .systemMaterial(glassThin())
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .hitTestBehavior(HitTestMode.Default)
+          .onClick((): void => {
+            Haptics.soft();
+            this.retryNow();
+          })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
+        }
+        if (this.refreshError.length > 0) {
+          Row({ space: 8 }) {
+            Text(this.refreshError)
+              .fontSize(12)
+              .fontColor($r('app.color.error_text'))
+              .layoutWeight(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text('重试')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.primary_action'))
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .onClick((): void => { this.retryRefresh(); })
+            Text('关闭')
+              .fontSize(12)
+              .fontColor($r('app.color.muted'))
+              .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+              .onClick((): void => { this.refreshError = ''; })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+          .borderRadius(14)
+          .backgroundColor($r('app.color.error_surface'))
+          .border({ width: 1, color: $r('app.color.card_border') })
+        }
+      }
+      .width('100%')
+      .padding({ top: this.topInset() + 4, left: 12, right: 12 })
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.Transparent)
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
   build() {
     Stack() {
       HdsNavigation(this.paths) {
@@ -2899,47 +3119,6 @@ struct Index {
           } else {
             this.pairView()
           }
-          // Top thin indeterminate bar while connecting / re-dialing; hidden once live.
-          // Stack children ignore `.align`; position a full-width wrapper at the top edge instead.
-          if (this.topProgressVisible()) {
-            Column() {
-              TopProgressBar()
-            }
-            .width('100%')
-            .position({ x: 0, y: this.topInset() })
-            .hitTestBehavior(HitTestMode.Transparent)
-          }
-          // A drop keeps the page and its content; this pill is the only sign the link is re-dialing.
-          if (this.linkPillVisible()) {
-            Row({ space: 7 }) {
-              if (this.status === STATUS_ERROR) {
-                Circle({ width: 7, height: 7 })
-                  .fill($r('app.color.danger'))
-              } else {
-                LoadingProgress()
-                  .width(13)
-                  .height(13)
-                  .color($r('app.color.muted'))
-              }
-              Text(this.linkPillText())
-                .fontSize(11)
-                .fontColor($r('app.color.ink_soft'))
-            }
-            .padding({ left: 12, right: 14, top: 6, bottom: 6 })
-            .borderRadius(20)
-            .backgroundBlurStyle(GLASS_BLUR_THIN)
-            .systemMaterial(glassThin())
-            .border({ width: 1, color: $r('app.color.card_border') })
-            .align(Alignment.Top)
-            .margin({ top: this.topInset() + 8 })
-            .hitTestBehavior(this.status === STATUS_ERROR ? HitTestMode.Default : HitTestMode.Transparent)
-            .onClick((): void => {
-              if (this.status === STATUS_ERROR) {
-                this.retryNow();
-              }
-            })
-            .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
-          }
           if (this.showCreate) {
             this.createSheet()
           }
@@ -2954,6 +3133,8 @@ struct Index {
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       .width('100%')
       .height('100%')
+
+      this.globalStatusOverlay()
 
       if (this.showGuide) {
         GuidePage({

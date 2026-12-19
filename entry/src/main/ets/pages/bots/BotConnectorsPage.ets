@@ -94,22 +94,54 @@ export struct BotConnectorsPage {
       return;
     }
     this.loading = true;
+    this.errorText = '';
+    // Each connector is independent: one failed read must not skip the rest or mix old/new silently.
+    const failures: string[] = [];
     try {
       const slack = await readSlack(this.service, this.hostId, this.bot.id);
       this.slack = slack.teams;
       this.slackError = slack.ok ? '' : slack.error;
+    } catch (err) {
+      this.slackError = '读取失败：' + hostErrorText(err);
+      failures.push('Slack');
+    }
+    try {
       const linear = await readLinear(this.service, this.hostId);
       this.linear = linear.workspaces;
       this.linearInstallUrl = linear.installUrl;
       this.linearError = linear.ok ? '' : linear.error;
-      this.github = await readGitHub(this.service, this.hostId);
-      this.google = await readGoogle(this.service, this.hostId, false);
-      this.composio = await readComposio(this.service, this.hostId, this.bot.id);
-      this.composioKey = await readComposioKey(this.service, this.hostId);
-      const config = await readBot(this.service, this.hostId, this.bot.id);
-      this.config = config !== null ? config : undefined;      this.errorText = '';
     } catch (err) {
-      this.errorText = '读取失败：' + hostErrorText(err);
+      this.linearError = '读取失败：' + hostErrorText(err);
+      failures.push('Linear');
+    }
+    try {
+      this.github = await readGitHub(this.service, this.hostId);
+    } catch (err) {
+      failures.push('GitHub');
+    }
+    try {
+      this.google = await readGoogle(this.service, this.hostId, false);
+    } catch (err) {
+      failures.push('Google');
+    }
+    try {
+      this.composio = await readComposio(this.service, this.hostId, this.bot.id);
+    } catch (err) {
+      failures.push('Composio');
+    }
+    try {
+      this.composioKey = await readComposioKey(this.service, this.hostId);
+    } catch (err) {
+      failures.push('Composio 密钥');
+    }
+    try {
+      const config = await readBot(this.service, this.hostId, this.bot.id);
+      this.config = config !== null ? config : undefined;
+    } catch (err) {
+      failures.push('机器人配置');
+    }
+    if (failures.length > 0) {
+      this.errorText = '部分读取失败：' + failures.join('、') + '（失败区块可能仍是上次的内容）';
     }
     this.loading = false;
   }
@@ -242,16 +274,25 @@ export struct BotConnectorsPage {
     }
     this.busy = true;
     this.errorText = '';
+    let failure = '';
     try {
       const answer = await send();
-      if (answer.ok) {
-        this.toast(done);
-        await this.load();
-      } else {
-        this.errorText = answer.error;
+      if (!answer.ok) {
+        failure = answer.error;
       }
     } catch (err) {
-      this.errorText = hostErrorText(err);
+      failure = hostErrorText(err);
+    }
+    if (failure.length > 0) {
+      this.errorText = failure;
+      this.toast(failure);
+      this.busy = false;
+      return;
+    }
+    this.toast(done);
+    await this.load();
+    if (this.errorText.length > 0) {
+      this.errorText = done + '，但刷新连接器失败：' + this.errorText;
     }
     this.busy = false;
   }
@@ -344,26 +385,35 @@ export struct BotConnectorsPage {
     }
     this.busy = true;
     this.errorText = '';
+    let failure = '';
+    let nextNotice = '';
     try {
       const saved = await saveSlackGrant(this.service, this.hostId, this.slackToken);
       if (!saved.ok) {
-        this.errorText = '保存 token 失败：' + saved.error;
+        failure = '保存 token 失败：' + saved.error;
       } else {
         this.slackToken = '';
         this.toast('token 已保存');
         const link = await setUpSlackApp(this.service, this.hostId, this.bot.id, saved.teamId);
         if (link.ok) {
           this.openUrl(link.authorizeUrl);
-          this.notice = '已打开 Slack 安装页；装好后回到本页点刷新。';
+          nextNotice = '已打开 Slack 安装页；装好后回到本页点刷新。';
         } else {
-          this.errorText = '创建 Slack 应用失败：' + link.error;
+          failure = 'token 已保存，但创建 Slack 应用失败：' + link.error;
         }
       }
     } catch (err) {
-      this.errorText = '保存失败：' + hostErrorText(err);
+      failure = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新连接器失败：' + this.errorText;
+    } else if (nextNotice.length > 0) {
+      this.notice = nextNotice;
+    }
   }
 
   private async setUpSlack(teamId: string): Promise<void> {
@@ -392,23 +442,32 @@ export struct BotConnectorsPage {
     }
     this.busy = true;
     this.errorText = '';
+    let failure = '';
+    let nextNotice = '';
     try {
       const answer = await setSlackPostAs(this.service, this.hostId, this.bot.id, teamId, as);
       if (answer.ok) {
         if (answer.authorizeUrl.length > 0) {
           this.openUrl(answer.authorizeUrl);
-          this.notice = 'Slack 需要批准这次身份切换，已在浏览器里打开。';
+          nextNotice = 'Slack 需要批准这次身份切换，已在浏览器里打开。';
         } else {
           this.toast('已切换发帖身份');
         }
       } else {
-        this.errorText = answer.error;
+        failure = answer.error.length > 0 ? answer.error : '切换发帖身份失败';
       }
     } catch (err) {
-      this.errorText = hostErrorText(err);
+      failure = '切换发帖身份失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新连接器失败：' + this.errorText;
+    } else if (nextNotice.length > 0) {
+      this.notice = nextNotice;
+    }
   }
 
   private confirmSlackRemove(teamId: string): void {
@@ -451,20 +510,29 @@ export struct BotConnectorsPage {
     }
     this.busy = true;
     this.errorText = '';
+    let failure = '';
+    let nextNotice = '';
     try {
       const answer: GoogleBotAnswer =
         await setGoogleForBot(this.service, this.hostId, this.bot.id, on);
       if (answer.ok) {
         this.toast(on ? '已开启' : '已关闭');
-        this.notice = answer.warning;
+        nextNotice = answer.warning;
       } else {
-        this.errorText = answer.error;
+        failure = answer.error.length > 0 ? answer.error : '保存失败';
       }
     } catch (err) {
-      this.errorText = hostErrorText(err);
+      failure = '保存失败：' + hostErrorText(err);
     }
     this.busy = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '操作已完成，但刷新连接器失败：' + this.errorText;
+    } else {
+      this.notice = nextNotice;
+    }
   }
 
   private async saveKey(): Promise<void> {

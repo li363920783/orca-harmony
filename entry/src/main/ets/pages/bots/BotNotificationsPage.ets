@@ -61,6 +61,7 @@ export struct BotNotificationsPage {
     }
     this.saving = true;
     this.errorText = '';
+    let failure = '';
     try {
       const config: BotConfig = await saveNotifications(this.service, this.hostId, this.bot.id,
         needsPermission, taskComplete, couldNotFinish);
@@ -68,9 +69,13 @@ export struct BotNotificationsPage {
       this.taskComplete = config.notifyTaskComplete;
       this.couldNotFinish = config.notifyCouldNotFinish;
     } catch (err) {
-      this.errorText = '保存失败：' + hostErrorText(err);
-      promptAction.showToast({ message: '保存失败' });
+      failure = '保存失败：' + hostErrorText(err);
+      promptAction.showToast({ message: failure });
+    }
+    if (failure.length > 0) {
+      // Roll the switches back to the host's values, but keep the failure banner visible.
       await this.load();
+      this.errorText = failure;
     }
     this.saving = false;
   }

@@ -44,8 +44,10 @@ export struct BotToolsPage {
       return;
     }
     this.loading = true;
+    this.errorText = '';
     try {
       this.snapshot = await readBotTools(this.service, this.hostId, this.bot.id);
+      this.errorText = '';
     } catch (err) {
       this.errorText = '读取工具失败：' + hostErrorText(err);
     }
@@ -72,19 +74,27 @@ export struct BotToolsPage {
     }
     this.saving = true;
     this.errorText = '';
+    let failure = '';
+    let hint = '';
     try {
       await setHostMcpServers(this.service, this.hostId, this.bot.id, enabled);
-      await this.load();
     } catch (err) {
       // MCP switched off on that computer is a state, not a failed save: say it as a hint and let
       // the reload put the switch back, rather than painting a red error.
       if (isSwitchedOff(hostErrorCode(err))) {
-        this.notice = '这台电脑还没开 MCP 服务器，先在电脑上开启。';
+        hint = '这台电脑还没开 MCP 服务器，先在电脑上开启。';
       } else {
-        this.errorText = '保存失败：' + hostErrorText(err);
+        failure = '保存失败：' + hostErrorText(err);
       }
-      // The switch already moved; re-read so it shows what the host actually kept.
-      await this.load();
+    }
+    // The switch already moved; re-read so it shows what the host actually kept.
+    await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '已保存，但刷新工具列表失败：' + this.errorText;
+    } else if (hint.length > 0) {
+      this.notice = hint;
     }
     this.saving = false;
   }
@@ -97,13 +107,22 @@ export struct BotToolsPage {
     this.saving = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
     try {
       await addBotTool(this.service, this.hostId, this.bot.id, source);
       this.newSource = '';
-      this.notice = '工具已添加。';
-      await this.load();
     } catch (err) {
-      this.errorText = '添加失败：' + hostErrorText(err);
+      failure = '添加失败：' + hostErrorText(err);
+    }
+    if (failure.length > 0) {
+      this.errorText = failure;
+      this.saving = false;
+      return;
+    }
+    this.notice = '工具已添加。';
+    await this.load();
+    if (this.errorText.length > 0) {
+      this.errorText = '工具已添加，但刷新列表失败：' + this.errorText;
     }
     this.saving = false;
   }
@@ -179,9 +198,15 @@ export struct BotToolsPage {
           .enabled(!this.saving)
           .onClick((): void => { this.signIn(tool); })
       }
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(14)
-        .fontColor([$r('app.color.faint')])
+      if (tool.inherited) {
+        Text('只读')
+          .fontSize(11)
+          .fontColor($r('app.color.faint'))
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([$r('app.color.faint')])
+      }
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })

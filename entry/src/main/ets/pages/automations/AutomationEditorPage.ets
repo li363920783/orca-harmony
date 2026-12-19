@@ -85,15 +85,28 @@ function eventLabel(source: string, event: string): string {
   return event === 'new_email' ? '新邮件' : (event === 'starting_soon' ? '即将开始' : event);
 }
 
-/** `YYYY-MM-DD HH:mm` -> epoch ms; 0 for anything else. */
+/** `YYYY-MM-DD HH:mm` -> epoch ms; 0 for anything else, including out-of-range dates. */
 function parseDateTime(text: string): number {
   const match = new RegExp('^(\\d{4})-(\\d{1,2})-(\\d{1,2})[ T](\\d{1,2}):(\\d{2})$')
     .exec(text.trim());
   if (match === null) {
     return 0;
   }
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]),
-    Number(match[4]), Number(match[5]));
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (year < 1000 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31
+    || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return 0;
+  }
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  // Reject dates the Date constructor silently rolls over (2026-02-31 -> 2026-03-03).
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day
+    || date.getHours() !== hour || date.getMinutes() !== minute) {
+    return 0;
+  }
   return date.getTime();
 }
 
@@ -109,6 +122,8 @@ export struct AutomationEditorPage {
   @Local name: string = '';
   @Local prompt: string = '';
   @Local choices: AutomationBotChoice[] = [];
+  @Local choicesLoading: boolean = true;
+  @Local choicesError: string = '';
   @Local botIndex: number = -1;
   @Local mode: string = MODE_SCHEDULED;
   @Local preset: string = PRESET_DAILY;
@@ -121,6 +136,7 @@ export struct AutomationEditorPage {
   @Local eventName: string = 'mentioned';
   @Local onceText: string = '';
   @Local saving: boolean = false;
+  @Local deleting: boolean = false;
   @Local errorText: string = '';
   @Local botSheet: boolean = false;
   @Local insets: WindowInsets = windowInsets();
@@ -212,8 +228,11 @@ export struct AutomationEditorPage {
   }
 
   private async loadChoices(): Promise<void> {
+    this.choicesLoading = true;
+    this.choicesError = '';
     try {
       this.choices = await readBotChoices(this.service, this.hostId);
+      this.choicesError = '';
       if (this.editing !== undefined && this.editing.botId.length > 0) {
         for (let i = 0; i < this.choices.length; i++) {
           if (this.choices[i].id === this.editing.botId) {
@@ -225,7 +244,9 @@ export struct AutomationEditorPage {
       }
     } catch (err) {
       this.choices = [];
+      this.choicesError = '读取机器人列表失败：' + hostErrorText(err);
     }
+    this.choicesLoading = false;
   }
 
   private chosen(): AutomationBotChoice | undefined {
@@ -235,17 +256,36 @@ export struct AutomationEditorPage {
 
   private botText(): string {
     const choice = this.chosen();
-    return choice !== undefined ? (choice.name.length > 0 ? choice.name : choice.id) : '选择机器人';
+    if (choice !== undefined) {
+      return choice.name.length > 0 ? choice.name : choice.id;
+    }
+    if (this.editing !== undefined && this.editing.botId.length > 0) {
+      return this.editing.botId;
+    }
+    if (this.choicesLoading) {
+      return '正在读取机器人…';
+    }
+    return '选择机器人';
   }
 
-  private numberField(text: string, fallback: number): number {
-    const value = Number(text.trim());
-    return text.trim().length > 0 && value >= 0 ? Math.floor(value) : fallback;
+  /** Strict non-negative integer in [min, max]; -1 when invalid. */
+  private intInRange(text: string, min: number, max: number): number {
+    const trimmed = text.trim();
+    if (!new RegExp('^\\d{1,4}$').test(trimmed)) {
+      return -1;
+    }
+    const value = Number(trimmed);
+    return value >= min && value <= max ? value : -1;
+  }
+
+  private clampInt(text: string, min: number, max: number, fallback: number): number {
+    const value = this.intInRange(text, min, max);
+    return value >= 0 ? value : fallback;
   }
 
   private buildRrule(): string {
-    const minute = this.numberField(this.minute, 0);
-    const hour = this.numberField(this.hour, 9);
+    const minute = this.clampInt(this.minute, 0, 59, 0);
+    const hour = this.clampInt(this.hour, 0, 23, 9);
     if (this.preset === PRESET_CUSTOM) {
       return this.customRrule.trim();
     }
@@ -258,7 +298,7 @@ export struct AutomationEditorPage {
     if (this.preset === PRESET_WEEKLY) {
       return minute + ' ' + hour + ' * * ' + this.weekday;
     }
-    return minute + ' */' + Math.max(1, this.numberField(this.interval, 2)) + ' * * *';
+    return minute + ' */' + this.clampInt(this.interval, 1, 24, 2) + ' * * *';
   }
 
   private onceAt(): number {
@@ -293,9 +333,21 @@ export struct AutomationEditorPage {
       if (rule.length === 0) {
         return '请填写定时规则';
       }
-      if (this.preset === PRESET_CUSTOM && rule.split(' ').length !== 5
-        && rule.toUpperCase().indexOf('FREQ=') < 0) {
-        return '请填写有效的 cron（5 段）或 RRULE';
+      if (this.preset === PRESET_CUSTOM) {
+        if (rule.split(' ').length !== 5 && rule.toUpperCase().indexOf('FREQ=') < 0) {
+          return '请填写有效的 cron（5 段）或 RRULE';
+        }
+      } else {
+        if (this.intInRange(this.minute, 0, 59) < 0) {
+          return '分钟需为 0-59 的整数';
+        }
+        if (this.preset === PRESET_HOURLY) {
+          if (this.intInRange(this.interval, 1, 24) < 0) {
+            return '间隔小时需为 1-24 的整数';
+          }
+        } else if (this.intInRange(this.hour, 0, 23) < 0) {
+          return '小时需为 0-23 的整数';
+        }
       }
     } else if (this.mode === MODE_EVENT) {
       if (this.eventSource.length === 0 || this.eventName.length === 0) {
@@ -310,7 +362,7 @@ export struct AutomationEditorPage {
   }
 
   private async save(): Promise<void> {
-    if (this.saving) {
+    if (this.saving || this.deleting) {
       return;
     }
     const problem = this.validate();
@@ -376,7 +428,7 @@ export struct AutomationEditorPage {
 
   private confirmDelete(): void {
     const info = this.editing;
-    if (info === undefined) {
+    if (info === undefined || this.saving || this.deleting) {
       return;
     }
     AlertDialog.show({
@@ -393,13 +445,20 @@ export struct AutomationEditorPage {
   }
 
   private async remove(id: string): Promise<void> {
+    if (this.deleting || this.saving) {
+      return;
+    }
+    this.deleting = true;
+    this.errorText = '';
     try {
       await deleteAutomation(this.service, this.hostId, id);
-      promptAction.showToast({ message: '已删除' });
-      this.onDeleted();
     } catch (err) {
       this.errorText = '删除失败：' + hostErrorText(err);
+      this.deleting = false;
+      return;
     }
+    promptAction.showToast({ message: '已删除' });
+    this.onDeleted();
   }
 
   @Builder
@@ -432,6 +491,33 @@ export struct AutomationEditorPage {
         .fontColor($r('app.color.ink'))
         .width('100%')
         .margin({ bottom: 8 })
+      if (this.choicesLoading) {
+        Text('正在读取机器人列表…')
+          .fontSize(13)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .padding({ top: 8, bottom: 8 })
+      } else if (this.choicesError.length > 0) {
+        Text(this.choicesError)
+          .fontSize(12)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+          .padding({ top: 8, bottom: 8 })
+        Button('重新读取')
+          .height(40)
+          .width('100%')
+          .fontSize(13)
+          .fontColor($r('app.color.ink'))
+          .backgroundColor($r('app.color.subtle'))
+          .borderRadius(12)
+          .onClick((): void => { this.loadChoices(); })
+      } else if (this.choices.length === 0) {
+        Text('这台电脑没有可用机器人。')
+          .fontSize(13)
+          .fontColor($r('app.color.muted'))
+          .width('100%')
+          .padding({ top: 8, bottom: 8 })
+      }
       ForEach(this.choices, (choice: AutomationBotChoice, index: number): void => {
         Row({ space: 8 }) {
           Text(choice.name.length > 0 ? choice.name : choice.id)
@@ -633,7 +719,25 @@ export struct AutomationEditorPage {
             .padding({ left: 12, right: 12 })
             .backgroundColor($r('app.color.subtle'))
             .borderRadius(12)
-            .onClick((): void => { this.botSheet = true; })
+            .onClick((): void => {
+              if (!this.choicesLoading && this.choicesError.length === 0) {
+                this.botSheet = true;
+              }
+            })
+            if (this.choicesError.length > 0) {
+              Text(this.choicesError + '，点此重试')
+                .fontSize(11)
+                .fontColor($r('app.color.error_text'))
+                .width('100%')
+                .padding({ left: 2, top: 4 })
+                .onClick((): void => { this.loadChoices(); })
+            } else if (!this.choicesLoading && this.choices.length === 0) {
+              Text('这台电脑没有可用机器人。')
+                .fontSize(11)
+                .fontColor($r('app.color.muted'))
+                .width('100%')
+                .padding({ left: 2, top: 4 })
+            }
           }
           this.fieldLabel('指令')
           TextArea({ text: this.prompt, placeholder: '每次运行时机器人要做的事' })
@@ -708,13 +812,15 @@ export struct AutomationEditorPage {
         }
 
         if (this.isEditing()) {
-          Button('删除此自动化')
+          Button(this.deleting ? '正在删除…' : '删除此自动化')
             .width('100%')
             .height(44)
             .fontSize(14)
             .fontColor($r('app.color.danger'))
             .backgroundColor($r('app.color.subtle'))
             .borderRadius(12)
+            .enabled(!this.saving && !this.deleting)
+            .opacity(this.saving || this.deleting ? 0.5 : 1)
             .onClick((): void => { this.confirmDelete(); })
         }
       }
@@ -735,7 +841,7 @@ export struct AutomationEditorPage {
         topInset: this.topInset(),
         actionLabel: '保存',
         actionBusy: this.saving,
-        actionEnabled: !this.saving,
+        actionEnabled: !this.saving && !this.deleting,
         onBack: this.onBack,
         onAction: (): void => { this.save(); }
       })

@@ -1,4 +1,4 @@
-import { curves } from '@kit.ArkUI';
+import { curves, KeyboardAvoidMode } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ConnectionService } from '../orca/app/ConnectionService';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
@@ -39,21 +39,44 @@ export struct TerminalPage {
   private streamId: string = '';
   private scroller: Scroller = new Scroller();
   private closed: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      // Older runtimes keep the default avoid mode.
+    }
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
     this.open();
   }
 
   aboutToDisappear(): void {
     this.closed = true;
+    this.service.offRestored(this.restoredListener);
     if (this.streamId.length > 0) {
       this.service.closeTerminalStream(this.streamId, this.handle, this.executionHost);
       this.streamId = '';
     }
   }
 
+  private onRestored(): void {
+    if (this.closed || !this.service.isConnected() || this.handle.length === 0) {
+      return;
+    }
+    // The old stream died with the socket; resubscribe so the terminal recovers without a tap.
+    if (this.disconnected || this.streamId.length === 0) {
+      this.reconnect();
+    }
+  }
+
   private topPad(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  private bottomPad(): number {
+    return this.getUIContext().px2vp(this.insets.bottom);
   }
 
   private open(): void {
@@ -119,7 +142,7 @@ export struct TerminalPage {
     }
     if (!this.service.isConnected()) {
       this.disconnected = true;
-      this.statusText = '连接已断开，请返回设置页重新连接';
+      this.statusText = '连接中断，恢复后会自动重连';
       return;
     }
     this.sending = true;
@@ -224,7 +247,7 @@ export struct TerminalPage {
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.error_text'))
-        Text(this.service.isConnected() ? '可重新订阅这个终端' : '连接已断开，请返回设置页重新连接')
+        Text(this.service.isConnected() ? '可重新订阅这个终端' : '连接中断，恢复后会自动重连这个终端')
           .fontSize(10)
           .fontColor($r('app.color.muted'))
       }
@@ -363,7 +386,7 @@ export struct TerminalPage {
         .width('100%')
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 14 })
+      .padding({ left: 16, right: 16, top: 6, bottom: 14 + this.bottomPad() })
       .animation({ curve: curves.responsiveSpringMotion(0.3, 0.8) })
     }
     .width('100%')

@@ -85,15 +85,25 @@ export struct McpServerDetailPage {
     }
     this.saving = true;
     this.errorText = '';
+    let failure = '';
     try {
       await setMcpAgentEnabled(this.service, this.hostId, this.info.id, agent, on);
-      await this.load();
-      promptAction.showToast({ message: on ? '已为 ' + agentLabel(agent) + ' 启用' : '已停用 ' + agentLabel(agent) });
     } catch (err) {
-      const reason = hostErrorText(err);
-      this.errorText = '保存失败：' + reason;
-      promptAction.showToast({ message: '保存失败：' + reason });
+      failure = '保存失败：' + hostErrorText(err);
+    }
+    if (failure.length > 0) {
+      this.errorText = failure;
+      promptAction.showToast({ message: failure });
       await this.load();
+      this.errorText = failure;
+      this.saving = false;
+      return;
+    }
+    // Saved on the host; refresh separately so a read failure is not called 保存失败.
+    promptAction.showToast({ message: on ? '已为 ' + agentLabel(agent) + ' 启用' : '已停用 ' + agentLabel(agent) });
+    await this.load();
+    if (this.errorText.length > 0) {
+      this.errorText = '已保存，但刷新配置失败：' + this.errorText;
     }
     this.saving = false;
   }

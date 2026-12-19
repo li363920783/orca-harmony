@@ -47,9 +47,38 @@ export struct FilesPage {
   @Local sort: number = SORT_NAME;
   @Local ascending: boolean = true;
   @Local private insets: WindowInsets = windowInsets();
+  /** Only the latest directory request may write the list; rapid taps drop stale answers. */
+  private loadSeq: number = 0;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
     this.load('');
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading) {
+      this.restorePending = true;
+      return;
+    }
+    this.load(this.currentPath);
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.load(this.currentPath);
   }
 
   private topPad(): number {
@@ -57,9 +86,12 @@ export struct FilesPage {
   }
 
   private async load(path: string): Promise<void> {
+    const seq = ++this.loadSeq;
     if (!this.service.isConnected()) {
-      this.loading = false;
-      this.errorText = '连接已断开';
+      if (seq === this.loadSeq) {
+        this.loading = false;
+        this.errorText = '连接已断开';
+      }
       return;
     }
     this.loading = true;
@@ -67,18 +99,34 @@ export struct FilesPage {
     try {
       const listing: FileListing = await listDirectory(this.service.rpcClient(this.executionHost),
         this.worktreeId, path, PAGE_LIMIT, this.executionHost);
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      const pathChanged = this.currentPath !== path;
       this.currentPath = path;
       this.total = listing.total;
       this.hasMore = listing.hasMore;
       this.legacy = listing.legacy;
-      this.query = '';
+      if (pathChanged) {
+        this.query = '';
+      }
       await this.enrichMissing(listing.entries);
+      if (seq !== this.loadSeq) {
+        return;
+      }
       this.entries = listing.entries.slice();
+      this.errorText = '';
     } catch (err) {
+      if (seq !== this.loadSeq) {
+        return;
+      }
       this.errorText = '读取目录失败：' + hostErrorText(err);
       hilog.error(DOMAIN, TAG, 'files.readDir failed for %{public}s', path);
     }
-    this.loading = false;
+    if (seq === this.loadSeq) {
+      this.loading = false;
+      this.runPendingRestore();
+    }
   }
 
   /** filesApi stops after 40 stats; the list still shows sizes/mtimes for the visible page. */

@@ -3,6 +3,7 @@
  * `bots.groups.read` returns turns without the saved reply text, so a finished turn shows
  * its name and state only; the reply text itself is not part of this page's contract.
  */
+import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   BotGroupInfo, BotGroupMessageInfo, BotGroupReading, BotGroupStopResult, BotGroupThreadInfo,
@@ -38,13 +39,51 @@ export struct BotGroupRoomPage {
   @Local renameDraft: string = '';
   @Local insets: WindowInsets = windowInsets();
   private scroller: Scroller = new Scroller();
+  /** The last room read failed: the revision may be stale, so refresh before sending. */
+  private staleRevision: boolean = false;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      // Older runtimes keep the default avoid mode.
+    }
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
     this.load();
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  private bottomPad(): number {
+    return this.getUIContext().px2vp(this.insets.bottom);
   }
 
   private async load(): Promise<void> {
@@ -57,11 +96,14 @@ export struct BotGroupRoomPage {
     try {
       const reading = await readBotGroup(this.service, this.hostId, this.groupId, this.threadId, 0);
       this.apply(reading);
+      this.staleRevision = false;
       this.errorText = '';
     } catch (err) {
+      this.staleRevision = true;
       this.errorText = '读取房间失败：' + hostErrorText(err);
     }
     this.loading = false;
+    this.runPendingRestore();
   }
 
   private apply(reading: BotGroupReading): void {
@@ -98,6 +140,16 @@ export struct BotGroupRoomPage {
     }
     this.sending = true;
     this.errorText = '';
+    // If the revision may have moved (a refresh failed earlier), re-read it before sending so
+    // the host does not reject the write as stale.
+    if (this.staleRevision) {
+      const refreshed = await this.refresh();
+      if (!refreshed) {
+        this.errorText = '无法刷新房间最新状态，请稍后再发送';
+        this.sending = false;
+        return;
+      }
+    }
     try {
       const posted = await sendToBotGroup(this.service, this.hostId, this.groupId,
         this.group.revision, this.threadId, newGroupMessageId(), text);
@@ -105,20 +157,29 @@ export struct BotGroupRoomPage {
       this.messages = this.messages.slice();
       this.draft = '';
       this.scroller.scrollEdge(Edge.Bottom);
-      // The host bumps the revision when a message lands; take the fresh one.
-      await this.refresh();
     } catch (err) {
       this.errorText = '发送失败：' + hostErrorText(err);
+      this.sending = false;
+      return;
+    }
+    // The message is on the host; a failed refresh leaves staleRevision set for the next send.
+    const refreshed = await this.refresh();
+    if (!refreshed) {
+      this.errorText = '消息已发送，但刷新房间失败，下次发送前会自动重新读取';
     }
     this.sending = false;
   }
 
-  private async refresh(): Promise<void> {
+  private async refresh(): Promise<boolean> {
     try {
       const reading = await readBotGroup(this.service, this.hostId, this.groupId, this.threadId, 0);
       this.apply(reading);
+      this.staleRevision = false;
+      return true;
     } catch (err) {
-      // A failed refresh leaves the transcript already on screen.
+      // A failed refresh leaves the transcript already on screen, but the revision is suspect.
+      this.staleRevision = true;
+      return false;
     }
   }
 
@@ -127,6 +188,8 @@ export struct BotGroupRoomPage {
       return;
     }
     this.stopping = true;
+    this.errorText = '';
+    let failure = '';
     try {
       const results: BotGroupStopResult[] = await stopBotGroup(this.service, this.hostId,
         this.groupId, this.threadId, '');
@@ -137,12 +200,13 @@ export struct BotGroupRoomPage {
         }
       }
       if (refused.length > 0) {
-        this.errorText = '停止失败：' + refused.join('；');
+        failure = '停止失败：' + refused.join('；');
       }
       await this.refresh();
     } catch (err) {
-      this.errorText = '停止失败：' + hostErrorText(err);
+      failure = '停止失败：' + hostErrorText(err);
     }
+    this.errorText = failure;
     this.stopping = false;
   }
 
@@ -264,17 +328,22 @@ export struct BotGroupRoomPage {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text('开新话题')
+        Text(this.busyThread ? '正在开新话题…' : '开新话题')
           .fontSize(12)
           .fontColor($r('app.color.primary_action'))
           .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .opacity(this.busyThread ? 0.4 : 1)
           .onClick((): void => { this.startThread(); })
         if (this.threadId.length > 0) {
           Text('改名')
             .fontSize(12)
             .fontColor($r('app.color.primary_action'))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .opacity(this.busyThread ? 0.4 : 1)
             .onClick((): void => {
+              if (this.busyThread) {
+                return;
+              }
               this.renameDraft = this.threadTitle();
               this.renaming = true;
             })
@@ -305,7 +374,10 @@ export struct BotGroupRoomPage {
             .backgroundColor($r('app.color.subtle'))
             .fontColor($r('app.color.ink'))
             .borderRadius(10)
-            .onClick((): void => { this.renaming = false; })
+            .onClick((): void => {
+              this.renaming = false;
+              this.errorText = '';
+            })
         }
         .width('100%')
       }
@@ -341,7 +413,7 @@ export struct BotGroupRoomPage {
       .width('100%')
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 12 })
+    .padding({ left: 12, right: 12, top: 8, bottom: 12 + this.bottomPad() })
     .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassSurface())
     .border({ width: 1, color: $r('app.color.card_border') })

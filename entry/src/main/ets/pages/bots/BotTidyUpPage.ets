@@ -111,15 +111,25 @@ export struct BotTidyUpPage {
     this.saving = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
+    let success = '';
     try {
       await tidyNow(this.service, this.hostId, this.bot.id);
-      this.notice = '已开始整理，完成后这里会显示它做了什么。';
+      success = '已开始整理，完成后这里会显示它做了什么。';
       promptAction.showToast({ message: '正在整理…' });
     } catch (err) {
-      this.errorText = '开始失败：' + hostErrorText(err);
+      failure = '开始失败：' + hostErrorText(err);
+      promptAction.showToast({ message: failure });
     }
     this.saving = false;
     await this.load();
+    if (failure.length > 0) {
+      this.errorText = failure;
+    } else if (this.errorText.length > 0) {
+      this.errorText = '已开始整理，但刷新状态失败：' + this.errorText;
+    } else {
+      this.notice = success;
+    }
   }
 
   private async undo(): Promise<void> {
@@ -130,6 +140,7 @@ export struct BotTidyUpPage {
     this.saving = true;
     this.errorText = '';
     this.notice = '';
+    let failure = '';
     try {
       const result = await undoTidy(this.service, this.hostId, this.bot.id, last.rowId);
       this.view = result.view;
@@ -138,9 +149,12 @@ export struct BotTidyUpPage {
         : '整理之后记忆又变过，这次没有撤销。';
       promptAction.showToast({ message: this.notice });
     } catch (err) {
-      const reason = hostErrorText(err);
-      this.errorText = '撤销失败：' + reason;
+      failure = '撤销失败：' + hostErrorText(err);
+      promptAction.showToast({ message: failure });
+    }
+    if (failure.length > 0) {
       await this.load();
+      this.errorText = failure;
     }
     this.saving = false;
   }

@@ -28,8 +28,35 @@ export struct BotLookAroundPage {
   @Local weekdaysOnly: boolean = true;
   @Local focus: string = '';
   @Local insets: WindowInsets = windowInsets();
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.saving) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.saving || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
     this.load();
   }
 
@@ -59,6 +86,7 @@ export struct BotLookAroundPage {
       this.errorText = '读取四处看看失败：' + hostErrorText(err);
     }
     this.loading = false;
+    this.runPendingRestore();
   }
 
   /** Saves the whole setting, so a quick pair of edits can't leave one field behind. */
@@ -90,6 +118,7 @@ export struct BotLookAroundPage {
       promptAction.showToast({ message: '保存失败：' + reason });
     }
     this.saving = false;
+    this.runPendingRestore();
   }
 
   private async startLook(): Promise<void> {
@@ -108,6 +137,7 @@ export struct BotLookAroundPage {
       this.errorText = '开始失败：' + reason;
     }
     this.saving = false;
+    this.runPendingRestore();
   }
 
   @Builder
@@ -159,6 +189,7 @@ export struct BotLookAroundPage {
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .opacity(this.saving ? 0.5 : 1)
         .onClick((): void => { this.save(this.on, value, this.weekdaysOnly, this.focus); })
       }, (value: string): string => 'every|' + value)
 

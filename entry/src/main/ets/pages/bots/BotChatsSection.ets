@@ -199,17 +199,43 @@ export struct BotChatsSection {
   @Local searching: boolean = false;
   private pollTimer: number = -1;
   private polling: boolean = false;
+  private searchSeq: number = 0;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
     this.load();
     this.startChatPoll();
   }
 
   aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
     if (this.pollTimer !== -1) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
     }
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.deletingChatId.length > 0 || this.resetting) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.deletingChatId.length > 0 || this.resetting
+      || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.load();
   }
 
   private startChatPoll(): void {
@@ -269,6 +295,7 @@ export struct BotChatsSection {
       }
       this.errorText = '';
       this.loading = false;
+      this.runPendingRestore();
     } catch (err) {
       // A cold start mounts this card before the socket is up; one retry covers it.
       setTimeout((): void => { this.retry(); }, 1200);
@@ -504,6 +531,7 @@ export struct BotChatsSection {
 
   private async search(text: string): Promise<void> {
     this.query = text;
+    const seq = ++this.searchSeq;
     const trimmed = text.trim();
     if (trimmed.length === 0) {
       this.hits = [];
@@ -515,13 +543,23 @@ export struct BotChatsSection {
     try {
       const found: BotChatSearchResult =
         await searchBotChats(this.service, this.hostId, this.bot.id, trimmed);
+      if (seq !== this.searchSeq || trimmed !== this.query.trim()) {
+        return;
+      }
       this.hits = found.hits;
       this.moreHits = found.more;
       this.errorText = '';
     } catch (err) {
+      if (seq !== this.searchSeq || trimmed !== this.query.trim()) {
+        return;
+      }
+      this.hits = [];
+      this.moreHits = 0;
       this.errorText = '搜索失败：' + hostErrorText(err);
     }
-    this.searching = false;
+    if (seq === this.searchSeq) {
+      this.searching = false;
+    }
   }
 
   /** The host takes a phone's delete, and this chat is one the host will delete. */
@@ -554,19 +592,40 @@ export struct BotChatsSection {
   }
 
   private async deleteChat(chat: BotChatNode): Promise<void> {
+    if (this.deletingChatId.length > 0) {
+      return;
+    }
     this.deletingChatId = chat.chatId;
+    this.errorText = '';
     // The host stops a long turn before it deletes, so the wait is the host's, not a bug.
     promptAction.showToast({ message: '正在删除会话…' });
+    let refusal = '';
+    let failure = '';
     try {
-      const refusal = await deleteBotChat(this.service, this.hostId, chat.chatId);
-      if (refusal.length > 0) {
-        promptAction.showToast({ message: chatDeleteRefusalText(refusal), duration: 2400 });
-      }
-      await this.load();
+      refusal = await deleteBotChat(this.service, this.hostId, chat.chatId);
     } catch (err) {
-      this.errorText = '删除会话失败：' + hostErrorText(err);
+      failure = '删除会话失败：' + hostErrorText(err);
+    }
+    if (failure.length > 0) {
+      this.deletingChatId = '';
+      this.errorText = failure;
+      promptAction.showToast({ message: failure });
+      this.runPendingRestore();
+      return;
+    }
+    if (refusal.length > 0) {
+      promptAction.showToast({ message: chatDeleteRefusalText(refusal), duration: 2400 });
+      this.deletingChatId = '';
+      this.runPendingRestore();
+      return;
+    }
+    promptAction.showToast({ message: '会话已删除' });
+    await this.load();
+    if (this.errorText.length > 0) {
+      this.errorText = '会话已删除，但刷新列表失败：' + this.errorText;
     }
     this.deletingChatId = '';
+    this.runPendingRestore();
   }
 
   /** The desktop's chat row menu: open, and delete where the host takes a phone's delete. */

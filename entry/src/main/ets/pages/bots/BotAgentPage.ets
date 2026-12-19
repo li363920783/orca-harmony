@@ -39,13 +39,14 @@ export struct BotAgentPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  private async load(): Promise<boolean> {
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开';
-      return;
+      return false;
     }
     this.loading = true;
+    this.errorText = '';
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       this.config = config === null ? undefined : config;
@@ -55,10 +56,25 @@ export struct BotAgentPage {
           this.config.agent, this.config.folderWorkspaceId);
         await this.loadEfforts(this.selectedModelId());
       }
+      this.errorText = '';
+      this.loading = false;
+      return true;
     } catch (err) {
       this.errorText = '读取配置失败：' + hostErrorText(err);
+      this.loading = false;
+      return false;
     }
-    this.loading = false;
+  }
+
+  /** After a write: a failed read-back must not be reported as a failed save. */
+  private async applyWriteResult(savedText: string, refreshPrefix: string): Promise<void> {
+    const ok = await this.load();
+    if (ok) {
+      this.errorText = '';
+      this.notice = savedText;
+    } else {
+      this.errorText = refreshPrefix + '：' + this.errorText;
+    }
   }
 
   private async loadEfforts(modelId: string): Promise<void> {
@@ -149,13 +165,24 @@ export struct BotAgentPage {
     this.notice = '';
     try {
       await saveAgent(this.service, this.hostId, this.bot.id, agent);
-      // The old launch belongs to the old agent: drop it so the new one uses chat defaults.
-      await saveLaunch(this.service, this.hostId, this.bot.id, '', '', true);
-      this.pendingAgent = '';
-      this.notice = '已切换到 ' + agentLabel(agent) + '。';
-      await this.load();
     } catch (err) {
       this.errorText = '切换失败：' + hostErrorText(err);
+      this.saving = false;
+      return;
+    }
+    // The agent switch is confirmed on the host. The launch reset is a second write: if it
+    // fails, say so without pretending the switch failed, and reload the real host state.
+    this.pendingAgent = '';
+    let launchFailed = '';
+    try {
+      await saveLaunch(this.service, this.hostId, this.bot.id, '', '', true);
+    } catch (err) {
+      launchFailed = '已切换为 ' + agentLabel(agent) + '，但重置启动配置失败：' + hostErrorText(err);
+    }
+    await this.applyWriteResult('已切换到 ' + agentLabel(agent) + '。',
+      '已切换为 ' + agentLabel(agent) + '，但刷新配置失败');
+    if (launchFailed.length > 0) {
+      this.errorText = launchFailed;
     }
     this.saving = false;
   }
@@ -167,13 +194,16 @@ export struct BotAgentPage {
     }
     this.saving = true;
     this.errorText = '';
+    this.notice = '';
     try {
       await saveLaunch(this.service, this.hostId, this.bot.id, modelId,
         this.config !== undefined ? this.config.launchEffort : '', false);
-      await this.load();
     } catch (err) {
       this.errorText = '保存模型失败：' + hostErrorText(err);
+      this.saving = false;
+      return;
     }
+    await this.applyWriteResult('模型已保存', '已保存模型，但刷新配置失败');
     this.saving = false;
   }
 
@@ -184,12 +214,15 @@ export struct BotAgentPage {
     }
     this.saving = true;
     this.errorText = '';
+    this.notice = '';
     try {
       await saveLaunch(this.service, this.hostId, this.bot.id, this.selectedModelId(), value, false);
-      await this.load();
     } catch (err) {
       this.errorText = '保存强度失败：' + hostErrorText(err);
+      this.saving = false;
+      return;
     }
+    await this.applyWriteResult('强度已保存', '已保存强度，但刷新配置失败');
     this.saving = false;
   }
 
@@ -202,11 +235,12 @@ export struct BotAgentPage {
     this.notice = '';
     try {
       await saveLaunch(this.service, this.hostId, this.bot.id, '', '', true);
-      this.notice = '已改为使用聊天默认。';
-      await this.load();
     } catch (err) {
       this.errorText = '保存失败：' + hostErrorText(err);
+      this.saving = false;
+      return;
     }
+    await this.applyWriteResult('已改为使用聊天默认。', '已保存，但刷新配置失败');
     this.saving = false;
   }
 

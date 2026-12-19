@@ -11,7 +11,7 @@ import { ConnectionService } from '../../orca/app/ConnectionService';
 import { readTextFile } from '../../orca/app/filesApi';
 import {
   buildDiffLines, bulkStage, bulkUnstage, checkoutBranch, commitStaged, discardPath, fetchRemote,
-  generateCommitMessage, GitBranches, GitChange, GitCommitInfo, GitDiffInfo, GitDiffLine,
+  generateCommitMessage, GitBranches, GitChange, GitCommitInfo, GitCommitOutcome, GitDiffInfo, GitDiffLine,
   GitGeneratedMessage, GitStatus, LINE_ADD, LINE_DELETE, loadBranches, loadCommitFiles, loadDiff,
   loadHistory, loadStatus, pull, push, stagePath, unstagePath
 } from '../../orca/app/gitApi';
@@ -104,8 +104,27 @@ export struct SourceControlPage {
   @Local generating: boolean = false;
   @Local committing: boolean = false;
   @Local private insets: WindowInsets = windowInsets();
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.reload();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.ioBusy()) {
+      this.restorePending = true;
+      return;
+    }
     this.reload();
   }
 
@@ -163,11 +182,11 @@ export struct SourceControlPage {
     }
   }
 
-  private async reload(): Promise<void> {
+  private async reload(): Promise<boolean> {
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开';
-      return;
+      return false;
     }
     this.loading = true;
     this.errorText = '';
@@ -178,20 +197,44 @@ export struct SourceControlPage {
         this.worktreeId);
       this.branches = branches.branches;
       this.currentBranch = branches.current.length > 0 ? branches.current : status.branch;
+      this.errorText = '';
+      this.loading = false;
+      this.runPendingRestore();
+      return true;
     } catch (err) {
       this.errorText = '读取源码状态失败：' + errorTextOf(err);
       hilog.error(DOMAIN, TAG, 'git.status failed');
+      this.loading = false;
+      this.runPendingRestore();
+      return false;
     }
-    this.loading = false;
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.ioBusy() || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.reload();
   }
 
   /** Mutations refresh status silently; the list is already on screen. */
-  private async refreshStatus(): Promise<void> {
+  private async refreshStatus(): Promise<boolean> {
     try {
       const status: GitStatus = await loadStatus(this.service, this.executionHost, this.worktreeId);
       this.applyStatus(status);
+      return true;
     } catch (err) {
       this.errorText = '刷新状态失败：' + errorTextOf(err);
+      return false;
+    }
+  }
+
+  /** Write succeeded: reload the screen, but never label a refresh failure as a failed write. */
+  private async reloadAfterWrite(doneText: string): Promise<void> {
+    const ok = await this.reload();
+    if (!ok) {
+      this.errorText = doneText + '，但界面刷新失败：' + this.errorText;
     }
   }
 
@@ -229,9 +272,14 @@ export struct SourceControlPage {
     this.errorText = '';
     try {
       await action();
-      await this.refreshStatus();
     } catch (err) {
       this.errorText = '操作失败：' + errorTextOf(err);
+      this.busyAction = '';
+      return;
+    }
+    const ok = await this.refreshStatus();
+    if (!ok) {
+      this.errorText = '操作已完成，但刷新状态失败：' + this.errorText;
     }
     this.busyAction = '';
   }
@@ -403,16 +451,18 @@ export struct SourceControlPage {
     this.errorText = '';
     try {
       await checkoutBranch(this.service, this.executionHost, this.worktreeId, name);
-      this.toast('已切换到 ' + name);
-      await this.reload();
-      this.history = [];
-      this.expandedSha = '';
-      this.commitFiles = [];
-      if (this.tab === TAB_HISTORY) {
-        await this.loadHistory();
-      }
     } catch (err) {
       this.errorText = '切换分支失败：' + errorTextOf(err);
+      this.busyAction = '';
+      return;
+    }
+    this.toast('已切换到 ' + name);
+    this.history = [];
+    this.expandedSha = '';
+    this.commitFiles = [];
+    await this.reloadAfterWrite('已切换到 ' + name);
+    if (this.tab === TAB_HISTORY) {
+      await this.loadHistory();
     }
     this.busyAction = '';
   }
@@ -423,6 +473,7 @@ export struct SourceControlPage {
     }
     this.busyAction = kind;
     this.errorText = '';
+    const verb = kind === 'fetch' ? '获取' : (kind === 'pull' ? '拉取' : '推送');
     try {
       if (kind === 'fetch') {
         await fetchRemote(this.service, this.executionHost, this.worktreeId);
@@ -431,12 +482,13 @@ export struct SourceControlPage {
       } else {
         await push(this.service, this.executionHost, this.worktreeId);
       }
-      this.toast(kind === 'fetch' ? '已获取远端' : (kind === 'pull' ? '已拉取' : '已推送'));
-      await this.reload();
     } catch (err) {
-      this.errorText = (kind === 'fetch' ? '获取' : (kind === 'pull' ? '拉取' : '推送')) +
-        '失败：' + errorTextOf(err);
+      this.errorText = verb + '失败：' + errorTextOf(err);
+      this.busyAction = '';
+      return;
     }
+    this.toast(kind === 'fetch' ? '已获取远端' : (kind === 'pull' ? '已拉取' : '已推送'));
+    await this.reloadAfterWrite(verb + '已完成');
     this.busyAction = '';
   }
 
@@ -481,23 +533,27 @@ export struct SourceControlPage {
     }
     this.committing = true;
     this.commitError = '';
+    let outcome: GitCommitOutcome = new GitCommitOutcome();
     try {
-      const outcome = await commitStaged(this.service, this.executionHost, this.worktreeId, message);
-      if (!outcome.success) {
-        this.commitError = outcome.error.length > 0 ? outcome.error : '提交失败';
-        this.committing = false;
-        return;
-      }
-      this.commitOpen = false;
-      this.commitText = '';
-      this.toast('已提交');
-      await this.reload();
-      this.history = [];
-      this.expandedSha = '';
-      this.commitFiles = [];
+      outcome = await commitStaged(this.service, this.executionHost, this.worktreeId, message);
     } catch (err) {
       this.commitError = '提交失败：' + errorTextOf(err);
+      this.committing = false;
+      return;
     }
+    if (!outcome.success) {
+      this.commitError = outcome.error.length > 0 ? outcome.error : '提交失败';
+      this.committing = false;
+      return;
+    }
+    // Committed: close the sheet only after the write is confirmed, then refresh separately.
+    this.commitOpen = false;
+    this.commitText = '';
+    this.toast('已提交');
+    this.history = [];
+    this.expandedSha = '';
+    this.commitFiles = [];
+    await this.reloadAfterWrite('已提交');
     this.committing = false;
   }
 

@@ -191,6 +191,9 @@ export struct ChatPage {
   private items: Map<string, StructuredItem> = new Map();
   private tabStreamId: string = '';
   private fileSearchSeq: number = 0;
+  private menuSeq: number = 0;
+  /** A restore event that arrived mid-load/mid-refresh; replayed once the read settles. */
+  private restorePending: boolean = false;
   private imageSeq: number = 0;
   /** Host image path → phone preview URI, so an echoed transcript image still renders locally. */
   private imagePreviews: Map<string, string> = new Map();
@@ -263,9 +266,14 @@ export struct ChatPage {
 
   /** The socket is back: the old stream and its fence died with it, so re-read and resubscribe. */
   private handleRestored(): void {
-    if (this.loading || this.refreshing || !this.service.isConnected()) {
+    if (!this.service.isConnected()) {
       return;
     }
+    if (this.loading || this.refreshing) {
+      this.restorePending = true;
+      return;
+    }
+    this.restorePending = false;
     hilog.info(DOMAIN, TAG, 'chat reconnected, refetching fence and resubscribing');
     this.toast('已重新连接，正在同步会话');
     // A read that died with the socket (relayed servers have none of their own) is retried
@@ -273,6 +281,14 @@ export struct ChatPage {
     this.disconnected = false;
     this.loadTabs();
     this.refresh();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.refreshing || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.handleRestored();
   }
 
   private isStructured(): boolean {
@@ -377,10 +393,12 @@ export struct ChatPage {
         this.disconnected = true;
         this.errorText = '连接中断，正在重连…';
         this.loading = false;
+        this.runPendingRestore();
         return;
       }
       if (this.session.sessionId.length === 0) {
         this.loading = false;
+        this.runPendingRestore();
         return;
       }
       this.backgroundReadHistory();
@@ -391,12 +409,14 @@ export struct ChatPage {
       this.errorText = '连接中断，正在重连…';
       this.loading = false;
       this.settleSkeleton();
+      this.runPendingRestore();
       return;
     }
     if (this.session.sessionId.length === 0) {
       this.errorText = '该会话没有可读取的 transcript';
       this.loading = false;
       this.settleSkeleton();
+      this.runPendingRestore();
       return;
     }
     await this.readHistory();
@@ -404,6 +424,7 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.settleSkeleton();
+    this.runPendingRestore();
   }
 
   /** Cache is already on screen; fetch the fresh transcript without blocking the skeleton. */
@@ -413,8 +434,10 @@ export struct ChatPage {
       this.subscribe();
       this.subscribeApprovals();
       this.loading = false;
+      this.runPendingRestore();
     }, (): void => {
       this.loading = false;
+      this.runPendingRestore();
     });
   }
 
@@ -470,6 +493,7 @@ export struct ChatPage {
     this.subscribeApprovals();
     this.loading = false;
     this.refreshing = false;
+    this.runPendingRestore();
   }
 
   private toast(message: string): void {
@@ -638,6 +662,8 @@ export struct ChatPage {
     this.menuTitles = [];
     this.menuSubtitles = [];
     this.fileSearchSeq++;
+    this.menuSeq++;
+    this.menuBusy = false;
   }
 
   private menuTitle(): string {
@@ -746,6 +772,7 @@ export struct ChatPage {
       const paths = await listWorkspaceFilePaths(this.service.rpcClient(this.executionHost),
         this.worktreeId, this.executionHost);
       if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
+        this.menuBusy = false;
         return;
       }
       this.filePaths = paths;
@@ -753,6 +780,7 @@ export struct ChatPage {
       this.showFileMatches();
     } catch (err) {
       if (seq !== this.fileSearchSeq || this.menuMode !== 'files') {
+        this.menuBusy = false;
         return;
       }
       this.menuBusy = false;
@@ -799,11 +827,13 @@ export struct ChatPage {
       return;
     }
     Haptics.soft();
+    const seq = ++this.menuSeq;
     this.menuBusy = true;
     try {
       const list = await readSlashCommands(this.service.rpcClient(this.executionHost),
         this.session.sessionId, this.executionHost);
-      if (this.menuMode !== 'commands') {
+      if (seq !== this.menuSeq || this.menuMode !== 'commands') {
+        this.menuBusy = false;
         return;
       }
       const ids: string[] = [];
@@ -843,6 +873,7 @@ export struct ChatPage {
     this.menuTitles = [];
     this.menuSubtitles = [];
     Haptics.soft();
+    const seq = ++this.menuSeq;
     this.menuBusy = true;
     try {
       let choices: ModelChoice[] = [];
@@ -858,7 +889,8 @@ export struct ChatPage {
         choices = await readModelCatalog(this.service.rpcClient(this.executionHost),
           this.agentLabel().toLowerCase(), this.worktreeId, this.executionHost);
       }
-      if (this.menuMode !== 'models') {
+      if (seq !== this.menuSeq || this.menuMode !== 'models') {
+        this.menuBusy = false;
         return;
       }
       this.models = choices;
@@ -888,7 +920,11 @@ export struct ChatPage {
   }
 
   private async pickModel(id: string, label: string): Promise<void> {
-    if (this.menuBusy || id === this.modelId) {
+    if (this.menuBusy) {
+      this.toast('正在处理，请稍候');
+      return;
+    }
+    if (id === this.modelId) {
       this.closeMenu();
       return;
     }
@@ -896,18 +932,23 @@ export struct ChatPage {
     const client = this.service.rpcClient(this.executionHost);
     let changed = false;
     let message = '';
-    if (this.isStructured() && this.session.sessionId.length > 0) {
-      // Android switches a structured chat's model now; the pick also rides the next send.
-      const outcome = await setSessionModel(client, this.session.sessionId, this.fence,
-        id, this.executionHost);
-      changed = outcome.ok;
-      message = outcome.ok ? '模型已切换' : '切换失败：' + outcome.message;
-    }
-    if (!changed) {
-      const saved = await saveModelPreference(client, this.agentLabel().toLowerCase(),
-        this.session.sessionId, id, this.executionHost);
-      changed = saved.ok;
-      message = saved.ok ? '已设为默认模型，下一次启动生效' : '保存模型失败：' + saved.message;
+    try {
+      if (this.isStructured() && this.session.sessionId.length > 0) {
+        // Android switches a structured chat's model now; the pick also rides the next send.
+        const outcome = await setSessionModel(client, this.session.sessionId, this.fence,
+          id, this.executionHost);
+        changed = outcome.ok;
+        message = outcome.ok ? '模型已切换' : '切换失败：' + outcome.message;
+      }
+      if (!changed) {
+        const saved = await saveModelPreference(client, this.agentLabel().toLowerCase(),
+          this.session.sessionId, id, this.executionHost);
+        changed = saved.ok;
+        message = saved.ok ? '已设为默认模型，下一次启动生效' : '保存模型失败：' + saved.message;
+      }
+    } catch (err) {
+      changed = false;
+      message = '切换模型失败：' + hostErrorText(err);
     }
     this.menuBusy = false;
     if (changed) {

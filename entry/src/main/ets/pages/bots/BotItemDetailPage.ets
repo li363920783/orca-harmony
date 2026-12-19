@@ -85,9 +85,38 @@ export struct BotItemDetailPage {
   @Local waitInputOpen: boolean = false;
   @Local waitDraft: string = '';
   @Local insets: WindowInsets = windowInsets();
+  @Local actionBusy: boolean = false;
   private localEventSeq: number = 0;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load(false);
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (this.demoMode || !this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.actionBusy) {
+      this.restorePending = true;
+      return;
+    }
+    this.load(false);
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.actionBusy || this.demoMode
+      || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
     this.load(false);
   }
 
@@ -161,6 +190,7 @@ export struct BotItemDetailPage {
     if (!quiet) {
       this.loading = false;
     }
+    this.runPendingRestore();
   }
 
   private current(): BotItemInfo {
@@ -190,7 +220,7 @@ export struct BotItemDetailPage {
   }
 
   private async send(text: string, questionId: string): Promise<void> {
-    if (this.phase !== PHASE_IDLE || text.trim().length === 0) {
+    if (this.phase !== PHASE_IDLE || this.actionBusy || text.trim().length === 0) {
       return;
     }
     this.phase = PHASE_SENDING;
@@ -247,6 +277,10 @@ export struct BotItemDetailPage {
   }
 
   private async changeStatus(status: string, note: string = ''): Promise<void> {
+    if (this.actionBusy || this.phase !== PHASE_IDLE) {
+      return;
+    }
+    this.actionBusy = true;
     this.sheetOpen = false;
     this.waitInputOpen = false;
     this.waitDraft = '';
@@ -260,6 +294,7 @@ export struct BotItemDetailPage {
       next.lastActivityAt = now;
       this.commitLocal(next, this.makeEvent('status', '你', note, prev.status, status, now));
       promptAction.showToast({ message: '状态已改为' + statusLabel(status) });
+      this.actionBusy = false;
       return;
     }
     const startedAt = Date.now();
@@ -276,14 +311,24 @@ export struct BotItemDetailPage {
       hilog.info(DOMAIN, TAG, 'timing action_ms kind=status write_ms=%{public}d emit_ms=%{public}d item=%{public}s status=%{public}s',
         writeMs, Date.now() - emitStarted, this.item.uid, status);
       promptAction.showToast({ message: '状态已改为' + statusLabel(status) });
-      this.load(true);
+      this.actionBusy = false;
+      const loadStartedAt = Date.now();
+      this.load(true).then((): void => { this.runPendingRestore(); },
+        (): void => { this.runPendingRestore(); });
+      return;
     } catch (err) {
       this.errorText = '改状态失败：' + hostErrorText(err);
     }
+    this.actionBusy = false;
+    this.runPendingRestore();
   }
 
   /** `until` null brings a snoozed item back now; the desktop's three presets mean their next hour. */
   private async snooze(preset: string): Promise<void> {
+    if (this.actionBusy || this.phase !== PHASE_IDLE) {
+      return;
+    }
+    this.actionBusy = true;
     this.sheetOpen = false;
     this.errorText = '';
     const now = Date.now();
@@ -296,6 +341,7 @@ export struct BotItemDetailPage {
         '你', '', '', '', now));
       promptAction.showToast({ message: until === null ? '已取消延后'
         : '延后到 ' + snoozeUntilLabel(until, now) });
+      this.actionBusy = false;
       return;
     }
     const startedAt = Date.now();
@@ -311,13 +357,21 @@ export struct BotItemDetailPage {
         writeMs, Date.now() - emitStarted, this.item.uid);
       promptAction.showToast({ message: until === null ? '已取消延后'
         : '延后到 ' + snoozeUntilLabel(until, now) });
-      this.load(true);
+      this.actionBusy = false;
+      this.load(true).then((): void => { this.runPendingRestore(); },
+        (): void => { this.runPendingRestore(); });
+      return;
     } catch (err) {
       this.errorText = '延后失败：' + hostErrorText(err);
     }
+    this.actionBusy = false;
+    this.runPendingRestore();
   }
 
   private openSheet(mode: string): void {
+    if (this.actionBusy) {
+      return;
+    }
     this.waitInputOpen = false;
     this.sheetMode = mode;
     this.sheetOpen = true;
@@ -395,7 +449,7 @@ export struct BotItemDetailPage {
             .backgroundColor(reply.recommended ? $r('app.color.primary_action')
               : $r('app.color.subtle'))
             .borderRadius(17)
-            .enabled(this.phase === PHASE_IDLE)
+            .enabled(this.phase === PHASE_IDLE && !this.actionBusy)
             .onClick((): void => {
               this.send(this.replyText(decision, reply), this.current().questionId);
             })
@@ -427,6 +481,7 @@ export struct BotItemDetailPage {
     .width('100%')
     .height(46)
     .padding({ left: 4, right: 4 })
+    .opacity(this.actionBusy ? 0.4 : 1)
     .onClick((): void => {
       if (status === ITEM_STATUS_WAITING && this.current().status !== ITEM_STATUS_WAITING) {
         this.waitInputOpen = true;
@@ -499,7 +554,13 @@ export struct BotItemDetailPage {
       .width('100%')
       .height(46)
       .padding({ left: 4, right: 4 })
-      .onClick((): void => { this.snooze(preset); })
+      .opacity(this.actionBusy ? 0.4 : 1)
+      .onClick((): void => {
+        if (this.actionBusy) {
+          return;
+        }
+        this.snooze(preset);
+      })
   }
 
   @Builder

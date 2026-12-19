@@ -18,6 +18,7 @@ export struct BotComputerPage {
   @Local loading: boolean = true;
   @Local errorText: string = '';
   @Local notice: string = '';
+  @Local accountError: string = '';
   @Local config: BotConfig | undefined = undefined;
   @Local account: OrcaAccountInfo | undefined = undefined;
   @Local insets: WindowInsets = windowInsets();
@@ -37,12 +38,22 @@ export struct BotComputerPage {
       return;
     }
     this.loading = true;
+    this.errorText = '';
+    this.notice = '';
+    this.accountError = '';
+    // Bot config and Orca account are separate reads; one failure must not hide the other.
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       this.config = config === null ? undefined : config;
-      this.account = await readOrcaAccount(this.service, this.hostId);
     } catch (err) {
-      this.errorText = '读取电脑信息失败：' + hostErrorText(err);
+      this.errorText = '读取机器人信息失败：' + hostErrorText(err);
+    }
+    try {
+      this.account = await readOrcaAccount(this.service, this.hostId);
+      this.accountError = '';
+    } catch (err) {
+      this.account = undefined;
+      this.accountError = '读取 Orca 账号失败：' + hostErrorText(err);
     }
     this.loading = false;
   }
@@ -53,7 +64,10 @@ export struct BotComputerPage {
 
   private accountLine(): string {
     if (this.account === undefined) {
-      return '读取中…';
+      if (this.loading) {
+        return '读取中…';
+      }
+      return this.accountError.length > 0 ? '读取失败' : '未读取到账号信息';
     }
     if (this.account.state === 'signed-in') {
       return this.account.email.length > 0 ? this.account.email : '已登录';
@@ -68,6 +82,8 @@ export struct BotComputerPage {
   }
 
   private copyPath(path: string): void {
+    this.notice = '';
+    this.errorText = '';
     try {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, path);
       pasteboard.getSystemPasteboard().setData(data).then((): void => {

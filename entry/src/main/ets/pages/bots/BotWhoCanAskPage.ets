@@ -1,4 +1,5 @@
 /** Who can ask: the people list, removal, Keep only me, and source member search to add. */
+import { promptAction } from '@kit.ArkUI';
 import { BotRow } from '../../orca/app/WorkspaceModels';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
@@ -88,12 +89,34 @@ export struct BotWhoCanAskPage {
   @Local confirmingOnlyMe: boolean = false;
   @Local query: string = '';
   @Local results: BotMemberInfo[] = [];
+  /** The trimmed query the current results belong to; hidden when the input has changed. */
+  @Local resultsQuery: string = '';
   @Local searching: boolean = false;
   @Local requests: BotAccessRequest[] = [];
   @Local requestBusyId: string = '';
   @Local insets: WindowInsets = windowInsets();
+  private searchSeq: number = 0;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading) {
+      this.restorePending = true;
+      return;
+    }
     this.load();
   }
 
@@ -101,19 +124,29 @@ export struct BotWhoCanAskPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  /** `keepError` skips clearing the banner so a write failure survives the rollback reload. */
+  private async load(keepError: boolean = false): Promise<void> {
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开';
       return;
     }
     this.loading = true;
+    if (!keepError) {
+      this.errorText = '';
+    }
+    const previousError = this.errorText;
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       if (config === null) {
         this.errorText = '服务端没有这个机器人，可能需要更新服务端';
       } else {
         this.config = config;
+        if (!keepError) {
+          this.errorText = '';
+        } else {
+          this.errorText = previousError;
+        }
       }
     } catch (err) {
       this.errorText = '读取失败：' + hostErrorText(err);
@@ -124,6 +157,10 @@ export struct BotWhoCanAskPage {
       this.requests = [];
     }
     this.loading = false;
+    if (this.restorePending && this.service.isConnected()) {
+      this.restorePending = false;
+      this.load();
+    }
   }
 
   private async decide(request: BotAccessRequest, grant: boolean): Promise<void> {
@@ -132,14 +169,34 @@ export struct BotWhoCanAskPage {
     }
     this.requestBusyId = request.requestId;
     this.errorText = '';
+    let refused = '';
     try {
-      const refused = await decideAccessRequest(this.service, this.hostId, request.requestId, grant);
-      if (refused.length > 0) {
-        this.errorText = accessRefusal(refused);
-      }
-      this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
+      refused = await decideAccessRequest(this.service, this.hostId, request.requestId, grant);
     } catch (err) {
       this.errorText = '处理失败：' + hostErrorText(err);
+      this.requestBusyId = '';
+      return;
+    }
+    // The decision landed on the host: remove the row now while re-reading the list.
+    const remaining: BotAccessRequest[] = [];
+    for (let i = 0; i < this.requests.length; i++) {
+      if (this.requests[i].requestId !== request.requestId) {
+        remaining.push(this.requests[i]);
+      }
+    }
+    this.requests = remaining;
+    const refusalText = refused.length > 0 ? accessRefusal(refused) : '';
+    if (refusalText.length > 0) {
+      this.errorText = refusalText;
+    }
+    try {
+      this.requests = await readAccessRequests(this.service, this.hostId, this.bot.id);
+      if (refusalText.length === 0) {
+        promptAction.showToast({ message: grant ? '已同意' : '已拒绝' });
+      }
+    } catch (err) {
+      const refreshText = '已处理，但列表刷新失败：' + hostErrorText(err);
+      this.errorText = refusalText.length > 0 ? refusalText + '；' + refreshText : refreshText;
     }
     this.requestBusyId = '';
   }
@@ -171,25 +228,43 @@ export struct BotWhoCanAskPage {
   }
 
   private async search(): Promise<void> {
-    if (this.config === undefined || this.query.trim().length === 0 || this.searching) {
+    const trimmed = this.query.trim();
+    if (this.config === undefined || trimmed.length === 0) {
+      this.searchSeq++;
+      this.results = [];
+      this.resultsQuery = '';
+      this.searching = false;
       return;
     }
+    const seq = ++this.searchSeq;
     this.searching = true;
     this.errorText = '';
     try {
       let found = new MemberSearchResult();
       if (this.addKind() === 'slack') {
         found = await searchSlackMembers(this.service, this.hostId, this.bot.id,
-          this.addWorkspaceId(), this.query.trim());
+          this.addWorkspaceId(), trimmed);
       } else if (this.addKind() === 'linear') {
         found = await searchLinearMembers(this.service, this.hostId,
-          this.addWorkspaceId(), this.query.trim());
+          this.addWorkspaceId(), trimmed);
+      }
+      // A newer query (or cleared input) owns the result list now.
+      if (seq !== this.searchSeq || trimmed !== this.query.trim()) {
+        return;
       }
       this.results = found.members;
+      this.resultsQuery = trimmed;
     } catch (err) {
+      if (seq !== this.searchSeq) {
+        return;
+      }
+      this.results = [];
+      this.resultsQuery = '';
       this.errorText = '搜索失败：' + hostErrorText(err);
     }
-    this.searching = false;
+    if (seq === this.searchSeq) {
+      this.searching = false;
+    }
   }
 
   private async add(member: BotMemberInfo): Promise<void> {
@@ -484,7 +559,12 @@ export struct BotWhoCanAskPage {
                     .layoutWeight(1)
                     .backgroundColor($r('app.color.subtle'))
                     .borderRadius(12)
-                    .onChange((value: string): void => { this.query = value; })
+                    .onChange((value: string): void => {
+                      this.query = value;
+                      if (value.trim().length === 0) {
+                        this.search();
+                      }
+                    })
                     .onSubmit(() => { this.search(); })
                   Button(this.searching ? '搜索中' : '搜索')
                     .height(42)
@@ -492,11 +572,11 @@ export struct BotWhoCanAskPage {
                     .fontColor($r('app.color.on_primary_action'))
                     .backgroundColor($r('app.color.primary_action'))
                     .borderRadius(12)
-                    .enabled(!this.searching && this.query.trim().length > 0)
+                    .enabled(this.query.trim().length > 0)
                     .onClick((): void => { this.search(); })
                 }
                 .width('100%')
-                if (this.results.length > 0) {
+                if (this.results.length > 0 && this.resultsQuery === this.query.trim()) {
                   Column({ space: 0 }) {
                     ForEach(this.results, (member: BotMemberInfo): void => {
                       this.resultRow(member)

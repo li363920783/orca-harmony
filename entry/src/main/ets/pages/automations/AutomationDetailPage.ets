@@ -86,17 +86,25 @@ export struct AutomationDetailPage {
     this.running = true;
     this.errorText = '';
     this.notice = '';
+    let run: AutomationRunInfo | null = null;
     try {
-      const run = await runAutomationNow(this.service, this.hostId, this.info.id);
-      this.notice = run === null
-        ? '已开始运行。'
-        : '已开始运行：' + runResultText(run.status) + '。';
-      promptAction.showToast({ message: this.notice });
-      this.runs = await readAutomationRuns(this.service, this.hostId, this.info.id, RUN_LIMIT);
+      run = await runAutomationNow(this.service, this.hostId, this.info.id);
     } catch (err) {
       const reason = hostErrorText(err);
       this.errorText = '运行失败：' + reason;
       promptAction.showToast({ message: '运行失败：' + reason });
+      this.running = false;
+      return;
+    }
+    // The run is created on the host; only the run-list refresh below can fail from here.
+    this.notice = run === null
+      ? '已开始运行。'
+      : '已开始运行：' + runResultText(run.status) + '。';
+    promptAction.showToast({ message: this.notice });
+    try {
+      this.runs = await readAutomationRuns(this.service, this.hostId, this.info.id, RUN_LIMIT);
+    } catch (err) {
+      this.errorText = '已开始运行，但刷新运行记录失败：' + hostErrorText(err);
     }
     this.running = false;
   }

@@ -1688,12 +1688,15 @@ export class ConnectionService {
       }
       return;
     }
-    // A secondary computer's socket costs only that computer; the primary stays live and
-    // pages re-query this host lazily instead of the whole fleet reconnecting.
+    // A secondary computer's socket costs only that computer; tell the owner page so it can
+    // surface the reconnect state and re-dial the fleet instead of failing silently.
     this.hosts.delete(hostKey);
     this.labels.delete(hostKey);
     this.caps.delete(hostKey);
     this.installations.delete(hostKey);
+    if (this.onDrop !== undefined) {
+      this.onDrop();
+    }
   }
 
   private requireClient(executionHost?: string): OrcaRpcClient {

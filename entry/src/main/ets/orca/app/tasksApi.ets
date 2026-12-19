@@ -54,6 +54,8 @@ export class LinearIssueInfo {
   title: string = '';
   description: string = '';
   url: string = '';
+  /** Host state id; preferred over the localized name when matching a Select row. */
+  stateId: string = '';
   stateName: string = '';
   stateType: string = '';
   stateColor: string = '';
@@ -228,6 +230,7 @@ interface TeamSource {
 }
 
 interface IssueStateSource {
+  id?: string;
   name?: string;
   type?: string;
   color?: string;
@@ -360,6 +363,7 @@ export function parseLinearIssue(source: IssueSource | undefined): LinearIssueIn
   issue.url = textOf(source.url);
   const state = source.state;
   if (state !== undefined && state !== null) {
+    issue.stateId = textOf(state.id);
     issue.stateName = textOf(state.name);
     issue.stateType = textOf(state.type);
     issue.stateColor = textOf(state.color);

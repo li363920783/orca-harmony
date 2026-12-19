@@ -85,6 +85,7 @@ export struct AutomationsPage {
   @Param embedded: boolean = false;
   @Param syncLabel: string = '';
   @Param syncStale: boolean = false;
+  @Param refreshTick: number = 0;
   @Event onBack: () => void = (): void => {};
 
   @Local loading: boolean = true;
@@ -96,8 +97,48 @@ export struct AutomationsPage {
   @Local creating: boolean = false;
   @Local editing: AutomationInfo | undefined = undefined;
   @Local insets: WindowInsets = windowInsets();
+  private loadInFlight: boolean = false;
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
+    this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loadInFlight || this.savingId.length > 0) {
+      this.restorePending = true;
+      return;
+    }
+    this.load();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loadInFlight || this.savingId.length > 0
+      || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.load();
+  }
+
+  @Monitor('refreshTick') onRefreshTick(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loadInFlight || this.savingId.length > 0) {
+      this.restorePending = true;
+      return;
+    }
     this.load();
   }
 
@@ -106,11 +147,15 @@ export struct AutomationsPage {
   }
 
   private async load(): Promise<void> {
+    if (this.loadInFlight) {
+      return;
+    }
     if (!this.service.isConnected()) {
       this.loading = false;
       this.errorText = '连接已断开';
       return;
     }
+    this.loadInFlight = true;
     this.loading = true;
     this.errorText = '';
     try {
@@ -121,6 +166,8 @@ export struct AutomationsPage {
       this.errorText = '读取自动化失败：' + hostErrorText(err);
     }
     this.loading = false;
+    this.loadInFlight = false;
+    this.runPendingRestore();
   }
 
   /** Recent runs across every automation, newest first; one failed read leaves the rest visible. */
@@ -163,16 +210,28 @@ export struct AutomationsPage {
     this.errorText = '';
     try {
       const updated = await setAutomationEnabled(this.service, this.hostId, automation.id, enabled);
-      this.applyUpdate(updated);
-      promptAction.showToast({ message: enabled ? '已启用' : '已停用' });
+      if (updated.id.length === 0) {
+        await this.load();
+        if (this.errorText.length > 0) {
+          this.errorText = '已保存，但刷新列表失败：' + this.errorText;
+        } else {
+          promptAction.showToast({ message: enabled ? '已启用' : '已停用' });
+        }
+      } else {
+        this.applyUpdate(updated);
+        promptAction.showToast({ message: enabled ? '已启用' : '已停用' });
+      }
     } catch (err) {
       const reason = hostErrorText(err);
-      // The switch reads the model, so re-reading the list is the rollback.
-      promptAction.showToast({ message: '保存失败：' + reason });
-      this.errorText = '保存失败：' + reason;
+      const failure = '保存失败：' + reason;
+      // The switch reads the model, so re-reading the list is the rollback. The banner must
+      // survive that rollback load (D-11).
+      promptAction.showToast({ message: failure });
       await this.load();
+      this.errorText = failure;
     }
     this.savingId = '';
+    this.runPendingRestore();
   }
 
   private applyUpdate(updated: AutomationInfo): void {
@@ -270,7 +329,7 @@ export struct AutomationsPage {
       .onClick((): void => { this.openDetail(automation); })
 
       Toggle({ type: ToggleType.Switch, isOn: automation.enabled })
-        .enabled(this.savingId.length === 0 || this.savingId === automation.id)
+        .enabled(this.savingId.length === 0)
         .onChange((on: boolean): void => { this.toggle(automation, on); })
     }
     .width('100%')

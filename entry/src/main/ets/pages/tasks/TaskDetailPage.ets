@@ -1,4 +1,5 @@
 /** One Linear issue: description, editable state/assignee/priority, and comments. */
+import { KeyboardAvoidMode, promptAction } from '@kit.ArkUI';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
   addLinearIssueComment, epochOf, getLinearIssue, LinearCommentInfo, LinearIssueInfo,
@@ -35,9 +36,45 @@ export struct TaskDetailPage {
   @Local draft: string = '';
   @Local prefs: AppearancePrefs = appearanceStore();
   @Local insets: WindowInsets = windowInsets();
+  /** Only the newest load may write detail/options/comments. */
+  private loadSeq: number = 0;
+  /** A restore arrived while a load/refresh was in flight; replay it when that pass ends. */
+  private restorePending: boolean = false;
+  private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      // Older runtime: keep the default avoid mode.
+    }
+    this.restoredListener = (): void => { this.onRestored(); };
+    this.service.onRestored(this.restoredListener);
     this.load();
+  }
+
+  aboutToDisappear(): void {
+    this.service.offRestored(this.restoredListener);
+  }
+
+  private onRestored(): void {
+    if (!this.service.isConnected()) {
+      return;
+    }
+    if (this.loading || this.refreshing) {
+      this.restorePending = true;
+      return;
+    }
+    this.errorText = '';
+    this.refresh();
+  }
+
+  private runPendingRestore(): void {
+    if (!this.restorePending || this.loading || this.refreshing || !this.service.isConnected()) {
+      return;
+    }
+    this.restorePending = false;
+    this.refresh();
   }
 
   private topInset(): number {
@@ -62,23 +99,58 @@ export struct TaskDetailPage {
       this.errorText = '连接已断开';
       return;
     }
+    const seq = ++this.loadSeq;
     this.loading = true;
     this.errorText = '';
+    const warnings: string[] = [];
+    let detail: LinearIssueInfo | undefined = undefined;
     try {
-      const detail = await getLinearIssue(this.service, this.hostId, this.issue.id,
+      const loaded = await getLinearIssue(this.service, this.hostId, this.issue.id,
         this.issue.workspaceId);
-      if (detail === null) {
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      if (loaded === null) {
         this.errorText = '桌面端找不到这个任务，可能已被删除或换了工作区。';
-      } else {
-        this.detail = detail;
+        this.loading = false;
+        this.runPendingRestore();
+        return;
+      }
+      detail = loaded;
+      this.detail = loaded;
+    } catch (err) {
+      if (seq === this.loadSeq) {
+        this.errorText = '读取任务失败：' + hostErrorText(err);
+      }
+    }
+    if (detail !== undefined) {
+      try {
         await this.loadOptions(detail);
+      } catch (err) {
+        if (seq === this.loadSeq) {
+          warnings.push('状态/成员选项读取失败：' + hostErrorText(err));
+        }
+      }
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      try {
         this.comments = await readIssueComments(this.service, this.hostId, detail.id,
           this.workspaceId());
+      } catch (err) {
+        if (seq === this.loadSeq) {
+          warnings.push('评论读取失败：' + hostErrorText(err));
+        }
       }
-    } catch (err) {
-      this.errorText = '读取任务失败：' + hostErrorText(err);
+      if (seq === this.loadSeq && warnings.length > 0) {
+        this.errorText = '部分数据读取失败：' + warnings.join('；');
+      }
+    }
+    if (seq !== this.loadSeq) {
+      return;
     }
     this.loading = false;
+    this.runPendingRestore();
   }
 
   private async loadOptions(detail: LinearIssueInfo): Promise<void> {
@@ -86,14 +158,69 @@ export struct TaskDetailPage {
       return;
     }
     const workspace = this.workspaceId();
-    this.states = await listTeamStates(this.service, this.hostId, detail.teamId, workspace);
-    this.members = await listTeamMembers(this.service, this.hostId, detail.teamId, workspace);
+    const states = await listTeamStates(this.service, this.hostId, detail.teamId, workspace);
+    const members = await listTeamMembers(this.service, this.hostId, detail.teamId, workspace);
+    this.states = states;
+    this.members = members;
   }
 
   private async refresh(): Promise<void> {
+    if (this.refreshing) {
+      return;
+    }
     this.refreshing = true;
     await this.load();
     this.refreshing = false;
+    this.runPendingRestore();
+  }
+
+  /** Apply the accepted write locally so the page is right even when the read-back fails. */
+  private withUpdates(detail: LinearIssueInfo, updates: LinearIssueUpdates): LinearIssueInfo {
+    const next = new LinearIssueInfo();
+    next.id = detail.id;
+    next.identifier = detail.identifier;
+    next.title = detail.title;
+    next.description = detail.description;
+    next.url = detail.url;
+    next.stateId = detail.stateId;
+    next.stateName = detail.stateName;
+    next.stateType = detail.stateType;
+    next.stateColor = detail.stateColor;
+    next.teamId = detail.teamId;
+    next.teamName = detail.teamName;
+    next.teamKey = detail.teamKey;
+    next.assigneeId = detail.assigneeId;
+    next.assigneeName = detail.assigneeName;
+    next.priority = detail.priority;
+    next.updatedAt = detail.updatedAt;
+    next.workspaceId = detail.workspaceId;
+    next.workspaceName = detail.workspaceName;
+    if (updates.stateId !== undefined) {
+      for (let i = 0; i < this.states.length; i++) {
+        if (this.states[i].id === updates.stateId) {
+          next.stateId = this.states[i].id;
+          next.stateName = this.states[i].name;
+          next.stateType = this.states[i].type;
+          next.stateColor = this.states[i].color;
+          break;
+        }
+      }
+    }
+    if (updates.assigneeId !== undefined) {
+      const assigneeId = updates.assigneeId === null ? '' : updates.assigneeId;
+      next.assigneeId = assigneeId;
+      next.assigneeName = '';
+      for (let i = 0; i < this.members.length; i++) {
+        if (this.members[i].id === assigneeId) {
+          next.assigneeName = this.members[i].displayName;
+          break;
+        }
+      }
+    }
+    if (updates.priority !== undefined) {
+      next.priority = updates.priority;
+    }
+    return next;
   }
 
   private async save(updates: LinearIssueUpdates): Promise<void> {
@@ -105,12 +232,24 @@ export struct TaskDetailPage {
     this.errorText = '';
     try {
       await updateLinearIssue(this.service, this.hostId, detail.id, this.workspaceId(), updates);
+    } catch (err) {
+      // The write itself failed: nothing changed on the host, keep the old detail.
+      this.errorText = '保存失败：' + hostErrorText(err);
+      this.saving = false;
+      return;
+    }
+    const local = this.withUpdates(detail, updates);
+    this.detail = local;
+    promptAction.showToast({ message: '已保存' });
+    try {
       const next = await getLinearIssue(this.service, this.hostId, detail.id, this.workspaceId());
       if (next !== null) {
         this.detail = next;
+      } else {
+        this.errorText = '已保存，但桌面端没有返回这个任务的最新数据';
       }
     } catch (err) {
-      this.errorText = '保存失败：' + hostErrorText(err);
+      this.errorText = '已保存，但刷新失败：' + hostErrorText(err);
     }
     this.saving = false;
   }
@@ -119,12 +258,18 @@ export struct TaskDetailPage {
     if (index < 0 || index >= this.states.length) {
       return;
     }
+    if (this.currentStateIndex() === index) {
+      return;
+    }
     const updates = new LinearIssueUpdates();
     updates.stateId = this.states[index].id;
     await this.save(updates);
   }
 
   private async changeAssignee(index: number): Promise<void> {
+    if (this.currentAssigneeIndex() === index) {
+      return;
+    }
     const updates = new LinearIssueUpdates();
     if (index <= 0) {
       updates.assigneeId = null;
@@ -137,7 +282,7 @@ export struct TaskDetailPage {
   }
 
   private async changePriority(index: number): Promise<void> {
-    if (index < 0 || index >= PRIORITY_LABELS.length) {
+    if (index < 0 || index >= PRIORITY_LABELS.length || this.currentPriorityIndex() === index) {
       return;
     }
     const updates = new LinearIssueUpdates();
@@ -155,11 +300,21 @@ export struct TaskDetailPage {
     this.errorText = '';
     try {
       await addLinearIssueComment(this.service, this.hostId, detail.id, body, this.workspaceId());
-      this.draft = '';
+    } catch (err) {
+      // Write failed: keep the draft so it can be resent.
+      this.errorText = '发送评论失败：' + hostErrorText(err);
+      this.sending = false;
+      return;
+    }
+    // Comment is posted: clear the draft now, before any read-back, so a refresh failure
+    // cannot look like a send failure and trigger a duplicate comment.
+    this.draft = '';
+    promptAction.showToast({ message: '评论已发送' });
+    try {
       this.comments = await readIssueComments(this.service, this.hostId, detail.id,
         this.workspaceId());
     } catch (err) {
-      this.errorText = '发送评论失败：' + hostErrorText(err);
+      this.errorText = '评论已发送，但列表刷新失败：' + hostErrorText(err);
     }
     this.sending = false;
   }
@@ -167,6 +322,13 @@ export struct TaskDetailPage {
   private currentStateIndex(): number {
     if (this.detail === undefined) {
       return -1;
+    }
+    if (this.detail.stateId.length > 0) {
+      for (let i = 0; i < this.states.length; i++) {
+        if (this.states[i].id === this.detail.stateId) {
+          return i;
+        }
+      }
     }
     for (let i = 0; i < this.states.length; i++) {
       if (this.states[i].name === this.detail.stateName) {
