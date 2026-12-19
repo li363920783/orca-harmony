@@ -602,6 +602,8 @@ export class ConnectionService {
   private statuses: LinkStatus[] = [];
   /** Streams that survive the drop re-read their fence and resubscribe when this fires. */
   private restoredListeners: Array<() => void> = [];
+  /** Pages showing live connection state learn when a socket drops so their status stays truthful. */
+  private dropListeners: Array<() => void> = [];
 
   /** Register a page that streams from the host; it must call offRestored when it leaves. */
   onRestored(listener: () => void): void {
@@ -616,6 +618,20 @@ export class ConnectionService {
       }
     }
     this.restoredListeners = kept;
+  }
+
+  onConnectionDrop(listener: () => void): void {
+    this.dropListeners.push(listener);
+  }
+
+  offConnectionDrop(listener: () => void): void {
+    const kept: Array<() => void> = [];
+    for (let i = 0; i < this.dropListeners.length; i++) {
+      if (this.dropListeners[i] !== listener) {
+        kept.push(this.dropListeners[i]);
+      }
+    }
+    this.dropListeners = kept;
   }
 
   /** Called by the page that owns the retry policy once the socket is back. */
@@ -1692,9 +1708,7 @@ export class ConnectionService {
       hostKey.length > 0 ? hostKey : 'primary', reason);
     if (hostKey.length === 0) {
       this.client = undefined;
-      if (this.onDrop !== undefined) {
-        this.onDrop();
-      }
+      this.notifyConnectionDrop();
       return;
     }
     // A secondary computer's socket costs only that computer; tell the owner page so it can
@@ -1703,8 +1717,16 @@ export class ConnectionService {
     this.labels.delete(hostKey);
     this.caps.delete(hostKey);
     this.installations.delete(hostKey);
+    this.notifyConnectionDrop();
+  }
+
+  private notifyConnectionDrop(): void {
     if (this.onDrop !== undefined) {
       this.onDrop();
+    }
+    const listeners = this.dropListeners.slice();
+    for (let i = 0; i < listeners.length; i++) {
+      listeners[i]();
     }
   }
 

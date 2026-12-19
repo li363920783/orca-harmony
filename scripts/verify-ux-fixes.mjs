@@ -15,7 +15,8 @@ for (const token of ['connectEpoch', 'retryRefresh', 'refreshError', 'globalStat
   has('entry/src/main/ets/pages/Index.ets', token, token);
 }
 has('entry/src/main/ets/orca/app/ConnectionService.ets',
-  /this\.onDrop\(\);[\s\S]*?return;/, 'secondary drop notifies listeners');
+  /private handleDrop\([\s\S]*?this\.notifyConnectionDrop\(\);[\s\S]*?return;[\s\S]*?this\.notifyConnectionDrop\(\);/,
+  'primary and secondary drops notify listeners');
 
 // F-06 / D-12 / D-16 restore replay and stale error clearing on every high-traffic page.
 for (const file of [
@@ -199,6 +200,21 @@ has('entry/src/main/ets/pages/TerminalPage.ets',
   'terminal resubscribes when old stream is gone');
 assert.equal(read('entry/src/main/ets/pages/TerminalPage.ets').includes('this.disconnected || this.streamId.length === 0'),
   false, 'TerminalPage: restore must not depend on disconnected/streamId');
+has('entry/src/main/ets/orca/app/ConnectionService.ets',
+  /onConnectionDrop\(listener: \(\) => void\): void \{[\s\S]*?offConnectionDrop\(listener: \(\) => void\): void \{/,
+  'connection drop listener API');
+has('entry/src/main/ets/orca/app/ConnectionService.ets',
+  /private notifyConnectionDrop\(\): void \{[\s\S]*?this\.onDrop\(\);[\s\S]*?this\.dropListeners\.slice\(\)/,
+  'primary drop notifies drop listeners after owner handler');
+has('entry/src/main/ets/pages/TerminalPage.ets',
+  /this\.service\.onConnectionDrop\(this\.dropListener\);/, 'terminal listens for connection drop');
+has('entry/src/main/ets/pages/TerminalPage.ets',
+  /this\.service\.offConnectionDrop\(this\.dropListener\);/, 'terminal clears connection drop listener');
+has('entry/src/main/ets/pages/TerminalPage.ets',
+  /private onConnectionDrop\(\): void \{[\s\S]*?isTerminalStreamActive[\s\S]*?this\.disconnected = true;\s*this\.statusText = '连接中断，恢复后会自动重连';/,
+  'terminal subtitle reflects lost subscription');
+has('entry/src/main/ets/pages/TerminalPage.ets',
+  /this\.disconnected = false;\s*this\.statusText = '已订阅终端输出';/, 'terminal subtitle returns to subscribed after resubscribe');
 
 // V1 decorators must not appear in touched .ets files.
 const changed = [

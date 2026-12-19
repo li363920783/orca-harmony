@@ -40,6 +40,7 @@ export struct TerminalPage {
   private scroller: Scroller = new Scroller();
   private closed: boolean = false;
   private restoredListener: () => void = (): void => {};
+  private dropListener: () => void = (): void => {};
 
   aboutToAppear(): void {
     try {
@@ -49,16 +50,31 @@ export struct TerminalPage {
     }
     this.restoredListener = (): void => { this.onRestored(); };
     this.service.onRestored(this.restoredListener);
+    this.dropListener = (): void => { this.onConnectionDrop(); };
+    this.service.onConnectionDrop(this.dropListener);
     this.open();
   }
 
   aboutToDisappear(): void {
     this.closed = true;
     this.service.offRestored(this.restoredListener);
+    this.service.offConnectionDrop(this.dropListener);
     if (this.streamId.length > 0) {
       this.service.closeTerminalStream(this.streamId, this.handle, this.executionHost);
       this.streamId = '';
     }
+  }
+
+  /** A socket drop clears the stream map silently, so reflect the loss before the restore replay. */
+  private onConnectionDrop(): void {
+    if (this.closed || this.streamId.length === 0 || this.disconnected) {
+      return;
+    }
+    if (this.service.isTerminalStreamActive(this.streamId, this.executionHost)) {
+      return;
+    }
+    this.disconnected = true;
+    this.statusText = '连接中断，恢复后会自动重连';
   }
 
   private onRestored(): void {
