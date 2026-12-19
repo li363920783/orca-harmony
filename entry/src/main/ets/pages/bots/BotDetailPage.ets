@@ -18,7 +18,7 @@ import { buildDemoBotItems } from '../../orca/app/demoData';
 import { itemGroupFoldedByDefault, itemGroupTitle, itemStatusText } from '../../orca/app/androidLayout';
 import { BotAvatar } from '../../orca/ui/BotAvatar';
 import { StateMark, ItemStatusGlyph } from '../../orca/ui/StatusDot';
-import { GLASS_BLUR, glassSurface, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
+import { GLASS_BLUR, glassSurface, OrcaBackdrop, PRESS_SCALE, SPRING_SOFT } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
 import { BOT_CARD_RADIUS, BOT_ROW_ICON_BG } from './BotPageHeader';
 import { BotChatsSection } from './BotChatsSection';
@@ -1569,6 +1569,7 @@ export struct BotDetailPage {
 
       if (this.detail !== undefined) {
         Stack() {
+          OrcaBackdrop()
           BotItemDetailPage({
             item: this.detail,
             botName: this.bot.name,
@@ -1586,6 +1587,7 @@ export struct BotDetailPage {
         }
         .width('100%')
         .height('100%')
+        .backgroundColor($r('app.color.canvas'))
       }
     }
     .width('100%')
