@@ -161,13 +161,13 @@ export struct BotDetailPage {
     this.load();
   }
 
-  private runPendingRestore(): void {
+  private runPendingRestore(keepError: boolean = false): void {
     if (!this.restorePending || this.loading || this.savingPaused
       || this.savingAutomationId.length > 0 || this.deleting || !this.service.isConnected()) {
       return;
     }
     this.restorePending = false;
-    this.load();
+    this.load(keepError);
   }
 
   private startItemsPoll(): void {
@@ -200,14 +200,18 @@ export struct BotDetailPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  private async load(keepError: boolean = false): Promise<void> {
     if (!this.service.isConnected()) {
       this.loading = false;
-      this.errorText = '连接已断开';
+      if (!keepError) {
+        this.errorText = '连接已断开';
+      }
       return;
     }
     this.loading = true;
-    this.errorText = '';
+    if (!keepError) {
+      this.errorText = '';
+    }
     try {
       const config = await readBot(this.service, this.hostId, this.bot.id);
       if (config === null) {
@@ -216,12 +220,14 @@ export struct BotDetailPage {
         this.config = config;
       }
     } catch (err) {
-      this.errorText = '读取机器人失败：' + hostErrorText(err);
+      if (!keepError || this.errorText.length === 0) {
+        this.errorText = '读取机器人失败：' + hostErrorText(err);
+      }
     }
     await this.loadItems();
     await this.loadAutomations();
     this.loading = false;
-    this.runPendingRestore();
+    this.runPendingRestore(keepError);
   }
 
   private staleDays(): number | null {
@@ -747,7 +753,7 @@ export struct BotDetailPage {
       this.errorText = '已切换，但刷新自动化失败：' + this.errorText;
     }
     this.savingAutomationId = '';
-    this.runPendingRestore();
+    this.runPendingRestore(this.errorText.length > 0);
   }
 
   @Builder
@@ -1450,6 +1456,29 @@ export struct BotDetailPage {
             .backgroundColor($r('app.color.error_surface'))
         }
 
+        if (this.demoMode) {
+          Row({ space: 8 }) {
+            Text('演示模式')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.notice_warning'))
+              .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+              .borderRadius(11)
+              .backgroundColor($r('app.color.subtle'))
+            Text('以下入口使用虚构数据，不会连接或修改真实电脑；连接电脑后可查看和保存真实设置。')
+              .fontSize(12)
+              .fontColor($r('app.color.muted'))
+              .lineHeight(18)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.raised'))
+          .border({ width: 1, color: $r('app.color.card_border') })
+          .alignItems(VerticalAlign.Top)
+        }
+
         Column({ space: 0 }) {
           this.entry('📥', this.bot.needsYou > 0 ? '待你处理 · ' + this.bot.needsYou : '待你处理',
             PAGE_ITEMS)
@@ -1496,7 +1525,9 @@ export struct BotDetailPage {
         .border({ width: 1, color: $r('app.color.divider') })
         .clip(true)
 
-        this.activeAndDanger()
+        if (!this.demoMode) {
+          this.activeAndDanger()
+        }
 
         if (this.botRows().length > 0) {
           Column({ space: 0 }) {

@@ -61,27 +61,31 @@ export struct McpServersPage {
     this.load();
   }
 
-  private runPendingRestore(): void {
+  private runPendingRestore(keepError: boolean = false): void {
     if (!this.restorePending || this.loading || this.savingId.length > 0
       || !this.service.isConnected()) {
       return;
     }
     this.restorePending = false;
-    this.load();
+    this.load(keepError);
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  private async load(keepError: boolean = false): Promise<void> {
     if (!this.service.isConnected()) {
       this.loading = false;
-      this.errorText = '连接已断开';
+      if (!keepError) {
+        this.errorText = '连接已断开';
+      }
       return;
     }
     this.loading = true;
-    this.errorText = '';
+    if (!keepError) {
+      this.errorText = '';
+    }
     this.unsupported = false;
     if (this.service.hostCapabilities(this.hostId).indexOf(MCP_SERVERS_CAPABILITY) < 0) {
       this.unsupported = true;
@@ -103,12 +107,12 @@ export struct McpServersPage {
       // never as a raw English code.
       if (isMcpUnavailable(err instanceof Error ? err.message : '')) {
         this.unsupported = true;
-      } else {
+      } else if (!keepError || this.errorText.length === 0) {
         this.errorText = '读取 MCP 服务器失败：' + hostErrorText(err);
       }
     }
     this.loading = false;
-    this.runPendingRestore();
+    this.runPendingRestore(keepError);
   }
 
   /** Health checks spawn agent CLIs; a failure only removes the badges. */
@@ -157,10 +161,11 @@ export struct McpServersPage {
     }
     if (failure.length > 0) {
       promptAction.showToast({ message: failure });
-      await this.load();
+      this.errorText = failure;
+      await this.load(true);
       this.errorText = failure;
       this.savingId = '';
-      this.runPendingRestore();
+      this.runPendingRestore(true);
       return;
     }
     // The switch is confirmed; a failed read-back must not be reported as a failed save.

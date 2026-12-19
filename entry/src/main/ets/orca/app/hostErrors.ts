@@ -51,7 +51,6 @@ function isNetwork(message: string): boolean {
   return message.indexOf('timeout') >= 0
     || message.indexOf('socket error') >= 0
     || message.indexOf('socket closed') >= 0
-    || message.indexOf('not connected') >= 0
     || message.indexOf('client closed') >= 0
     || message.indexOf('连接已断开') >= 0;
 }
@@ -63,6 +62,10 @@ function isNetwork(message: string): boolean {
 export function hostText(message: string): string {
   if (message.length === 0) {
     return '未知错误';
+  }
+  if (message.indexOf('not connected') >= 0 || message.indexOf('no active session') >= 0
+    || message.indexOf('未连接') >= 0) {
+    return '当前没有连接到电脑，请连接后再试。';
   }
   if (isNetwork(message)) {
     return '连接不稳定，请稍后重试。';

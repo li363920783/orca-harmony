@@ -122,13 +122,13 @@ export struct AutomationsPage {
     this.load();
   }
 
-  private runPendingRestore(): void {
+  private runPendingRestore(keepError: boolean = false): void {
     if (!this.restorePending || this.loadInFlight || this.savingId.length > 0
       || !this.service.isConnected()) {
       return;
     }
     this.restorePending = false;
-    this.load();
+    this.load(keepError);
   }
 
   @Monitor('refreshTick') onRefreshTick(): void {
@@ -146,28 +146,34 @@ export struct AutomationsPage {
     return this.getUIContext().px2vp(this.insets.top);
   }
 
-  private async load(): Promise<void> {
+  private async load(keepError: boolean = false): Promise<void> {
     if (this.loadInFlight) {
       return;
     }
     if (!this.service.isConnected()) {
       this.loading = false;
-      this.errorText = '连接已断开';
+      if (!keepError) {
+        this.errorText = '连接已断开';
+      }
       return;
     }
     this.loadInFlight = true;
     this.loading = true;
-    this.errorText = '';
+    if (!keepError) {
+      this.errorText = '';
+    }
     try {
       const info = await readAutomations(this.service, this.hostId);
       this.automations = info.automations;
       await this.loadRuns();
     } catch (err) {
-      this.errorText = '读取自动化失败：' + hostErrorText(err);
+      if (!keepError || this.errorText.length === 0) {
+        this.errorText = '读取自动化失败：' + hostErrorText(err);
+      }
     }
     this.loading = false;
     this.loadInFlight = false;
-    this.runPendingRestore();
+    this.runPendingRestore(keepError);
   }
 
   /** Recent runs across every automation, newest first; one failed read leaves the rest visible. */
@@ -224,14 +230,15 @@ export struct AutomationsPage {
     } catch (err) {
       const reason = hostErrorText(err);
       const failure = '保存失败：' + reason;
-      // The switch reads the model, so re-reading the list is the rollback. The banner must
-      // survive that rollback load (D-11).
+      // The switch reads the model, so re-reading the list is the rollback. The write failure
+      // owns the banner: load(true) and a queued restore must not clear it (D-11).
       promptAction.showToast({ message: failure });
-      await this.load();
+      this.errorText = failure;
+      await this.load(true);
       this.errorText = failure;
     }
     this.savingId = '';
-    this.runPendingRestore();
+    this.runPendingRestore(this.errorText.length > 0);
   }
 
   private applyUpdate(updated: AutomationInfo): void {

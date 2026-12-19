@@ -92,6 +92,70 @@ for (const file of [
   has(file, /this\.(saving|deleting) \? 0\.(4|5) : 1/, 'disabled opacity');
 }
 
+// N-01 demo mode bot routes show explicit demo placeholders, never host errors.
+has('entry/src/main/ets/pages/Index.ets',
+  /if \(this\.demoMode\) \{\s*DemoPlaceholderPage\(\{\s*title: '新建机器人'/,
+  'bot-new demo placeholder gate');
+has('entry/src/main/ets/pages/Index.ets',
+  /if \(this\.demoMode\) \{\s*DemoPlaceholderPage\(\{\s*title: this\.botPageDemoTitle\(\)/,
+  'bot-page demo placeholder gate');
+has('entry/src/main/ets/pages/Index.ets',
+  /if \(this\.demoMode\) \{\s*DemoPlaceholderPage\(\{\s*title: '群聊'/,
+  'bot-room demo placeholder gate');
+for (const page of ['items', 'activity', 'webhooks', 'identity', 'permissions',
+  'who-can-ask', 'connectors', 'tools', 'computer', 'look-around', 'tidy-up', 'memory',
+  'soul', 'notifications', 'skills', 'stale', 'groups', 'share']) {
+  has('entry/src/main/ets/pages/Index.ets', `this.botPage === '${page}'`, `demo copy ${page}`);
+}
+has('entry/src/main/ets/pages/bots/BotDetailPage.ets',
+  /if \(this\.demoMode\) \{[\s\S]*?演示模式[\s\S]*?虚构数据/, 'bot settings demo notice');
+has('entry/src/main/ets/pages/bots/BotDetailPage.ets',
+  /if \(!this\.demoMode\) \{\s*this\.activeAndDanger\(\)/, 'danger controls hidden in demo');
+
+// N-02 connection wording is localised and demo permissions cannot write.
+has('entry/src/main/ets/orca/app/hostErrors.ts',
+  /message\.indexOf\('no active session'\) >= 0[\s\S]*?当前没有连接到电脑，请连接后再试。/,
+  'no active session Chinese copy');
+has('entry/src/main/ets/orca/app/hostErrors.ts',
+  /message\.indexOf\('未连接'\) >= 0[\s\S]*?当前没有连接到电脑，请连接后再试。/,
+  '未连接 Chinese copy');
+{
+  const hostErrors = read('entry/src/main/ets/orca/app/hostErrors.ts');
+  const start = hostErrors.indexOf('function isNetwork');
+  const end = hostErrors.indexOf('\n}', start);
+  assert.equal(hostErrors.slice(start, end).includes("'not connected'"), false,
+    'hostErrors: not connected must not be classified as unstable network');
+}
+has('entry/src/main/ets/pages/Index.ets',
+  '演示模式不显示可保存选项，也不会发起写入。', 'demo permissions no-write copy');
+
+// N-03 bot item detail follows ChatPage keyboard avoidance.
+has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
+  /setKeyboardAvoidMode\(KeyboardAvoidMode\.RESIZE\)/, 'keyboard resize mode');
+has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
+  /private revealComposer\(\): void \{[\s\S]*?scrollEdge\(Edge\.Bottom\)/,
+  'composer reveal scroll');
+has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
+  /\.onFocus\(\(\): void => \{ this\.revealComposer\(\); \}\)/, 'composer focus reveal');
+has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
+  /bottom: 40 \+ this\.bottomInset\(\)/, 'composer bottom safe inset');
+
+// N-04 failed writes keep their banner through rollback reloads.
+has('entry/src/main/ets/pages/automations/AutomationsPage.ets',
+  /private async load\(keepError: boolean = false\): Promise<void>/, 'automations keepError load');
+has('entry/src/main/ets/pages/automations/AutomationsPage.ets',
+  /this\.errorText = failure;\s*await this\.load\(true\);\s*this\.errorText = failure;/,
+  'automations toggle keeps failure after reload');
+has('entry/src/main/ets/pages/automations/AutomationsPage.ets',
+  /this\.runPendingRestore\(this\.errorText\.length > 0\)/, 'automations restore keeps error');
+has('entry/src/main/ets/pages/mcp/McpServersPage.ets',
+  /this\.errorText = failure;\s*await this\.load\(true\);\s*this\.errorText = failure;/,
+  'mcp toggle keeps failure after reload');
+has('entry/src/main/ets/pages/bots/BotDetailPage.ets',
+  /private async load\(keepError: boolean = false\): Promise<void>/, 'bot detail keepError load');
+has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
+  /this\.load\(this\.errorText\.length > 0\)/, 'item detail restore keeps error');
+
 // V1 decorators must not appear in touched .ets files.
 const changed = [
   'entry/src/main/ets/orca/app/ConnectionService.ets',

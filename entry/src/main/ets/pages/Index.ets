@@ -1501,6 +1501,123 @@ struct Index {
     this.paths.pushPath({ name: 'bot-page' });
   }
 
+  /** Demo mode never calls the host, so each bot settings route shows a clear sample state. */
+  private botPageDemoTitle(): string {
+    if (this.botPage === 'items') {
+      return '待你处理';
+    }
+    if (this.botPage === 'activity') {
+      return '活动';
+    }
+    if (this.botPage === 'webhooks') {
+      return 'Webhooks';
+    }
+    if (this.botPage === 'identity') {
+      return '身份与头像';
+    }
+    if (this.botPage === 'permissions') {
+      return '权限';
+    }
+    if (this.botPage === 'who-can-ask') {
+      return '谁可以问';
+    }
+    if (this.botPage === 'connectors') {
+      return '连接器';
+    }
+    if (this.botPage === 'tools') {
+      return 'MCP 工具';
+    }
+    if (this.botPage === 'computer') {
+      return '电脑';
+    }
+    if (this.botPage === 'look-around') {
+      return '四处看看';
+    }
+    if (this.botPage === 'tidy-up') {
+      return '整理记忆';
+    }
+    if (this.botPage === 'memory') {
+      return '记忆';
+    }
+    if (this.botPage === 'soul') {
+      return '灵魂';
+    }
+    if (this.botPage === 'notifications') {
+      return '通知';
+    }
+    if (this.botPage === 'skills') {
+      return '技能';
+    }
+    if (this.botPage === 'stale') {
+      return '陈旧天数';
+    }
+    if (this.botPage === 'groups') {
+      return '群聊';
+    }
+    if (this.botPage === 'share') {
+      return '分享';
+    }
+    return 'Agent 配置';
+  }
+
+  private botPageDemoLines(): string[] {
+    if (this.botPage === 'items') {
+      return ['演示模式可在机器人详情查看示例待办事项。', '真实事项需连接电脑后读取。'];
+    }
+    if (this.botPage === 'activity') {
+      return ['活动记录来自电脑上的会话与事项变更。', '演示模式不加载真实活动记录。'];
+    }
+    if (this.botPage === 'identity') {
+      return ['演示机器人使用虚构名称、头像和底色。', '连接电脑后可修改；演示模式不发起保存。'];
+    }
+    if (this.botPage === 'permissions') {
+      return ['新会话的起始权限保存在电脑端。', '演示模式不显示可保存选项，也不会发起写入。'];
+    }
+    if (this.botPage === 'who-can-ask') {
+      return ['谁可以问与审批规则保存在电脑端。', '演示模式不加载规则，也不修改审批设置。'];
+    }
+    if (this.botPage === 'connectors') {
+      return ['Slack、Linear、GitHub 等连接器保存在电脑端。', '演示模式不发起授权、登录或保存。'];
+    }
+    if (this.botPage === 'webhooks') {
+      return ['Webhook 地址和触发记录保存在电脑端。', '演示模式不创建、测试或删除 Webhook。'];
+    }
+    if (this.botPage === 'groups') {
+      return ['群聊和话题保存在电脑端。', '演示模式不读取真实消息，也不发送新消息。'];
+    }
+    if (this.botPage === 'share') {
+      return ['分享链接由电脑端生成和管理。', '演示模式不发布或停止分享。'];
+    }
+    if (this.botPage === 'tools') {
+      return ['MCP 工具列表与启用状态保存在电脑端。', '演示模式不切换开关，也不添加工具。'];
+    }
+    if (this.botPage === 'computer') {
+      return ['电脑账号与本地目录信息由电脑端提供。', '演示模式不读取真实账号或执行环境。'];
+    }
+    if (this.botPage === 'look-around') {
+      return ['四处看看的开关、频率和关注内容保存在电脑端。', '演示模式不保存设置，也不会触发后台查看。'];
+    }
+    if (this.botPage === 'tidy-up') {
+      return ['整理记忆按计划在电脑端执行。', '演示模式不触发整理或撤销。'];
+    }
+    if (this.botPage === 'memory') {
+      return ['记忆文件保存在电脑端。', '演示模式不读取、编辑或忘记真实记忆。'];
+    }
+    if (this.botPage === 'soul') {
+      return ['灵魂说明是电脑端保存的只读设定。', '演示模式不读取真实文件。'];
+    }
+    if (this.botPage === 'notifications') {
+      return ['通知设置保存在电脑端。', '演示模式不修改通知开关。'];
+    }
+    if (this.botPage === 'skills') {
+      return ['技能列表由电脑端提供。', '演示模式不启用或停用真实技能。'];
+    }
+    if (this.botPage === 'stale') {
+      return ['陈旧天数决定事项何时进入陈旧分组。', '演示模式不保存这项设置。'];
+    }
+    return ['Agent 配置保存在电脑端。', '演示模式不切换模型、强度或权限。'];
+  }
+
   /** A room pushes on top of the rooms list, so back returns to the list. */
   private openBotRoom(groupId: string, groupName: string, hostId: string = ''): void {
     this.botRoomId = groupId;
@@ -2113,13 +2230,23 @@ struct Index {
     } else if (name === 'bot-new') {
       NavDestination() {
         Stack() {
-          OrcaBackdrop({ parallax: this.drift })
-          BotNewPage({
-            service: this.service,
-            hostId: '',
-            onBack: (): void => { this.popHome(); },
-            onCreated: (bot: BotRow): void => { this.onBotCreated(bot); }
-          })
+          if (this.demoMode) {
+            DemoPlaceholderPage({
+              title: '新建机器人',
+              subtitle: '演示模式',
+              lines: ['新建机器人会提交到电脑端。', '演示模式不创建真实机器人。'],
+              note: '演示模式使用虚构数据，不连接电脑，不会发起真实读写。',
+              onBack: (): void => { this.popHome(); }
+            })
+          } else {
+            OrcaBackdrop({ parallax: this.drift })
+            BotNewPage({
+              service: this.service,
+              hostId: '',
+              onBack: (): void => { this.popHome(); },
+              onCreated: (bot: BotRow): void => { this.onBotCreated(bot); }
+            })
+          }
         }
         .width('100%')
         .height('100%')
@@ -2131,6 +2258,16 @@ struct Index {
     } else if (name === 'bot-page') {
       NavDestination() {
         Stack() {
+          if (this.demoMode) {
+            DemoPlaceholderPage({
+              title: this.botPageDemoTitle(),
+              subtitle: this.selectedBot.name.length > 0
+                ? '演示机器人 · ' + this.selectedBot.name : '演示机器人',
+              lines: this.botPageDemoLines(),
+              note: '演示模式使用虚构数据，不连接电脑，这项设置不会发起真实读写；连接电脑后可查看和修改。',
+              onBack: (): void => { this.popHome(); }
+            })
+          } else {
           OrcaBackdrop({ parallax: this.drift })
           if (this.botPage === 'items') {
             BotItemsPage({
@@ -2236,6 +2373,7 @@ struct Index {
               onBack: (): void => { this.popHome(); }
             })
           }
+          }
         }
         .width('100%')
         .height('100%')
@@ -2247,14 +2385,24 @@ struct Index {
     } else if (name === 'bot-room') {
       NavDestination() {
         Stack() {
-          OrcaBackdrop({ parallax: this.drift })
-          BotGroupRoomPage({
-            groupId: this.botRoomId,
-            groupName: this.botRoomName,
-            service: this.service,
-            hostId: this.botRoomHost,
-            onBack: (): void => { this.popHome(); }
-          })
+          if (this.demoMode) {
+            DemoPlaceholderPage({
+              title: '群聊',
+              subtitle: this.botRoomName.length > 0 ? this.botRoomName : '演示群聊',
+              lines: ['群聊和话题保存在电脑端。', '演示模式不读取真实消息，也不发送新消息。'],
+              note: '演示模式使用虚构数据，不连接电脑，不会发起真实读写。',
+              onBack: (): void => { this.popHome(); }
+            })
+          } else {
+            OrcaBackdrop({ parallax: this.drift })
+            BotGroupRoomPage({
+              groupId: this.botRoomId,
+              groupName: this.botRoomName,
+              service: this.service,
+              hostId: this.botRoomHost,
+              onBack: (): void => { this.popHome(); }
+            })
+          }
         }
         .width('100%')
         .height('100%')

@@ -9,7 +9,7 @@ import {
   snoozeUntilLabel, statusLabel
 } from '../../orca/app/botItemsApi';
 import { hostErrorText } from '../../orca/app/hostErrors';
-import { promptAction } from '@kit.ArkUI';
+import { KeyboardAvoidMode, promptAction } from '@kit.ArkUI';
 import { formatClock } from '../../orca/app/automationApi';
 import { GLASS_BLUR, glassSurface } from '../../orca/ui/Chrome';
 import { WindowInsets, windowInsets } from '../../orca/platform/WindowInsets';
@@ -87,10 +87,18 @@ export struct BotItemDetailPage {
   @Local insets: WindowInsets = windowInsets();
   @Local actionBusy: boolean = false;
   private localEventSeq: number = 0;
+  private scroller: Scroller = new Scroller();
   private restorePending: boolean = false;
   private restoredListener: () => void = (): void => {};
 
   aboutToAppear(): void {
+    // Match ChatPage: resize above the keyboard instead of sliding the whole window up and
+    // clipping the header/composer.
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (err) {
+      // Older runtimes keep the default avoid mode.
+    }
     this.restoredListener = (): void => { this.onRestored(); };
     this.service.onRestored(this.restoredListener);
     this.load(false);
@@ -117,11 +125,21 @@ export struct BotItemDetailPage {
       return;
     }
     this.restorePending = false;
-    this.load(false);
+    this.load(this.errorText.length > 0);
   }
 
   private topInset(): number {
     return this.getUIContext().px2vp(this.insets.top);
+  }
+
+  private bottomInset(): number {
+    return this.getUIContext().px2vp(this.insets.bottom);
+  }
+
+  private revealComposer(): void {
+    // Keyboard resize finishes in two frames; pin the comment box above it both times.
+    setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 120);
+    setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 320);
   }
 
   private makeEvent(kind: string, actorName: string, text: string, from: string, to: string,
@@ -589,7 +607,7 @@ export struct BotItemDetailPage {
 
   @Builder
   bodyView() {
-    Scroll() {
+    Scroll(this.scroller) {
       Column({ space: 14 }) {
         if (this.errorText.length > 0) {
           Text(this.errorText)
@@ -745,6 +763,7 @@ export struct BotItemDetailPage {
             .width('100%')
             .backgroundColor($r('app.color.subtle'))
             .borderRadius(12)
+            .onFocus((): void => { this.revealComposer(); })
             .onChange((value: string): void => { this.draft = value; })
           Button(this.phase === PHASE_SENDING ? '发送中…' : '发送')
             .width('100%')
@@ -766,7 +785,7 @@ export struct BotItemDetailPage {
         .border({ width: 1, color: $r('app.color.card_border') })
       }
       .width('100%')
-      .padding({ left: 12, right: 12, bottom: 40 })
+      .padding({ left: 12, right: 12, bottom: 40 + this.bottomInset() })
     }
     .align(Alignment.Top)
     .width('100%')
