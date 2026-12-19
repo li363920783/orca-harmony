@@ -37,7 +37,7 @@ export struct DemoPlaceholderPage {
             .width('100%')
           ForEach(this.lines, (line: string): void => {
             Row({ space: 9 }) {
-              Circle({ width: 6, height: 6 })
+              Circle({ width: 8, height: 8 })
                 .fill($r('app.color.session_accent'))
               Text(line)
                 .fontSize(13)
@@ -61,7 +61,7 @@ export struct DemoPlaceholderPage {
         .animation({ duration: 300, curve: SPRING_SOFT })
 
         Row({ space: 8 }) {
-          Circle({ width: 7, height: 7 })
+          Circle({ width: 8, height: 8 })
             .fill($r('app.color.active_dot'))
           Text(this.note.length > 0 ? this.note : '演示模式不连接真实电脑，以上为虚构示例。')
             .fontSize(11)

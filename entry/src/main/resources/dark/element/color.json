@@ -38,11 +38,11 @@
     },
     {
       "name": "muted",
-      "value": "#A3A3A3"
+      "value": "#B4B4B4"
     },
     {
       "name": "faint",
-      "value": "#737373"
+      "value": "#A0A0A0"
     },
     {
       "name": "on_subtle_text",
@@ -50,7 +50,7 @@
     },
     {
       "name": "muted_alt",
-      "value": "#A1A1AA"
+      "value": "#A0A0A0"
     },
     {
       "name": "border",
@@ -118,7 +118,15 @@
     },
     {
       "name": "danger",
-      "value": "#EF4444"
+      "value": "#F87171"
+    },
+    {
+      "name": "danger_fill",
+      "value": "#B91C1C"
+    },
+    {
+      "name": "badge_neutral",
+      "value": "#6B6B6B"
     },
     {
       "name": "running",
@@ -126,7 +134,7 @@
     },
     {
       "name": "transitioning",
-      "value": "#3B82F6"
+      "value": "#60A5FA"
     },
     {
       "name": "active_dot",
@@ -207,6 +215,10 @@
     {
       "name": "accent_blue",
       "value": "#3276F2"
+    },
+    {
+      "name": "accent_blue_text",
+      "value": "#8AB4FF"
     }
   ]
 }

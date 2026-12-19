@@ -130,7 +130,7 @@ export struct DemoWorkspacePage {
   @Builder
   disabledRow(label: string) {
     Row({ space: 8 }) {
-      Circle({ width: 6, height: 6 })
+      Circle({ width: 8, height: 8 })
         .fill($r('app.color.faint'))
       Text(label)
         .fontSize(12)

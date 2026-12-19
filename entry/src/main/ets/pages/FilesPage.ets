@@ -238,7 +238,7 @@ export struct FilesPage {
           .fontColor([$r('app.color.ink_soft')])
       } else {
         Text(iconOf(classify(entry)))
-          .fontSize(11)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(classify(entry) === KIND_BINARY ? $r('app.color.faint') : $r('app.color.ink_soft'))
       }

@@ -301,7 +301,7 @@ export struct FilePreviewPage {
       Column({ space: 1 }) {
         Row({ space: 6 }) {
           Text(iconOf(this.kind))
-            .fontSize(11)
+            .fontSize(12)
             .fontColor($r('app.color.muted'))
           Text(this.displayName())
             .fontSize(15)

@@ -163,7 +163,7 @@ export struct GuidePage {
       Column({ space: 9 }) {
         ForEach(slide.bullets, (bullet: string): void => {
           Row({ space: 9 }) {
-            Circle({ width: 6, height: 6 })
+            Circle({ width: 8, height: 8 })
               .fill($r('app.color.session_accent'))
             Text(bullet)
               .fontSize(13)
@@ -251,8 +251,8 @@ export struct GuidePage {
           Row({ space: 7 }) {
             ForEach([0, 1, 2], (i: number): void => {
               Row()
-                .width(this.current === i ? 22 : 7)
-                .height(7)
+                .width(this.current === i ? 24 : 8)
+                .height(8)
                 .borderRadius(4)
                 .backgroundColor(this.current === i
                   ? $r('app.color.primary_action') : $r('app.color.faint'))

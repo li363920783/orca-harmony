@@ -288,7 +288,7 @@ export struct SessionsTab {
       Text(entry.title)
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.accent_blue'))
+        .fontColor($r('app.color.accent_blue_text'))
     }
     .width('100%')
     .justifyContent(FlexAlign.Center)

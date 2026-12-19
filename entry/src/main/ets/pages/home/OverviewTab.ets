@@ -287,7 +287,7 @@ export struct OverviewTab {
         Text(aside)
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_blue'))
+          .fontColor($r('app.color.accent_blue_text'))
           .padding({ left: 6, top: 4, bottom: 4 })
           .onClick((): void => { onAside(); })
       }
@@ -467,7 +467,7 @@ export struct OverviewTab {
       Stack() {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(17)
-          .fontColor([$r('app.color.accent_blue')])
+          .fontColor([$r('app.color.accent_blue_text')])
       }
       .width(24)
       .height(24)
@@ -476,12 +476,12 @@ export struct OverviewTab {
       Text('配对电脑')
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.accent_blue'))
+        .fontColor($r('app.color.accent_blue_text'))
         .layoutWeight(1)
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(15)
-        .fontColor([$r('app.color.accent_blue')])
+        .fontColor([$r('app.color.accent_blue_text')])
     }
     .width('100%')
     .constraintSize({ minHeight: 56 })
@@ -513,8 +513,8 @@ export struct OverviewTab {
               .layoutWeight(1)
             if (row.unseen) {
               Circle()
-                .width(6)
-                .height(6)
+                .width(8)
+                .height(8)
                 .fill($r('app.color.ink'))
             }
           }
@@ -557,7 +557,7 @@ export struct OverviewTab {
               .padding({ left: 12, right: 12 })
               .fontSize(12)
               .fontColor(reply.recommended ? $r('app.color.on_primary_action')
-                : $r('app.color.accent_blue'))
+                : $r('app.color.accent_blue_text'))
               .backgroundColor(reply.recommended ? $r('app.color.primary_action')
                 : $r('app.color.subtle'))
               .borderRadius(15)

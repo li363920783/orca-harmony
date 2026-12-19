@@ -637,7 +637,7 @@ export struct MarkdownView {
   @Builder
   listItem(block: MdBlock) {
     Row({ space: 8 }) {
-      Circle({ width: 5, height: 5 })
+      Circle({ width: 8, height: 8 })
         .fill($r('app.color.session_accent'))
         .margin({ top: 8 })
       Column() {

@@ -730,7 +730,7 @@ export struct BotItemDetailPage {
           if (this.detail !== undefined && this.detail.events.length > 0) {
             ForEach(this.newestEvents(), (event: BotItemEventInfo): void => {
               Row({ space: 8 }) {
-                Circle().width(6).height(6).fill($r('app.color.faint'))
+                Circle().width(8).height(8).fill($r('app.color.faint'))
                 Text(event.kind === 'commented' && event.text.length > 0
                   ? event.actorName + '：' + event.text : this.eventLine(event))
                   .fontSize(12)

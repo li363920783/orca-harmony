@@ -364,7 +364,7 @@ export struct BotWhoCanAskPage {
             .height(30)
             .fontSize(12)
             .fontColor(Color.White)
-            .backgroundColor($r('app.color.danger'))
+            .backgroundColor($r('app.color.danger_fill'))
             .borderRadius(15)
             .onClick((): void => { this.remove(member); })
         }
@@ -616,7 +616,7 @@ export struct BotWhoCanAskPage {
                       .layoutWeight(1)
                       .fontSize(13)
                       .fontColor(Color.White)
-                      .backgroundColor($r('app.color.danger'))
+                      .backgroundColor($r('app.color.danger_fill'))
                       .borderRadius(12)
                       .enabled(!this.saving)
                       .onClick((): void => { this.keepOnlyMe(); })

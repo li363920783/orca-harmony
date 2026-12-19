@@ -159,8 +159,8 @@ export struct BotItemsPage {
             .layoutWeight(1)
           if (this.isUnread(item)) {
             Circle()
-              .width(7)
-              .height(7)
+              .width(8)
+              .height(8)
               .fill($r('app.color.session_accent'))
           }
         }

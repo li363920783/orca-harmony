@@ -330,7 +330,7 @@ export struct BotSharingPage {
                     .layoutWeight(1)
                     .fontSize(13)
                     .fontColor(Color.White)
-                    .backgroundColor($r('app.color.danger'))
+                    .backgroundColor($r('app.color.danger_fill'))
                     .borderRadius(14)
                     .onClick((): void => { this.stop(); })
                 }

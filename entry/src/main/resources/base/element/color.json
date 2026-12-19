@@ -38,11 +38,11 @@
     },
     {
       "name": "muted",
-      "value": "#777777"
+      "value": "#5A5A5A"
     },
     {
       "name": "faint",
-      "value": "#AAA8A2"
+      "value": "#666460"
     },
     {
       "name": "on_subtle_text",
@@ -50,7 +50,7 @@
     },
     {
       "name": "muted_alt",
-      "value": "#A1A1AA"
+      "value": "#666460"
     },
     {
       "name": "border",
@@ -118,31 +118,39 @@
     },
     {
       "name": "danger",
-      "value": "#EF4444"
+      "value": "#B91C1C"
+    },
+    {
+      "name": "danger_fill",
+      "value": "#B91C1C"
+    },
+    {
+      "name": "badge_neutral",
+      "value": "#6B6B6B"
     },
     {
       "name": "running",
-      "value": "#10B981"
+      "value": "#046C4E"
     },
     {
       "name": "transitioning",
-      "value": "#3B82F6"
+      "value": "#1D4ED8"
     },
     {
       "name": "active_dot",
-      "value": "#F59E0B"
+      "value": "#B45309"
     },
     {
       "name": "notice_warning",
-      "value": "#D97706"
+      "value": "#8F5300"
     },
     {
       "name": "notice_success",
-      "value": "#16A34A"
+      "value": "#13663A"
     },
     {
       "name": "session_accent",
-      "value": "#18866A"
+      "value": "#146B56"
     },
     {
       "name": "session_accent_text",
@@ -174,7 +182,7 @@
     },
     {
       "name": "pill_neutral_text",
-      "value": "#6F6E69"
+      "value": "#5A5A5A"
     },
     {
       "name": "shadow",
@@ -206,7 +214,11 @@
     },
     {
       "name": "accent_blue",
-      "value": "#225BE3"
+      "value": "#1D4ED8"
+    },
+    {
+      "name": "accent_blue_text",
+      "value": "#1D4ED8"
     }
   ]
 }

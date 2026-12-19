@@ -323,9 +323,9 @@ export struct ChatPage {
     return this.agentLabel() + ' · ' + stateLabel(this.session.state) + project;
   }
 
-  private headerDot(): string {
+  private headerDot(): ResourceColor {
     if (!this.live && !this.loading) {
-      return '#AAA8A2';
+      return $r('app.color.faint');
     }
     return stateColor(this.session.state);
   }
@@ -1938,7 +1938,7 @@ export struct ChatPage {
         .width('100%')
         .alignItems(VerticalAlign.Center)
         Row({ space: 5 }) {
-          Circle({ width: 7, height: 7 })
+          Circle({ width: 8, height: 8 })
             .fill(this.headerDot())
           Text(this.subtitle())
             .fontSize(11)
@@ -2457,7 +2457,7 @@ export struct ChatPage {
           .fontColor($r('app.color.faint'))
         if (this.structuredApprovalDetail.length > 0) {
           SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(11)
+            .fontSize(12)
             .fontColor([$r('app.color.faint')])
             .rotate({ angle: this.structuredApprovalExpanded ? 90 : 0 })
             .animation({ curve: SPRING_SOFT })

@@ -190,7 +190,7 @@ export struct WorkspaceDetail {
   branchChip() {
     Row({ space: 5 }) {
       Text('⑂')
-        .fontSize(11)
+        .fontSize(12)
         .fontColor($r('app.color.session_accent_text'))
       Text(this.branchText())
         .fontSize(11)
@@ -731,7 +731,7 @@ export struct WorkspaceDetail {
           .height(42)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.danger'))
+          .backgroundColor($r('app.color.danger_fill'))
           .borderRadius(16)
           .onClick((): void => {
             this.deleteArmed = false;

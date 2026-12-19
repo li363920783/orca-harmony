@@ -215,7 +215,7 @@ export struct McpServersPage {
       .width(16)
       .height(16)
       .borderRadius(8)
-      .backgroundColor($r('app.color.danger'))
+      .backgroundColor($r('app.color.danger_fill'))
     }
   }
 

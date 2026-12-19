@@ -3124,7 +3124,7 @@ struct Index {
   demoBanner() {
     Row({ space: 8 }) {
       Row({ space: 6 }) {
-        Circle({ width: 7, height: 7 })
+        Circle({ width: 8, height: 8 })
           .fill($r('app.color.active_dot'))
         Text('演示模式 · 虚构示例数据')
           .fontSize(12)
@@ -3179,7 +3179,7 @@ struct Index {
         if (this.linkPillVisible()) {
           Row({ space: 7 }) {
             if (this.status === STATUS_ERROR) {
-              Circle({ width: 7, height: 7 })
+              Circle({ width: 8, height: 8 })
                 .fill($r('app.color.danger'))
             } else {
               LoadingProgress()

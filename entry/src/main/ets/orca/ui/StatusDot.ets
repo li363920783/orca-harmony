@@ -1,26 +1,23 @@
 /** Native status marks shared by feed, bot, session and workspace rows. */
 
-export const C_WORKING: string = '#10B981';
-export const C_BLOCKED: string = '#F59E0B';
-export const C_WAITING: string = '#3B82F6';
-export const C_DONE: string = '#16A34A';
-export const C_IDLE: string = '#AAA8A2';
+/** Huawei UX minimum visible icon size is 8vp; status marks never shrink below it. */
+const MIN_STATE_MARK_DIAMETER: number = 8;
 
-/** Dot colour for one host state; `active`/empty reads idle. */
-export function stateColor(state: string): string {
+/** Dot colour for one host state; `active`/empty reads idle. Theme tokens follow light/dark. */
+export function stateColor(state: string): ResourceColor {
   if (state === 'working' || state === 'active') {
-    return C_WORKING;
+    return $r('app.color.running');
   }
   if (state === 'blocked' || state === 'permission') {
-    return C_BLOCKED;
+    return $r('app.color.notice_warning');
   }
   if (state === 'waiting') {
-    return C_WAITING;
+    return $r('app.color.transitioning');
   }
   if (state === 'done') {
-    return C_DONE;
+    return $r('app.color.notice_success');
   }
-  return C_IDLE;
+  return $r('app.color.faint');
 }
 
 /** Working states spin; blocked/waiting/done/idle stay a fixed mark. */
@@ -44,34 +41,39 @@ export struct StateMark {
   @Param state: string = '';
   @Param diameter: number = 10;
 
+  /** Clamp tiny badge callers up to the 8vp icon floor. */
+  private markDiameter(): number {
+    return Math.max(this.diameter, MIN_STATE_MARK_DIAMETER);
+  }
+
   build() {
     Stack() {
       if (stateSpins(this.state)) {
         LoadingProgress()
-          .width(this.diameter + 6)
-          .height(this.diameter + 6)
+          .width(this.markDiameter() + 6)
+          .height(this.markDiameter() + 6)
           .color(stateColor(this.state))
       } else if (this.state === 'waiting') {
         SymbolGlyph($r('sys.symbol.pause_circle_fill'))
-          .fontSize(this.diameter + 5)
-          .fontColor([C_WAITING])
+          .fontSize(this.markDiameter() + 5)
+          .fontColor([stateColor(this.state)])
       } else if (this.state === 'blocked' || this.state === 'permission') {
         SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
-          .fontSize(this.diameter + 5)
-          .fontColor([C_BLOCKED])
+          .fontSize(this.markDiameter() + 5)
+          .fontColor([stateColor(this.state)])
       } else if (this.state === 'done') {
         SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
-          .fontSize(this.diameter + 5)
-          .fontColor([C_DONE])
+          .fontSize(this.markDiameter() + 5)
+          .fontColor([stateColor(this.state)])
       } else {
-        Circle({ width: this.diameter, height: this.diameter })
+        Circle({ width: this.markDiameter(), height: this.markDiameter() })
           .fill(Color.Transparent)
           .stroke($r('app.color.faint'))
           .strokeWidth(1.5)
       }
     }
-    .width(this.diameter + 6)
-    .height(this.diameter + 6)
+    .width(this.markDiameter() + 6)
+    .height(this.markDiameter() + 6)
     .alignContent(Alignment.Center)
   }
 }
@@ -177,7 +179,7 @@ export struct CountBadge {
         .constraintSize({ minWidth: 20 })
         .height(20)
         .padding({ left: 5, right: 5 })
-        .backgroundColor(this.fresh ? '#EF4444' : '#C4C2BC')
+        .backgroundColor(this.fresh ? $r('app.color.danger_fill') : $r('app.color.badge_neutral'))
         .borderRadius(10)
     }
   }

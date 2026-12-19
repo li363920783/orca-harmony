@@ -794,7 +794,7 @@ export struct BotDetailPage {
 
       if (!this.settingsOpen && this.panelTab === TAB_ITEMS) {
         this.headerButton($r('sys.symbol.line_3_horizontal'),
-          this.onlyNeedsYou ? $r('app.color.accent_blue') : $r('app.color.ink_soft'), '只看需要你',
+          this.onlyNeedsYou ? $r('app.color.accent_blue_text') : $r('app.color.ink_soft'), '只看需要你',
           (): void => { this.onlyNeedsYou = !this.onlyNeedsYou; })
       }
       if (!this.settingsOpen) {
@@ -879,8 +879,8 @@ export struct BotDetailPage {
             .layoutWeight(1)
           if (this.itemUnread(item)) {
             Circle()
-              .width(6)
-              .height(6)
+              .width(8)
+              .height(8)
               .fill($r('app.color.ink'))
           }
           Text(relativeTime(item.lastActivityAt))
@@ -923,8 +923,8 @@ export struct BotDetailPage {
           .fontColor($r('app.color.muted'))
         if (!this.groupOpen(group) && this.freshClosedCount(group) > 0) {
           Circle()
-            .width(6)
-            .height(6)
+            .width(8)
+            .height(8)
             .fill($r('app.color.notice_warning'))
             .margin({ left: 4 })
           Text('新增 ' + this.freshClosedCount(group) + ' 项')
@@ -959,7 +959,7 @@ export struct BotDetailPage {
             Text('再显示 ' + (group.items.length - GROUP_ROWS_LIMIT) + ' 项')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.accent_blue'))
+              .fontColor($r('app.color.accent_blue_text'))
               .width('100%')
               .textAlign(TextAlign.Center)
               .padding({ top: 12, bottom: 12 })
@@ -1019,7 +1019,7 @@ export struct BotDetailPage {
       Stack() {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(18)
-          .fontColor([$r('app.color.accent_blue')])
+          .fontColor([$r('app.color.accent_blue_text')])
       }
       .width(24)
       .height(24)
@@ -1027,7 +1027,7 @@ export struct BotDetailPage {
       Text('新建自动化')
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.accent_blue'))
+        .fontColor($r('app.color.accent_blue_text'))
         .layoutWeight(1)
     }
     .width('100%')
@@ -1064,7 +1064,7 @@ export struct BotDetailPage {
             Button('重试')
               .height(34)
               .fontSize(13)
-              .fontColor($r('app.color.accent_blue'))
+              .fontColor($r('app.color.accent_blue_text'))
               .backgroundColor($r('app.color.subtle'))
               .borderRadius(17)
               .onClick((): void => { this.loadItems(); })

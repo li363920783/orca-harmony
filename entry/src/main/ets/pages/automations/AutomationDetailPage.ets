@@ -238,7 +238,7 @@ export struct AutomationDetailPage {
   @Builder
   runRow(run: AutomationRunInfo) {
     Row({ space: 10 }) {
-      Circle({ width: 7, height: 7 })
+      Circle({ width: 8, height: 8 })
         .fill(runColor(run.status))
       Column({ space: 3 }) {
         Row({ space: 6 }) {

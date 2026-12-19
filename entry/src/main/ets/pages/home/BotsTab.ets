@@ -104,7 +104,7 @@ export struct BotsTab {
         Text('排序')
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_blue'))
+          .fontColor($r('app.color.accent_blue_text'))
           .padding({ left: 8, top: 4, bottom: 4 })
           .onClick((): void => { this.openOrder(rows); })
       }

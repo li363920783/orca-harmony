@@ -365,7 +365,7 @@ export struct DemoChatPage {
         Scroll() {
           Column({ space: 12 }) {
             Row({ space: 6 }) {
-              Circle({ width: 6, height: 6 })
+              Circle({ width: 8, height: 8 })
                 .fill($r('app.color.active_dot'))
               Text('示例对话 · 内容虚构，不会发送给任何电脑')
                 .fontSize(11)

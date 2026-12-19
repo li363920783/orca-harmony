@@ -406,7 +406,7 @@ export struct SettingsPage {
             this.metaRow('电脑', this.computers.length + ' 台')
             ForEach(this.computers, (name: string): void => {
               Row({ space: 8 }) {
-                Circle({ width: 7, height: 7 })
+                Circle({ width: 8, height: 8 })
                   .fill($r('app.color.running'))
                 Text(name)
                   .fontSize(12)
@@ -482,7 +482,7 @@ export struct SettingsPage {
                 Row({ space: 8 }) {
                   Column({ space: 2 }) {
                     Row({ space: 6 }) {
-                      Circle({ width: 7, height: 7 })
+                      Circle({ width: 8, height: 8 })
                         .fill(this.linkStateColor(link))
                       Text(link.label)
                         .fontSize(this.fs(13))

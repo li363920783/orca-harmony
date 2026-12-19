@@ -1,6 +1,6 @@
 /** Bot face: shipped mascot, uploaded PNG, emoji, or the name's initial — never a blank square. */
 import { BotRow } from '../app/WorkspaceModels';
-import { C_BLOCKED, C_IDLE, stateColor } from './StatusDot';
+import { stateColor } from './StatusDot';
 import { glassThin } from './Chrome';
 
 const MASCOT_PREFIX: string = 'mascot:';
@@ -66,6 +66,18 @@ export struct BotAvatar {
     return this.showStatus && (this.bot.paused || this.spins() || this.bot.needsYou > 0);
   }
 
+  /** Dark avatar swatches need light text; light swatches keep the existing dark ink. */
+  private initialInk(): ResourceColor {
+    const raw = this.bot.avatarColor.length > 0 ? this.bot.avatarColor : '#B3DBF4';
+    if (raw.length !== 7 || raw.charAt(0) !== '#') {
+      return $r('app.color.ink');
+    }
+    const r = parseInt(raw.substring(1, 3), 16);
+    const g = parseInt(raw.substring(3, 5), 16);
+    const b = parseInt(raw.substring(5, 7), 16);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 150 ? Color.White : $r('app.color.ink');
+  }
+
   build() {
     Stack() {
       // Round tray, not a rounded square: bots read as circular faces, workspaces as square icons.
@@ -94,7 +106,7 @@ export struct BotAvatar {
           Text(this.bot.name.length > 0 ? this.bot.name.substring(0, 1).toUpperCase() : '?')
             .fontSize(this.diameter * 0.6)
             .fontWeight(FontWeight.Bold)
-            .fontColor('#1D2B36')
+            .fontColor(this.initialInk())
             .textAlign(TextAlign.Center)
         }
       }
@@ -113,7 +125,7 @@ export struct BotAvatar {
         Stack() {
           if (this.bot.paused) {
             Circle({ width: this.diameter * 0.36, height: this.diameter * 0.36 })
-              .fill(C_IDLE)
+              .fill($r('app.color.faint'))
           } else if (this.spins()) {
             LoadingProgress()
               .width(this.diameter * 0.42)
@@ -121,7 +133,7 @@ export struct BotAvatar {
               .color(stateColor(this.bot.status))
           } else {
             Circle({ width: this.diameter * 0.36, height: this.diameter * 0.36 })
-              .fill(C_BLOCKED)
+              .fill(stateColor('blocked'))
           }
         }
         .width(this.diameter * 0.42 + 8)

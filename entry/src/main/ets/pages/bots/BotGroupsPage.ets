@@ -186,7 +186,7 @@ export struct BotGroupsPage {
             .height(28)
             .fontSize(12)
             .fontColor(Color.White)
-            .backgroundColor($r('app.color.danger'))
+            .backgroundColor($r('app.color.danger_fill'))
             .borderRadius(14)
             .onClick((): void => { this.remove(group); })
         } else {

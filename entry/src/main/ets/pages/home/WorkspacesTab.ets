@@ -245,7 +245,7 @@ export struct WorkspacesTab {
         Row({ space: 6 }) {
           if (row.hostId.length > 0) {
             SymbolGlyph($r('sys.symbol.arrow_up_right'))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor([$r('app.color.faint')])
           }
           Text(rowTitle(row))
@@ -257,12 +257,12 @@ export struct WorkspacesTab {
             .layoutWeight(1)
           if (row.unread) {
             SymbolGlyph($r('sys.symbol.bell_fill'))
-              .fontSize(10)
+              .fontSize(12)
               .fontColor([$r('app.color.notice_warning')])
           }
           if (row.isPinned) {
             SymbolGlyph($r('sys.symbol.pin_fill'))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor([$r('app.color.faint')])
           }
           if (row.linkedPR !== null && row.linkedPR.number > 0) {
@@ -302,7 +302,7 @@ export struct WorkspacesTab {
                 .fontColor($r('app.color.session_accent_text'))
               SymbolGlyph(this.isExpanded(row.id)
                 ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-                .fontSize(10)
+                .fontSize(12)
                 .fontColor([$r('app.color.session_accent_text')])
             }
             .onClick((): void => {
@@ -402,7 +402,7 @@ export struct WorkspacesTab {
         .swipeAction({
           start: {
             builder: this.swipeButton($r('sys.symbol.pin'),
-              row.isPinned ? '取消置顶' : '置顶', '#F59E0B'),
+              row.isPinned ? '取消置顶' : '置顶', '#9A5B00'),
             onAction: (): void => {
               Haptics.soft();
               this.onTogglePin(row);
@@ -410,7 +410,7 @@ export struct WorkspacesTab {
           },
           end: {
             builder: this.swipeButton($r('sys.symbol.bell'),
-              row.unread ? '标为已读' : '标为未读', '#3B82F6'),
+              row.unread ? '标为已读' : '标为未读', '#1D4ED8'),
             onAction: (): void => { this.onToggleRead(row); }
           }
         })

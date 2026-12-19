@@ -106,7 +106,7 @@ export struct ItemMailCard {
       Row({ space: 6 }) {
         Stack() {
           SymbolGlyph($r('sys.symbol.bell'))
-            .fontSize(11)
+            .fontSize(12)
             .fontColor([$r('app.color.session_accent_text')])
         }
         .width(20)
@@ -319,8 +319,8 @@ export struct UserRow {
           Blank()
           if (this.isPending()) {
             LoadingProgress()
-              .width(11)
-              .height(11)
+              .width(12)
+              .height(12)
               .color($r('app.color.faint'))
           }
           Text(this.isPending() ? '发送中' : clockText(this.message.timeMs))
@@ -785,7 +785,7 @@ export struct ToolGroupRow {
         }
         if (this.allSettled()) {
           Text('✓')
-            .fontSize(11)
+            .fontSize(12)
             .fontColor($r('app.color.session_accent_text'))
         }
         SymbolGlyph($r('sys.symbol.chevron_right'))

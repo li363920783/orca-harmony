@@ -236,7 +236,7 @@ export struct TerminalPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Row({ space: 6 }) {
-          Circle({ width: 7, height: 7 })
+          Circle({ width: 8, height: 8 })
             .fill(this.disconnected ? $r('app.color.danger') : $r('app.color.running'))
           Text(this.statusText)
             .fontSize(11)
