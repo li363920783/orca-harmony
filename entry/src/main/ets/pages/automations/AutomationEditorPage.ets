@@ -115,6 +115,8 @@ export struct AutomationEditorPage {
   @Param editing: AutomationInfo | undefined = undefined;
   @Param service: ConnectionService = new ConnectionService();
   @Param hostId: string = '';
+  /** True when the page sits inside the bottom tab and must clear the floating bar. */
+  @Param embedded: boolean = false;
   @Event onBack: () => void = (): void => {};
   @Event onSaved: () => void = (): void => {};
   @Event onDeleted: () => void = (): void => {};
@@ -152,6 +154,15 @@ export struct AutomationEditorPage {
 
   private isEditing(): boolean {
     return this.editing !== undefined;
+  }
+
+  /** Switching trigger kind invalidates the previous kind's validation banner. */
+  private setMode(next: string): void {
+    if (this.mode === next) {
+      return;
+    }
+    this.mode = next;
+    this.errorText = '';
   }
 
   private prefill(): void {
@@ -681,15 +692,6 @@ export struct AutomationEditorPage {
   bodyView() {
     Scroll() {
       Column({ space: 12 }) {
-        if (this.errorText.length > 0) {
-          Text(this.errorText)
-            .fontSize(12)
-            .fontColor($r('app.color.error_text'))
-            .width('100%')
-            .padding(12)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.error_surface'))
-        }
         Column({ space: 8 }) {
           this.fieldLabel('名称')
           TextInput({ text: this.name, placeholder: '自动化名称' })
@@ -760,11 +762,11 @@ export struct AutomationEditorPage {
             this.fieldLabel('触发方式')
             Flex({ wrap: FlexWrap.Wrap }) {
               this.chip('定时', this.mode === MODE_SCHEDULED,
-                (): void => { this.mode = MODE_SCHEDULED; })
+                (): void => { this.setMode(MODE_SCHEDULED); })
               this.chip('事件触发', this.mode === MODE_EVENT,
-                (): void => { this.mode = MODE_EVENT; })
+                (): void => { this.setMode(MODE_EVENT); })
               this.chip('一次性', this.mode === MODE_ONCE,
-                (): void => { this.mode = MODE_ONCE; })
+                (): void => { this.setMode(MODE_ONCE); })
             }
             .width('100%')
           }
@@ -825,7 +827,7 @@ export struct AutomationEditorPage {
         }
       }
       .width('100%')
-      .padding({ left: 12, right: 12, bottom: 40 })
+      .padding({ left: 12, right: 12, bottom: this.embedded ? 150 : 40 })
     }
     .align(Alignment.Top)
     .width('100%')
@@ -845,6 +847,19 @@ export struct AutomationEditorPage {
         onBack: this.onBack,
         onAction: (): void => { this.save(); }
       })
+      if (this.errorText.length > 0) {
+        Column() {
+          Text(this.errorText)
+            .fontSize(12)
+            .fontColor($r('app.color.error_text'))
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.error_surface'))
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8 })
+      }
       this.bodyView()
     }
     .width('100%')

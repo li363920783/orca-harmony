@@ -86,7 +86,11 @@ export struct AutomationsPage {
   @Param syncLabel: string = '';
   @Param syncStale: boolean = false;
   @Param refreshTick: number = 0;
+  /** Bumped by the host page's system-back handler to dismiss the top overlay. */
+  @Param backTick: number = 0;
   @Event onBack: () => void = (): void => {};
+  /** Tells the host page whether an editor/detail layer is covering the list. */
+  @Event onOverlayChange: (open: boolean) => void = (open: boolean): void => {};
 
   @Local loading: boolean = true;
   @Local errorText: string = '';
@@ -100,6 +104,7 @@ export struct AutomationsPage {
   private loadInFlight: boolean = false;
   private restorePending: boolean = false;
   private restoredListener: () => void = (): void => {};
+  private overlayNotified: boolean = false;
 
   aboutToAppear(): void {
     this.restoredListener = (): void => { this.onRestored(); };
@@ -109,6 +114,10 @@ export struct AutomationsPage {
 
   aboutToDisappear(): void {
     this.service.offRestored(this.restoredListener);
+    if (this.overlayNotified) {
+      this.overlayNotified = false;
+      this.onOverlayChange(false);
+    }
   }
 
   private onRestored(): void {
@@ -129,6 +138,14 @@ export struct AutomationsPage {
     }
     this.restorePending = false;
     this.load(keepError);
+  }
+
+  @Monitor('backTick') onBackTick(): void {
+    if (this.creating || this.editing !== undefined) {
+      this.closeEditor();
+    } else if (this.detail !== undefined) {
+      this.closeDetail();
+    }
   }
 
   @Monitor('refreshTick') onRefreshTick(): void {
@@ -276,30 +293,48 @@ export struct AutomationsPage {
     return '定时';
   }
 
+  private hasOverlay(): boolean {
+    return this.creating || this.editing !== undefined || this.detail !== undefined;
+  }
+
+  private syncOverlay(): void {
+    const open = this.hasOverlay();
+    if (open === this.overlayNotified) {
+      return;
+    }
+    this.overlayNotified = open;
+    this.onOverlayChange(open);
+  }
+
   private openDetail(automation: AutomationInfo): void {
     animateTo({ curve: curves.springMotion(0.35, 0.9) }, (): void => {
       this.detail = automation;
+      this.syncOverlay();
     });
   }
 
   private closeDetail(): void {
     animateTo({ curve: curves.springMotion(0.35, 0.9) }, (): void => {
       this.detail = undefined;
+      this.syncOverlay();
       this.load();
     });
   }
 
   private openCreate(): void {
     this.creating = true;
+    this.syncOverlay();
   }
 
   private openEdit(info: AutomationInfo): void {
     this.editing = info;
+    this.syncOverlay();
   }
 
   private closeEditor(): void {
     this.creating = false;
     this.editing = undefined;
+    this.syncOverlay();
     this.load();
   }
 
@@ -546,6 +581,7 @@ export struct AutomationsPage {
         AutomationEditorPage({
           service: this.service,
           hostId: this.hostId,
+          embedded: this.embedded,
           onBack: (): void => { this.closeEditor(); },
           onSaved: (): void => { this.closeEditor(); },
           onDeleted: (): void => { this.closeEditor(); }
@@ -556,6 +592,7 @@ export struct AutomationsPage {
           editing: this.editing,
           service: this.service,
           hostId: this.hostId,
+          embedded: this.embedded,
           onBack: (): void => { this.closeEditor(); },
           onSaved: (): void => { this.closeEditor(); },
           onDeleted: (): void => { this.closeEditor(); }
@@ -566,6 +603,7 @@ export struct AutomationsPage {
           automation: this.detail,
           service: this.service,
           hostId: this.hostId,
+          embedded: this.embedded,
           onBack: (): void => { this.closeDetail(); },
           onEdit: (info: AutomationInfo): void => { this.openEdit(info); }
         })

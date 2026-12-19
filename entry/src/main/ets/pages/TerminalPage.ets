@@ -65,10 +65,12 @@ export struct TerminalPage {
     if (this.closed || !this.service.isConnected() || this.handle.length === 0) {
       return;
     }
-    // The old stream died with the socket; resubscribe so the terminal recovers without a tap.
-    if (this.disconnected || this.streamId.length === 0) {
-      this.reconnect();
+    // A socket drop clears the stream map without firing the end callback, so only skip
+    // when this exact subscription is still registered on the live client (restore can fire twice).
+    if (this.service.isTerminalStreamActive(this.streamId, this.executionHost)) {
+      return;
     }
+    this.reconnect();
   }
 
   private topPad(): number {

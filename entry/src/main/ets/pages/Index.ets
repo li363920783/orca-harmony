@@ -203,6 +203,12 @@ struct Index {
   @Local refreshError: string = '';
   /** Incremented when the dock switches tabs, so embedded tabs re-read on return. */
   @Local tabRefreshTick: number = 0;
+  /** Whether the embedded Automations tab has an editor/detail layer over its list. */
+  @Local embeddedAutoOverlay: boolean = false;
+  @Local embeddedAutoBackTick: number = 0;
+  /** Same overlay state for the pushed `automations` route, kept separate from the tab. */
+  @Local routeAutoOverlay: boolean = false;
+  @Local routeAutoBackTick: number = 0;
   @Local runtimeId: string = '';
   @Local endpoint: string = '';
   @Local rows: WorkspaceRow[] = [];
@@ -320,6 +326,16 @@ struct Index {
     this.tapHandler = (): void => { this.openPendingTap(); };
     ctx.eventHub.on('orca.notificationTap', this.tapHandler);
     this.restore();
+  }
+
+  /** System back: dismiss an automation editor/detail before leaving the app or tab. */
+  onBackPress(): boolean {
+    if (this.paths.size() === 0 && this.activeTab === 4 && !this.showGuide
+      && this.embeddedAutoOverlay) {
+      this.embeddedAutoBackTick++;
+      return true;
+    }
+    return false;
   }
 
   aboutToDisappear(): void {
@@ -1833,6 +1849,8 @@ struct Index {
         '演示模式不连接真实电脑，自动化列表为虚构示例。');
       return;
     }
+    this.routeAutoOverlay = false;
+    this.routeAutoBackTick = 0;
     this.paths.pushPath({ name: 'automations' });
   }
 
@@ -2453,13 +2471,22 @@ struct Index {
           AutomationsPage({
             service: this.service,
             hostId: '',
-            onBack: (): void => { this.popHome(); }
+            backTick: this.routeAutoBackTick,
+            onBack: (): void => { this.popHome(); },
+            onOverlayChange: (open: boolean): void => { this.routeAutoOverlay = open; }
           })
         }
         .width('100%')
         .height('100%')
       }
       .hideTitleBar(true)
+      .onBackPressed((): boolean => {
+        if (this.routeAutoOverlay) {
+          this.routeAutoBackTick++;
+          return true;
+        }
+        return false;
+      })
       // Android host-stack keeps an opaque contentStyle backgroundColor (bgBase) per screen so a
       // slide/fade cannot reveal the outgoing screen underneath; match it with the canvas base.
       .backgroundColor($r('app.color.canvas'))
@@ -2972,7 +2999,9 @@ struct Index {
             syncLabel: this.syncLabel(),
             syncStale: this.syncStale(),
             refreshTick: this.tabRefreshTick,
-            onBack: (): void => {}
+            backTick: this.embeddedAutoBackTick,
+            onBack: (): void => {},
+            onOverlayChange: (open: boolean): void => { this.embeddedAutoOverlay = open; }
           })
         }
       }

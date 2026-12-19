@@ -156,12 +156,59 @@ has('entry/src/main/ets/pages/bots/BotDetailPage.ets',
 has('entry/src/main/ets/pages/bots/BotItemDetailPage.ets',
   /this\.load\(this\.errorText\.length > 0\)/, 'item detail restore keeps error');
 
+// N-06 automation editor overlay: bottom clearance, pinned error banner, mode switch clears error, back layering.
+has('entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  /@Param embedded: boolean = false;/, 'automation editor embedded param');
+has('entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  /bottom: this\.embedded \? 150 : 40/, 'automation editor bottom clears floating tab');
+has('entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  /BotPageHeader\([\s\S]*?\)\s*if \(this\.errorText\.length > 0\)[\s\S]*?this\.bodyView\(\)/,
+  'automation editor error banner pinned above scroll');
+has('entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  /private setMode\(next: string\): void \{[\s\S]*?this\.errorText = '';/, 'mode switch clears old error');
+has('entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  /this\.setMode\(MODE_SCHEDULED\)[\s\S]*?this\.setMode\(MODE_EVENT\)[\s\S]*?this\.setMode\(MODE_ONCE\)/,
+  'trigger chips clear stale error');
+has('entry/src/main/ets/pages/automations/AutomationDetailPage.ets',
+  /bottom: this\.embedded \? 150 : 40/, 'automation detail bottom clears floating tab');
+for (const token of ['backTick', 'onOverlayChange', "@Monitor('backTick')", 'hasOverlay()',
+  'syncOverlay()', 'embedded: this.embedded']) {
+  has('entry/src/main/ets/pages/automations/AutomationsPage.ets', token, token);
+}
+has('entry/src/main/ets/pages/Index.ets',
+  /onBackPress\(\): boolean \{[\s\S]*?embeddedAutoOverlay[\s\S]*?embeddedAutoBackTick\+\+[\s\S]*?return true;/,
+  'embedded automation back interception');
+has('entry/src/main/ets/pages/Index.ets',
+  /\.onBackPressed\(\(\): boolean => \{[\s\S]*?routeAutoOverlay[\s\S]*?routeAutoBackTick\+\+[\s\S]*?return true;/,
+  'automation route back interception');
+has('entry/src/main/ets/pages/Index.ets',
+  /backTick: this\.embeddedAutoBackTick,[\s\S]*?onOverlayChange: \(open: boolean\): void => \{ this\.embeddedAutoOverlay = open; \}/,
+  'embedded overlay wiring');
+has('entry/src/main/ets/pages/Index.ets',
+  /backTick: this\.routeAutoBackTick,[\s\S]*?onOverlayChange: \(open: boolean\): void => \{ this\.routeAutoOverlay = open; \}/,
+  'route overlay wiring');
+
+// N-07 terminal resubscribes after restore only when the old stream is no longer live.
+has('entry/src/main/ets/orca/protocol/rpc.ts',
+  /hasStream\(id: string\): boolean \{\s*return this\.streams\.has\(id\)/, 'rpc hasStream');
+has('entry/src/main/ets/orca/app/ConnectionService.ets',
+  /isTerminalStreamActive\(streamId: string, executionHost\?: string\): boolean \{[\s\S]*?client\.hasStream\(streamId\)/,
+  'terminal stream active check');
+has('entry/src/main/ets/pages/TerminalPage.ets',
+  /if \(this\.service\.isTerminalStreamActive\(this\.streamId, this\.executionHost\)\) \{\s*return;\s*\}\s*this\.reconnect\(\);/,
+  'terminal resubscribes when old stream is gone');
+assert.equal(read('entry/src/main/ets/pages/TerminalPage.ets').includes('this.disconnected || this.streamId.length === 0'),
+  false, 'TerminalPage: restore must not depend on disconnected/streamId');
+
 // V1 decorators must not appear in touched .ets files.
 const changed = [
   'entry/src/main/ets/orca/app/ConnectionService.ets',
   'entry/src/main/ets/pages/Index.ets',
   'entry/src/main/ets/pages/SettingsPage.ets',
-  'entry/src/main/ets/pages/TerminalPage.ets'
+  'entry/src/main/ets/pages/TerminalPage.ets',
+  'entry/src/main/ets/pages/automations/AutomationEditorPage.ets',
+  'entry/src/main/ets/pages/automations/AutomationDetailPage.ets',
+  'entry/src/main/ets/pages/automations/AutomationsPage.ets'
 ];
 for (const file of changed) {
   const text = read(file);

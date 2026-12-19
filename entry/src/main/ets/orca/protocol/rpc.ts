@@ -334,6 +334,11 @@ export class OrcaRpcClient {
     this.streams.delete(id)
   }
 
+  /** True while this exact stream subscription is still registered on the live socket. */
+  hasStream(id: string): boolean {
+    return this.streams.has(id)
+  }
+
   close(): void {
     this.closedNotified = true
     this.state = 'closed'

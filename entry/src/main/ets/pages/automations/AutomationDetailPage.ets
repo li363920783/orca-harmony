@@ -32,6 +32,8 @@ export struct AutomationDetailPage {
   @Param automation: AutomationInfo = new AutomationInfo();
   @Param service: ConnectionService = new ConnectionService();
   @Param hostId: string = '';
+  /** True when the page sits inside the bottom tab and must clear the floating bar. */
+  @Param embedded: boolean = false;
   @Event onBack: () => void = (): void => {};
   @Event onEdit: (info: AutomationInfo) => void = (info: AutomationInfo): void => {};
 
@@ -359,7 +361,7 @@ export struct AutomationDetailPage {
             .padding({ left: 4 })
         }
         .width('100%')
-        .padding({ left: 12, right: 12, bottom: 40 })
+        .padding({ left: 12, right: 12, bottom: this.embedded ? 150 : 40 })
       }
       .align(Alignment.Top)
       .width('100%')

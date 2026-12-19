@@ -1529,6 +1529,15 @@ export class ConnectionService {
     return snapshot;
   }
 
+  /** True while this stream id is still registered on the socket that would carry it. */
+  isTerminalStreamActive(streamId: string, executionHost?: string): boolean {
+    if (streamId.length === 0) {
+      return false;
+    }
+    const client = this.clientFor(executionHost);
+    return client !== undefined && client.hasStream(streamId);
+  }
+
   subscribeTerminal(handle: string, onChunk: (text: string, snapshot: boolean) => void,
     onEnd: (reason: string) => void, executionHost?: string): string {
     const client = this.requireClient(executionHost);
