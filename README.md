@@ -107,4 +107,6 @@ entry/src/main/ets/
 
 ## 许可证
 
-[MIT](LICENSE)
+[MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)，即「MIT + 禁用 Anthropic/闭源捕获」协议；全文见 [LICENSE](LICENSE)。
+
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
