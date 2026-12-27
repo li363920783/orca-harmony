@@ -35,18 +35,19 @@
         name: 'release',
       },
     ],
+    // 签名配置为占位示例：请在 DevEco Studio 中配置自动签名，或替换为你自己的证书路径与密码。
     signingConfigs: [
       {
         name: 'default',
         type: 'HarmonyOS',
         material: {
-          certpath: '/Users/limaolin/.ohos/config/default_orca-harmony_eUDHrcBXgauYmUbcdBJu5NOy2r4bSfXp0eYzgh5NQ=.cer',
+          certpath: './signing/your-cert.cer',
           keyAlias: 'debugKey',
-          keyPassword: '0000001bf947961e605f4ed567446aa59aefc567e169fddf606766a62d98f32e6e753f9ed1a835a33f20ef',
-          profile: '/Users/limaolin/.ohos/config/default_orca-harmony_eUDHrcBXgauYmUbcdBJu5NOy2r4bSfXp0eYzgh5NQ=.p7b',
+          keyPassword: 'YOUR_KEY_PASSWORD',
+          profile: './signing/your-profile.p7b',
           signAlg: 'SHA256withECDSA',
-          storeFile: '/Users/limaolin/.ohos/config/default_orca-harmony_eUDHrcBXgauYmUbcdBJu5NOy2r4bSfXp0eYzgh5NQ=.p12',
-          storePassword: '0000001bf947961e605f4ed567446aa59aefc567e169fddf606766a62d98f32e6e753f9ed1a835a33f20ef',
+          storeFile: './signing/your-keystore.p12',
+          storePassword: 'YOUR_STORE_PASSWORD',
         },
       },
     ],

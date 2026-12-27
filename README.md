@@ -1,11 +1,11 @@
-# orca-harmony · Orca 原生鸿蒙客户端
+# orca-harmony · OrcaHM 鸿蒙客户端
 
 Orca 桌面的**原生 ArkTS / ArkUI** 手机客户端。不包 ArkWeb、不复用 Web 客户端代码：
 配对、E2EE 会话、RPC 协议与全部界面都由本工程实现。
 
-- 包名：`dev.orca.harmony`，应用名：`Orca`
-- 工程：DevEco Studio 工程根目录（HarmonyOS SDK API 12+，ArkUI 组件 V2）
-- 参考：`~/Projects/orca/mobile/src`（安卓端，只读参照，不直接搬运 UI）
+- 应用名：`OrcaHM`；应用市场发布包名：`com.morin.orca`
+- 工程包名：本仓库 `main` 分支的 `AppScope/app.json5` 为开发期包名 `dev.orca.harmony`（与本地调试签名 Profile 绑定）；发布时按 AGC 应用包名调整
+- 工程：DevEco Studio 工程根目录（HarmonyOS SDK API 26，ArkUI 组件 V2）
 
 ## 已实现
 
@@ -38,17 +38,19 @@ orca pair --mobile --relay  # 走 Orca Cloud 中转（跨网/NAT 场景）
 
 ### 2. 构建安装
 
-模拟器（本机已验证，`Mate_80_Pro_70`）：
+用 DevEco Studio 打开本目录，在 Signing Configs 中勾选自动签名（或填入自己的证书/Profile），
+连接设备后 Run。
+
+命令行（需先安装 DevEco Studio 与 `devecocli`）：
 
 ```bash
-/Users/limaolin/.local/bin/devecocli emulator start Mate_80_Pro_70
-/Users/limaolin/.local/bin/devecocli run --device 127.0.0.1:5555
+devecocli emulator start <模拟器名>
+devecocli run --device 127.0.0.1:5555
 ```
 
-真机：DevEco Studio 打开本目录 → Signing Configs 勾选自动签名 → 连手机 → Run；
-或 `devecocli run --device <serial>`（需先 `devecocli signature generate`）。
+真机：`devecocli run --device <serial>`（需先 `devecocli signature generate`）。
 
-纯命令行构建（不经 devecocli）：
+纯命令行构建（不经 devecocli，按本机 DevEco Studio 安装路径调整）：
 
 ```bash
 export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
@@ -59,6 +61,9 @@ ohpm install --all
 hvigorw --no-daemon assembleHap --mode module -p product=default -p module=entry@default
 ```
 
+> `build-profile.json5` 中的 `signingConfigs` 为占位示例，需替换为自己的证书路径与密码，
+> 或在 DevEco Studio 中配置自动签名。
+>
 > 注意：调试签名包绝不能 `devecocli run --uninstall` 安装 —— 会清掉配对状态，
 > 需要回到桌面重新生成链接。
 
@@ -96,6 +101,10 @@ entry/src/main/ets/
 
 ## 发布
 
-尚未上架。AGC 应用已创建（`dev.orca.harmony`，App ID 6918748987166593643）。
-上架需要 `AGC_CLIENT_ID` / `AGC_CLIENT_SECRET` 写入工程根目录 `.env`，
-然后用发布证书 `assembleApp` 出 `.app` 上传。
+已上架华为应用市场（应用名 `OrcaHM`，包名 `com.morin.orca`）。
+自行发布需在 AppGallery Connect 创建应用并配置发布证书/Profile，用 `hvigorw assembleApp`
+构建 `.app` 上传。AGC 凭据通过环境变量或本地 `.env` 提供（`.env` 已加入 `.gitignore`，不要提交）。
+
+## 许可证
+
+[MIT](LICENSE)
