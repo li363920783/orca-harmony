@@ -101,7 +101,7 @@ entry/src/main/ets/
 
 ## 发布
 
-已上架华为应用市场（应用名 `OrcaHM`，包名 `com.morin.orca`）。
+华为应用市场发布信息：应用名 `OrcaHM`，包名 `com.morin.orca`。
 自行发布需在 AppGallery Connect 创建应用并配置发布证书/Profile，用 `hvigorw assembleApp`
 构建 `.app` 上传。AGC 凭据通过环境变量或本地 `.env` 提供（`.env` 已加入 `.gitignore`，不要提交）。
 
