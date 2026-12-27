@@ -35,22 +35,8 @@
         name: 'release',
       },
     ],
-    // 签名配置为占位示例：请在 DevEco Studio 中配置自动签名，或替换为你自己的证书路径与密码。
-    signingConfigs: [
-      {
-        name: 'default',
-        type: 'HarmonyOS',
-        material: {
-          certpath: './signing/your-cert.cer',
-          keyAlias: 'debugKey',
-          keyPassword: 'YOUR_KEY_PASSWORD',
-          profile: './signing/your-profile.p7b',
-          signAlg: 'SHA256withECDSA',
-          storeFile: './signing/your-keystore.p12',
-          storePassword: 'YOUR_STORE_PASSWORD',
-        },
-      },
-    ],
+    // 签名配置由 DevEco Studio 自动签名生成到 .sign/sign-config.json5（不入库）。
+    signingConfigs: [],
   },
   modules: [
     {
