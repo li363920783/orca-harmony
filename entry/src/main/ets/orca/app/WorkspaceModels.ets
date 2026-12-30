@@ -148,6 +148,10 @@ export class BotGroupRow {
   latestAuthor: string = '';
   latestText: string = '';
   latestAt: number = 0;
+  /** Asked items across this room's local member bots, folded from `bots.list`'s needsYou. */
+  needsYou: number = 0;
+  /** True when any counted ask on a member bot has not been seen yet. */
+  needsYouNew: boolean = false;
 }
 
 /** The `bots.list` + `bots.groups.list` answer as the phone keeps it. */

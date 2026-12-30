@@ -14,7 +14,7 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 const DIR_NAME: string = 'home-cache';
 /** Bump when the persisted shape changes; older snapshots are ignored rather than misread. */
-export const HOME_SNAPSHOT_SCHEMA_VERSION: number = 2;
+export const HOME_SNAPSHOT_SCHEMA_VERSION: number = 3;
 /** Stale-while-revalidate window; a snapshot older than this is not painted on cold start. */
 export const HOME_SNAPSHOT_TTL_MS: number = 24 * 60 * 60 * 1000;
 

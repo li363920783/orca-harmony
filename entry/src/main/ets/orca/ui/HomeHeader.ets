@@ -1,5 +1,5 @@
 /** Tab title row: 22pt title plus 44pt circular native symbol buttons on immersive glass. */
-import { curves } from '@kit.ArkUI';
+import { AnimatorResult, curves } from '@kit.ArkUI';
 import { GLASS_BLUR, GLASS_BLUR_THIN, glassThin, PRESS_SCALE, SPRING_SOFT } from './Chrome';
 import { LensGlass } from './LensGlass';
 import { DecodeText } from '../../pages/optics/DecodeText';
@@ -13,18 +13,82 @@ export struct IconButton {
   @Event onTap: () => void = (): void => {};
 
   @Local pressed: boolean = false;
+  @Local spinAngle: number = 0;
+  private spinner: AnimatorResult | undefined = undefined;
+
+  aboutToAppear(): void {
+    this.syncSpinner();
+  }
+
+  aboutToDisappear(): void {
+    this.stopSpinner();
+  }
+
+  @Monitor('spinning')
+  onSpinningChange(): void {
+    this.syncSpinner();
+  }
+
+  private syncSpinner(): void {
+    if (this.spinning) {
+      this.startSpinner();
+    } else {
+      this.stopSpinner();
+    }
+  }
+
+  /**
+   * One explicit animator per spin. Implicit `.animation({iterations: -1})` stacked a fresh
+   * loop on every state churn, so repeated taps kept accelerating and never reset.
+   */
+  private startSpinner(): void {
+    if (this.spinner !== undefined) {
+      return;
+    }
+    try {
+      const animator = this.getUIContext().createAnimator({
+        duration: 900,
+        easing: 'linear',
+        delay: 0,
+        fill: 'forwards',
+        direction: 'normal',
+        iterations: -1,
+        begin: 0,
+        end: 360
+      });
+      animator.onFrame = (value: number): void => {
+        if (this.spinner === animator) {
+          this.spinAngle = value;
+        }
+      };
+      this.spinner = animator;
+      this.spinAngle = 0;
+      animator.play();
+    } catch (err) {
+      this.spinner = undefined;
+      this.spinAngle = 0;
+    }
+  }
+
+  private stopSpinner(): void {
+    const animator = this.spinner;
+    this.spinner = undefined;
+    if (animator !== undefined) {
+      try {
+        animator.cancel();
+      } catch (err) {
+        // The host may already have released the animation.
+      }
+    }
+    this.spinAngle = 0;
+  }
 
   build() {
     Stack() {
       SymbolGlyph(this.icon)
         .fontSize(19)
         .fontColor([this.tint])
-        .rotate({ angle: this.spinning ? 360 : 0 })
-        .animation({
-          duration: 900,
-          curve: Curve.Linear,
-          iterations: this.spinning ? -1 : 0
-        })
+        .rotate({ angle: this.spinAngle })
     }
     .width(44)
     .height(44)
@@ -42,7 +106,12 @@ export struct IconButton {
         this.pressed = false;
       }
     })
-    .onClick((): void => { this.onTap(); })
+    .onClick((): void => {
+      if (this.spinning) {
+        return;
+      }
+      this.onTap();
+    })
   }
 }
 

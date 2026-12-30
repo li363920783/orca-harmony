@@ -179,9 +179,16 @@ function sameBotGroups(a: BotGroupRow[], b: BotGroupRow[]): boolean {
     if (x.id !== y.id || x.hostId !== y.hostId || x.hostLabel !== y.hostLabel
       || x.name !== y.name || x.revision !== y.revision || x.sidebarOrder !== y.sidebarOrder
       || x.latestAuthor !== y.latestAuthor || x.latestText !== y.latestText
-      || x.latestAt !== y.latestAt || x.memberBotIds.length !== y.memberBotIds.length
+      || x.latestAt !== y.latestAt || x.needsYou !== y.needsYou
+      || x.needsYouNew !== y.needsYouNew
+      || x.memberBotIds.length !== y.memberBotIds.length
       || x.remoteMemberCount !== y.remoteMemberCount) {
       return false;
+    }
+    for (let j = 0; j < x.memberBotIds.length; j++) {
+      if (x.memberBotIds[j] !== y.memberBotIds[j]) {
+        return false;
+      }
     }
   }
   return true;
@@ -345,7 +352,45 @@ struct Index {
     // A tapped notification while the app is up lands here; a cold-start tap is read after connect.
     this.tapHandler = (): void => { this.openPendingTap(); };
     ctx.eventHub.on('orca.notificationTap', this.tapHandler);
+    this.installHomeReturnRefresh();
     this.restore();
+  }
+
+  /**
+   * Returning to the home tabs — header back arrow, system back gesture, or a pop from any
+   * destination — must land on fresh counts instead of waiting for the 4s poll.
+   */
+  private installHomeReturnRefresh(): void {
+    this.paths.setInterception({
+      didShow: (from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar,
+        operation: NavigationOperation, isAnimated: boolean): void => {
+        if (typeof to === 'string' && to === 'navBar') {
+          this.onHomeRouteShown();
+        }
+      }
+    });
+  }
+
+  private onHomeRouteShown(): void {
+    if (this.demoMode) {
+      return;
+    }
+    this.refreshHomeAfterReturn();
+  }
+
+  /**
+   * Tries once as the destination closes, then once after the pop settles. The quiet-refresh
+   * throttle skips the retry when the first attempt already fired.
+   */
+  private refreshHomeAfterReturn(): void {
+    this.lastAutoRefreshAt = 0;
+    this.refreshHome(true);
+    setTimeout((): void => {
+      if (Date.now() - this.lastAutoRefreshAt >= 1500) {
+        this.lastAutoRefreshAt = 0;
+        this.refreshHome(true);
+      }
+    }, 180);
   }
 
   /** System back: dismiss an automation editor/detail before leaving the app or tab. */
@@ -1488,11 +1533,10 @@ struct Index {
     this.doRefresh(quiet);
   }
 
-  /** Every destination's back arrow lands here: pop, and refresh the home lists if it is exposed. */
+  /** Every destination's back arrow lands here: pop, and refresh once the home tabs are exposed. */
   private popHome(): void {
     this.paths.pop();
-    this.lastAutoRefreshAt = 0;
-    this.refreshHome(true);
+    this.refreshHomeAfterReturn();
   }
 
   private async openWorkspace(row: WorkspaceRow): Promise<void> {
@@ -3072,6 +3116,7 @@ struct Index {
         hilog.info(DOMAIN, TAG, 'timing tab_settle index=%{public}d since_click_ms=%{public}d',
           index, this.tabClickAt > 0 ? Date.now() - this.tabClickAt : 0);
         this.tabClickAt = 0;
+        this.lastAutoRefreshAt = 0;
         this.refreshHome(true);
       }
     })

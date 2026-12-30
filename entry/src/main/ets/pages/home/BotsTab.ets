@@ -85,6 +85,9 @@ function sortGroups(list: BotGroupRow[]): BotGroupRow[] {
 }
 
 function groupSubtitle(group: BotGroupRow): string {
+  if (group.needsYou > 0) {
+    return group.needsYou + ' 个需要你';
+  }
   if (group.latestText.length > 0) {
     return (group.latestAuthor.length > 0 ? group.latestAuthor + '：' : '') + group.latestText;
   }
@@ -256,14 +259,15 @@ export struct BotsTab {
       .backgroundColor($r('app.color.subtle'))
       .alignContent(Alignment.Center)
       Column({ space: 2 }) {
-        Row({ space: 8 }) {
+        Row({ space: 6 }) {
           Text(group.name.length > 0 ? group.name : '未命名群聊')
             .fontSize(15)
-            .fontWeight(FontWeight.Medium)
+            .fontWeight(group.needsYou > 0 ? FontWeight.Bold : FontWeight.Medium)
             .fontColor($r('app.color.ink'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          CountBadge({ count: group.needsYou, fresh: group.needsYouNew })
           Text(relativeTime(group.latestAt))
             .fontSize(12)
             .fontColor($r('app.color.faint'))
@@ -274,7 +278,7 @@ export struct BotsTab {
           Text(groupSubtitle(group))
             .fontSize(13)
             .lineHeight(18)
-            .fontColor($r('app.color.muted'))
+            .fontColor(group.needsYou > 0 ? $r('app.color.notice_warning') : $r('app.color.muted'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -321,7 +325,8 @@ export struct BotsTab {
         this.groupRow(group)
       }, (group: BotGroupRow): string => 'group|' + label + '|' + group.id + '|' + group.name
         + '|' + group.latestAuthor + '|' + group.latestText + '|' + group.latestAt
-        + '|' + group.sidebarOrder + '|' + group.memberBotIds.length + '|' + group.remoteMemberCount)
+        + '|' + group.sidebarOrder + '|' + group.memberBotIds.length + '|' + group.remoteMemberCount
+        + '|' + group.needsYou + '|' + group.needsYouNew)
     }
     .width('100%')
     .backgroundColor($r('app.color.raised'))
@@ -399,27 +404,32 @@ export struct BotsTab {
         if (this.bots.length === 0 && this.groups.length === 0) {
           this.emptyState()
         } else {
-          Scroll() {
-            Column({ space: 0 }) {
-              ForEach(hostLabels(this.bots, this.groups), (label: string): void => {
-                if (hostLabels(this.bots, this.groups).length > 1) {
-                  this.hostHeading(label, botsOf(this.bots, label), groupsOf(this.groups, label))
-                }
-                this.botsCard(label, botsOf(this.bots, label), groupsOf(this.groups, label))
-                Blank().height(12)
-              }, (label: string): string => 'host|' + label + '|' + this.bots.length + '|' + this.groups.length)
+          Refresh({ refreshing: this.refreshing }) {
+            Scroll() {
+              Column({ space: 0 }) {
+                ForEach(hostLabels(this.bots, this.groups), (label: string): void => {
+                  if (hostLabels(this.bots, this.groups).length > 1) {
+                    this.hostHeading(label, botsOf(this.bots, label), groupsOf(this.groups, label))
+                  }
+                  this.botsCard(label, botsOf(this.bots, label), groupsOf(this.groups, label))
+                  Blank().height(12)
+                }, (label: string): string => 'host|' + label + '|' + this.bots.length + '|' + this.groups.length)
+              }
+              .width('100%')
+              .padding({ top: hostLabels(this.bots, this.groups).length > 1 ? 0 : 8, bottom: 200 })
             }
             .width('100%')
-            .padding({ top: hostLabels(this.bots, this.groups).length > 1 ? 0 : 8, bottom: 200 })
+            .height('100%')
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .onScroll((offset: number): void => { this.onScrollY(offset); })
+            .opacity(this.appear ? 1 : 0)
+            .translate({ y: this.appear ? 0 : 12 })
+            .animation({ duration: 260, curve: SPRING_SOFT })
           }
+          .onRefreshing((): void => { this.onRefresh(); })
           .width('100%')
           .layoutWeight(1)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-          .onScroll((offset: number): void => { this.onScrollY(offset); })
-          .opacity(this.appear ? 1 : 0)
-          .translate({ y: this.appear ? 0 : 12 })
-          .animation({ duration: 260, curve: SPRING_SOFT })
         }
       }
       .width('100%')

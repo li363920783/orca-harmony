@@ -1964,8 +1964,36 @@ export class ConnectionService {
     for (let i = 0; i < snapshot.bots.length; i++) {
       snapshot.bots[i].status = foldBotStatus(rows, snapshot.bots[i].name);
     }
+    this.attachGroupNeedsYou(snapshot.bots, snapshot.groups);
     // Recent activity and preview come from the bot's home workspace, when the ps list carries it.
     return snapshot;
+  }
+
+  /**
+   * Rooms report no ask count of their own; fold the member bots' `bots.list` asks onto the
+   * room so the home row shows a badge and drops it as soon as the next refresh clears the bot.
+   */
+  private attachGroupNeedsYou(bots: BotRow[], groups: BotGroupRow[]): void {
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
+      let count = 0;
+      let fresh = false;
+      for (let i = 0; i < bots.length; i++) {
+        const bot = bots[i];
+        if (bot.hostId !== group.hostId || bot.needsYou <= 0) {
+          continue;
+        }
+        if (group.memberBotIds.indexOf(bot.id) < 0) {
+          continue;
+        }
+        count += bot.needsYou;
+        if (bot.needsYouNew) {
+          fresh = true;
+        }
+      }
+      group.needsYou = count;
+      group.needsYouNew = count > 0 && fresh;
+    }
   }
 
   /** `bots.groups.list` for one host; a failure only loses the room rows, never the bot list. */
@@ -2100,10 +2128,11 @@ export class ConnectionService {
     const results = await Promise.all(jobs);
     for (let i = 0; i < results.length; i++) {
       out.bots = out.bots.concat(results[i].bots);
+      out.groups = out.groups.concat(results[i].groups);
       out.rows = out.rows.concat(results[i].rows);
     }
-    hilog.info(DOMAIN, TAG, 'relay servers merged: %{public}d bots, %{public}d rows',
-      out.bots.length, out.rows.length);
+    hilog.info(DOMAIN, TAG, 'relay servers merged: %{public}d bots, %{public}d groups, %{public}d rows',
+      out.bots.length, out.groups.length, out.rows.length);
     return out;
   }
 
@@ -2191,6 +2220,7 @@ export class ConnectionService {
     for (let i = 0; i < out.bots.length; i++) {
       out.bots[i].status = foldBotStatus(out.rows, out.bots[i].name);
     }
+    this.attachGroupNeedsYou(out.bots, out.groups);
     return out;
   }
 
