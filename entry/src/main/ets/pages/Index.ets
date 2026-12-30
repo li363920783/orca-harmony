@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanPairingLink } from '../orca/platform/scanPairing';
 import { parsePairingInput } from '../orca/protocol/pairing';
 import { HdsNavigation, hdsMaterial, HdsTabs, HdsTabsController, SystemMaterialParams } from '@kit.UIDesignKit';
-import { AgentSession, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
+import { AgentSession, BotGroupRow, BotRow, BotsSnapshot, ConnectResult, ConnectionService, LinkStatus, RepoInfo, TerminalInfo, WorkspaceRow } from '../orca/app/ConnectionService';
 import { SessionRef, SessionTab, projectLabel } from '../orca/app/WorkspaceModels';
 import { openBotChat } from '../orca/app/botApi';
 import { startNotifications, stopNotifications, takeNotificationTap, NotificationTap } from '../orca/app/notificationApi';
@@ -169,6 +169,24 @@ function sameBotRows(a: BotRow[], b: BotRow[]): boolean {
   return true;
 }
 
+function sameBotGroups(a: BotGroupRow[], b: BotGroupRow[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.id !== y.id || x.hostId !== y.hostId || x.hostLabel !== y.hostLabel
+      || x.name !== y.name || x.revision !== y.revision || x.sidebarOrder !== y.sidebarOrder
+      || x.latestAuthor !== y.latestAuthor || x.latestText !== y.latestText
+      || x.latestAt !== y.latestAt || x.memberBotIds.length !== y.memberBotIds.length
+      || x.remoteMemberCount !== y.remoteMemberCount) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Immersive material for the floating bar, same pair the system glass uses. */
 const GLASS_MATERIAL: SystemMaterialParams = {
   materialType: hdsMaterial.MaterialType.IMMERSIVE,
@@ -213,6 +231,8 @@ struct Index {
   @Local endpoint: string = '';
   @Local rows: WorkspaceRow[] = [];
   @Local bots: BotRow[] = [];
+  /** Shared bot rooms across every connected computer; tap opens one on its host. */
+  @Local groups: BotGroupRow[] = [];
   /** Automation rows on the paired desktop, for the settings entry's visibility. */
   @Local automationCount: number = 0;
   @Local repos: RepoInfo[] = [];
@@ -445,6 +465,7 @@ struct Index {
     this.rows = snapshot.rows;
     this.repos = snapshot.repos;
     this.bots = this.mergeBotFacts(snapshot.bots);
+    this.groups = snapshot.bots.groups !== undefined ? snapshot.bots.groups : [];
   }
 
   private saveHomeCache(): void {
@@ -453,6 +474,7 @@ struct Index {
     }
     const bots = new BotsSnapshot();
     bots.bots = this.bots.slice();
+    bots.groups = this.groups.slice();
     writeHomeSnapshot(this.context, this.savedLinks, this.service.installationFingerprint(),
       this.runtimeId, this.endpoint, this.rows.slice(), this.repos.slice(), bots)
       .then((): void => {}, (): void => {});
@@ -485,6 +507,7 @@ struct Index {
     this.rows = buildDemoRows(now);
     this.repos = buildDemoRepos();
     this.bots = buildDemoBots(now);
+    this.groups = [];
     this.homeItems = rankHomeItems(buildDemoItems(now), now, HOME_ITEMS_LIMIT);
     this.homeItemsTotal = this.homeItems.length;
     this.homeItemsLoading = false;
@@ -521,6 +544,7 @@ struct Index {
     }
     this.rows = [];
     this.bots = [];
+    this.groups = [];
     this.repos = [];
     this.homeItems = [];
     this.homeItemsTotal = 0;
@@ -781,6 +805,7 @@ struct Index {
     this.rows = result.rows;
     this.repos = result.repos;
     this.bots = this.mergeBotFacts(result.bots);
+    this.groups = result.bots.groups !== undefined ? result.bots.groups : [];
     this.errorText = '';
   }
 
@@ -1091,6 +1116,7 @@ struct Index {
       this.linkStates = [];
       this.rows = [];
       this.bots = [];
+      this.groups = [];
       this.repos = [];
       this.runtimeId = '';
       this.endpoint = '';
@@ -1161,7 +1187,12 @@ struct Index {
       if (botsChanged) {
         this.bots = nextBots;
       }
-      if (rowsChanged || botsChanged) {
+      const nextGroups = snapshot.bots.groups !== undefined ? snapshot.bots.groups : [];
+      const groupsChanged = !sameBotGroups(this.groups, nextGroups);
+      if (groupsChanged) {
+        this.groups = nextGroups;
+      }
+      if (rowsChanged || botsChanged || groupsChanged) {
         this.saveHomeCache();
       }
       // Todos ride their own cheap call; they must not wait on the full workspace refresh.
@@ -1899,6 +1930,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.groups = snapshot.bots.groups !== undefined ? snapshot.bots.groups : [];
       this.freshAt = Date.now();
       this.cachedAt = 0;
       this.refreshError = '';
@@ -1934,6 +1966,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.groups = snapshot.bots.groups !== undefined ? snapshot.bots.groups : [];
       this.freshAt = Date.now();
       this.cachedAt = 0;
       this.refreshError = '';
@@ -1977,6 +2010,7 @@ struct Index {
       const snapshot = await this.service.refreshAll();
       this.rows = snapshot.rows;
       this.bots = this.mergeBotFacts(snapshot.bots);
+      this.groups = snapshot.bots.groups !== undefined ? snapshot.bots.groups : [];
       this.freshAt = Date.now();
       this.cachedAt = 0;
       this.refreshError = '';
@@ -2009,6 +2043,7 @@ struct Index {
     }
     this.rows = [];
     this.bots = [];
+    this.groups = [];
     this.repos = [];
     this.runtimeId = '';
     this.endpoint = '';
@@ -2924,6 +2959,7 @@ struct Index {
         BotsTab({
           topInset: this.tabTopInset(),
           bots: this.bots,
+          groups: this.groups,
           service: this.service,
           demoMode: this.demoMode,
           refreshing: this.refreshing,
@@ -2940,6 +2976,9 @@ struct Index {
             this.openNewBot();
           },
           onOpenBot: (bot: BotRow): void => { this.openBot(bot); },
+          onOpenGroup: (group: BotGroupRow): void => {
+            this.openBotRoom(group.id, group.name, group.hostId);
+          },
           onScrollY: (offset: number): void => { this.drift = offset; }
         })
       }

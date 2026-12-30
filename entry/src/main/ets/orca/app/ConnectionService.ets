@@ -19,7 +19,7 @@ import {
   TERMINAL_OP_SNAPSHOT_START
 } from '../protocol/terminalStream';
 import { WsAdapter } from '../platform/WsAdapter';
-import { AgentSession, BotsSnapshot, BotRow, BotRosterEntry, foldBotStatus, LinkedPRInfo, SessionTab, WorkspaceRow } from './WorkspaceModels';
+import { AgentSession, BotGroupRow, BotsSnapshot, BotRow, BotRosterEntry, foldBotStatus, LinkedPRInfo, SessionTab, WorkspaceRow } from './WorkspaceModels';
 import { runSelfTests } from '../core/selftest';
 
 const DOMAIN: number = 0x0000;
@@ -212,6 +212,37 @@ interface BotsListResult {
   needsYouOthersLast?: Record<string, number>;
 }
 
+interface GroupRemoteMemberSource {
+  botId?: string | null;
+}
+
+interface GroupMemberSource {
+  botId?: string | null;
+}
+
+interface GroupLatestSource {
+  authorName?: string | null;
+  text?: string | null;
+  at?: number | null;
+}
+
+interface GroupSource {
+  id?: string | null;
+  name?: string | null;
+  revision?: number | null;
+  createdAt?: number | null;
+  folder?: string | null;
+  folderWorkspaceId?: string | null;
+  members?: GroupMemberSource[] | null;
+  remoteMembers?: GroupRemoteMemberSource[] | null;
+  sidebarOrder?: number | null;
+  latest?: GroupLatestSource | null;
+}
+
+interface GroupListResult {
+  groups?: GroupSource[] | null;
+}
+
 interface BotRosterSource {
   id?: string;
   name?: string;
@@ -383,7 +414,7 @@ class WorktreeSetParams {
 }
 
 // Row models live in WorkspaceModels.ets; re-exported so existing pages keep importing them here.
-export { AgentSession, WorkspaceRow, BotRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo, SessionTab };
+export { AgentSession, WorkspaceRow, BotRow, BotGroupRow, BotRosterEntry, BotsSnapshot, LinkedPRInfo, SessionTab };
 
 export class TerminalInfo {
   handle: string = '';
@@ -479,6 +510,7 @@ interface RelayDial {
 /** What one relayed server contributed: its bots plus the rows its status was folded from. */
 export class ServerSnapshot {
   bots: BotRow[] = [];
+  groups: BotGroupRow[] = [];
   rows: WorkspaceRow[] = [];
 }
 
@@ -908,6 +940,7 @@ export class ConnectionService {
     for (let i = 0; i < hostResults.length; i++) {
       out.rows = out.rows.concat(hostResults[i].rows);
       out.bots.bots = out.bots.bots.concat(hostResults[i].bots.bots);
+      out.bots.groups = out.bots.groups.concat(hostResults[i].bots.groups);
       out.bots.botsEnabled = out.bots.botsEnabled || hostResults[i].bots.botsEnabled;
     }
     out.repos = await reposJob;
@@ -919,6 +952,7 @@ export class ConnectionService {
       partial.repos = out.repos.slice();
       const partialBots = new BotsSnapshot();
       partialBots.bots = out.bots.bots.slice();
+      partialBots.groups = out.bots.groups.slice();
       partialBots.botsEnabled = out.bots.botsEnabled;
       partial.bots = partialBots;
       onPhase(partial);
@@ -927,6 +961,7 @@ export class ConnectionService {
     const server = await serverJob;
     if (server !== undefined) {
       out.bots.bots = out.bots.bots.concat(server.bots);
+      out.bots.groups = out.bots.groups.concat(server.groups);
       out.rows = out.rows.concat(server.rows);
     }
     hilog.info(DOMAIN, TAG, 'worktree.ps ok, %{public}d workspaces across %{public}d computers',
@@ -1079,13 +1114,15 @@ export class ConnectionService {
       }
       out.rows = out.rows.concat(host.rows);
       out.bots.bots = out.bots.bots.concat(host.bots.bots);
+      out.bots.groups = out.bots.groups.concat(host.bots.groups);
       out.bots.botsEnabled = out.bots.botsEnabled || host.bots.botsEnabled;
     }
     const server = await serverJob;
     out.bots.bots = out.bots.bots.concat(server.bots);
+    out.bots.groups = out.bots.groups.concat(server.groups);
     out.rows = out.rows.concat(server.rows);
-    hilog.info(DOMAIN, TAG, 'refreshAll ok, %{public}d workspaces, %{public}d bots',
-      out.rows.length, out.bots.bots.length);
+    hilog.info(DOMAIN, TAG, 'refreshAll ok, %{public}d workspaces, %{public}d bots, %{public}d groups',
+      out.rows.length, out.bots.bots.length, out.bots.groups.length);
     hilog.info(DOMAIN, TAG, 'timing refreshAll total_ms=%{public}d rows=%{public}d bots=%{public}d',
       Date.now() - startedAt, out.rows.length, out.bots.bots.length);
     return out;
@@ -1862,6 +1899,8 @@ export class ConnectionService {
     const snapshot = new BotsSnapshot();
     // Roster is independent of the list; fetch it alongside so the two round trips overlap.
     const rosterJob = this.fetchRoster(client, hostKey);
+    // Rooms are a newer RPC: an older host failing it keeps its bots and simply shows no rooms.
+    const groupsJob = this.fetchGroups(client, hostKey, hostLabel, hostArg);
     try {
       const reply = await client.call<BotsListResult>('bots.list', undefined, hostArg);
       snapshot.botsEnabled = reply.result.botsEnabled === true;
@@ -1902,8 +1941,10 @@ export class ConnectionService {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown';
       hilog.warn(DOMAIN, TAG, 'bots.list host=%{public}s failed: %{public}s', hostLabel, message);
+      snapshot.groups = await groupsJob;
       return snapshot;
     }
+    snapshot.groups = await groupsJob;
     const roster = await rosterJob;
     if (roster !== undefined) {
       const entries = roster.result.bots !== undefined ? roster.result.bots : [];
@@ -1925,6 +1966,61 @@ export class ConnectionService {
     }
     // Recent activity and preview come from the bot's home workspace, when the ps list carries it.
     return snapshot;
+  }
+
+  /** `bots.groups.list` for one host; a failure only loses the room rows, never the bot list. */
+  private async fetchGroups(client: OrcaRpcClient, hostId: string, hostLabel: string,
+    executionHost: string | undefined): Promise<BotGroupRow[]> {
+    const out: BotGroupRow[] = [];
+    try {
+      const reply = await client.call<GroupListResult>('bots.groups.list', undefined, executionHost);
+      const list = reply.result.groups !== undefined && reply.result.groups !== null ? reply.result.groups : [];
+      for (let i = 0; i < list.length; i++) {
+        const src = list[i];
+        const group = new BotGroupRow();
+        group.id = textOf(src.id);
+        if (group.id.length === 0) {
+          continue;
+        }
+        group.hostId = hostId;
+        group.hostLabel = hostLabel;
+        group.name = textOf(src.name);
+        group.revision = typeof src.revision === 'number' && isFinite(src.revision) ? src.revision : 0;
+        group.createdAt = typeof src.createdAt === 'number' && isFinite(src.createdAt) ? src.createdAt : 0;
+        group.folder = textOf(src.folder);
+        group.folderWorkspaceId = textOf(src.folderWorkspaceId);
+        const members = src.members !== undefined && src.members !== null ? src.members : [];
+        for (let j = 0; j < members.length; j++) {
+          const botId = textOf(members[j].botId);
+          if (botId.length > 0) {
+            group.memberBotIds.push(botId);
+          }
+        }
+        const remote = src.remoteMembers !== undefined && src.remoteMembers !== null ? src.remoteMembers : [];
+        group.remoteMemberCount = remote.length;
+        group.sidebarOrder = typeof src.sidebarOrder === 'number' && isFinite(src.sidebarOrder)
+          ? src.sidebarOrder : -1;
+        const latest = src.latest;
+        if (latest !== undefined && latest !== null) {
+          group.latestAuthor = textOf(latest.authorName);
+          group.latestText = textOf(latest.text);
+          group.latestAt = typeof latest.at === 'number' && isFinite(latest.at) ? latest.at : 0;
+        }
+        out.push(group);
+      }
+      out.sort((a: BotGroupRow, b: BotGroupRow): number => {
+        if (a.sidebarOrder !== b.sidebarOrder) {
+          return a.sidebarOrder - b.sidebarOrder;
+        }
+        return b.latestAt - a.latestAt;
+      });
+      hilog.info(DOMAIN, TAG, 'bots.groups.list ok host=%{public}s, %{public}d groups',
+        hostLabel, out.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'bots.groups.list host=%{public}s failed: %{public}s', hostLabel,
+        err instanceof Error ? err.message : 'unknown');
+    }
+    return out;
   }
 
   /** Roster entries for one host; a failure only loses specialties and leaves the list intact. */
@@ -2037,13 +2133,15 @@ export class ConnectionService {
       hilog.info(DOMAIN, TAG, 'no bots.mobile.v1 host=%{public}s', label);
       return out;
     }
-    // Rows, bots and roster are independent reads: overlap them so one slow RPC does not chain.
+    // Rows, bots, roster and rooms are independent reads: overlap them so one slow RPC does not chain.
     const rowsJob = this.fetchServerRows(client, hostId, label, out);
     const listJob = this.fetchServerBots(client, hostId, label);
     const rosterJob = this.fetchServerRoster(client, hostId, label);
+    const groupsJob = this.fetchGroups(client, hostId, label, hostId);
     const listed = await listJob;
     if (listed === undefined) {
       await rowsJob;
+      out.groups = await groupsJob;
       return out;
     }
     const sources = listed.result.bots !== undefined ? listed.result.bots : [];
@@ -2074,6 +2172,7 @@ export class ConnectionService {
       out.bots.push(bot);
     }
     await rowsJob;
+    out.groups = await groupsJob;
     const roster = await rosterJob;
     if (roster !== undefined) {
       const entries = roster.result.bots !== undefined ? roster.result.bots : [];

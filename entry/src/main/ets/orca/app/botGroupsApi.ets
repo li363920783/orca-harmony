@@ -51,6 +51,14 @@ export class BotGroupMemberInfo {
   sessionId: string = '';
 }
 
+/** A bot on another computer that answers the room over mail. */
+export class BotGroupRemoteMemberInfo {
+  botId: string = '';
+  name: string = '';
+  computer: string = '';
+  agent: string = '';
+}
+
 export class BotGroupThreadInfo {
   id: string = '';
   createdAt: number = 0;
@@ -61,11 +69,15 @@ export class BotGroupThreadInfo {
 export class BotGroupInfo {
   id: string = '';
   name: string = '';
+  /** The computer this room lives on; set by the caller that listed it. */
+  hostId: string = '';
+  hostLabel: string = '';
   revision: number = 0;
   createdAt: number = 0;
   folder: string = '';
   folderWorkspaceId: string = '';
   members: BotGroupMemberInfo[] = [];
+  remoteMembers: BotGroupRemoteMemberInfo[] = [];
   threads: BotGroupThreadInfo[] = [];
   /** bot | all | mentions, plus the bot it names. */
   replyKind: string = 'all';
@@ -88,6 +100,19 @@ export class BotGroupTurnInfo {
   running: boolean = true;
 }
 
+export class BotGroupRemoteAskInfo {
+  requestId: string = '';
+  botId: string = '';
+  name: string = '';
+  computer: string = '';
+  /** sending | sent | failed | unknown */
+  state: string = '';
+  replyKind: string = '';
+  replyText: string = '';
+  truncated: boolean = false;
+  error: string = '';
+}
+
 export class BotGroupMessageInfo {
   id: string = '';
   sequence: number = 0;
@@ -98,6 +123,7 @@ export class BotGroupMessageInfo {
   text: string = '';
   createdAt: number = 0;
   turns: BotGroupTurnInfo[] = [];
+  remoteAsks: BotGroupRemoteAskInfo[] = [];
 }
 
 export class BotGroupReading {
@@ -116,6 +142,13 @@ export class BotGroupStopResult {
 interface MemberSource {
   botId?: string | null;
   sessionId?: string | null;
+}
+
+interface RemoteMemberSource {
+  botId?: string | null;
+  name?: string | null;
+  computer?: string | null;
+  agent?: string | null;
 }
 
 interface ThreadSource {
@@ -144,6 +177,7 @@ interface GroupSource {
   folder?: string | null;
   folderWorkspaceId?: string | null;
   members?: MemberSource[] | null;
+  remoteMembers?: RemoteMemberSource[] | null;
   threads?: ThreadSource[] | null;
   replyMode?: ReplyModeSource | null;
   sidebarOrder?: number | null;
@@ -156,6 +190,22 @@ interface TurnSource {
   botName?: string | null;
   reply?: string | null;
   error?: string | null;
+}
+
+interface RemoteReplySource {
+  kind?: string | null;
+  text?: string | null;
+  truncated?: boolean | null;
+}
+
+interface RemoteAskSource {
+  requestId?: string | null;
+  botId?: string | null;
+  name?: string | null;
+  computer?: string | null;
+  state?: string | null;
+  error?: string | null;
+  reply?: RemoteReplySource | null;
 }
 
 interface AuthorSource {
@@ -171,6 +221,7 @@ interface MessageSource {
   text?: string | null;
   createdAt?: number | null;
   turns?: TurnSource[] | null;
+  remoteAsks?: RemoteAskSource[] | null;
 }
 
 interface GroupListSource {
@@ -276,6 +327,20 @@ function parseMembers(listed: MemberSource[] | null | undefined): BotGroupMember
   return out;
 }
 
+function parseRemoteMembers(listed: RemoteMemberSource[] | null | undefined): BotGroupRemoteMemberInfo[] {
+  const out: BotGroupRemoteMemberInfo[] = [];
+  const rows = listed !== undefined && listed !== null ? listed : [];
+  for (let i = 0; i < rows.length; i++) {
+    const member = new BotGroupRemoteMemberInfo();
+    member.botId = textOf(rows[i].botId);
+    member.name = textOf(rows[i].name);
+    member.computer = textOf(rows[i].computer);
+    member.agent = textOf(rows[i].agent);
+    out.push(member);
+  }
+  return out;
+}
+
 export function parseBotGroup(source: GroupSource): BotGroupInfo {
   const group = new BotGroupInfo();
   group.id = textOf(source.id);
@@ -285,6 +350,7 @@ export function parseBotGroup(source: GroupSource): BotGroupInfo {
   group.folder = textOf(source.folder);
   group.folderWorkspaceId = textOf(source.folderWorkspaceId);
   group.members = parseMembers(source.members);
+  group.remoteMembers = parseRemoteMembers(source.remoteMembers);
   const threads = source.threads !== undefined && source.threads !== null ? source.threads : [];
   for (let i = 0; i < threads.length; i++) {
     const row = threads[i];
@@ -339,6 +405,23 @@ function parseMessage(source: MessageSource): BotGroupMessageInfo {
   for (let i = 0; i < turns.length; i++) {
     message.turns.push(parseTurn(turns[i]));
   }
+  const asks = source.remoteAsks !== undefined && source.remoteAsks !== null ? source.remoteAsks : [];
+  for (let i = 0; i < asks.length; i++) {
+    const ask = new BotGroupRemoteAskInfo();
+    ask.requestId = textOf(asks[i].requestId);
+    ask.botId = textOf(asks[i].botId);
+    ask.name = textOf(asks[i].name);
+    ask.computer = textOf(asks[i].computer);
+    ask.state = textOf(asks[i].state);
+    ask.error = textOf(asks[i].error);
+    const reply = asks[i].reply;
+    if (reply !== undefined && reply !== null) {
+      ask.replyKind = textOf(reply.kind);
+      ask.replyText = textOf(reply.text);
+      ask.truncated = reply.truncated === true;
+    }
+    message.remoteAsks.push(ask);
+  }
   return message;
 }
 
@@ -351,7 +434,9 @@ export async function listBotGroups(service: ConnectionService,
   const listed = reply.groups !== undefined && reply.groups !== null ? reply.groups : [];
   const out: BotGroupInfo[] = [];
   for (let i = 0; i < listed.length; i++) {
-    out.push(parseBotGroup(listed[i]));
+    const group = parseBotGroup(listed[i]);
+    group.hostId = hostId;
+    out.push(group);
   }
   out.sort((a: BotGroupInfo, b: BotGroupInfo): number => {
     if (a.sidebarOrder !== b.sidebarOrder) {

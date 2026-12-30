@@ -130,9 +130,30 @@ export class BotRow {
   pngLoaded: boolean = false;
 }
 
-/** The `bots.list` answer as the phone keeps it. */
+/** One shared room as the home list keeps it; the room page re-reads the full group. */
+export class BotGroupRow {
+  id: string = '';
+  /** The computer this room lives on: empty is the paired desktop, `runtime:` is a relayed server. */
+  hostId: string = '';
+  hostLabel: string = '';
+  name: string = '';
+  revision: number = 0;
+  createdAt: number = 0;
+  folder: string = '';
+  folderWorkspaceId: string = '';
+  memberBotIds: string[] = [];
+  remoteMemberCount: number = 0;
+  /** -1 when the host never placed this room; the host reads a missing order as -Infinity. */
+  sidebarOrder: number = -1;
+  latestAuthor: string = '';
+  latestText: string = '';
+  latestAt: number = 0;
+}
+
+/** The `bots.list` + `bots.groups.list` answer as the phone keeps it. */
 export class BotsSnapshot {
   bots: BotRow[] = [];
+  groups: BotGroupRow[] = [];
   botsEnabled: boolean = false;
   hideBotCreatedWorkspaces: boolean = false;
 }

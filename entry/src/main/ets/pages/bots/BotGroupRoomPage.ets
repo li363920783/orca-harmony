@@ -1,14 +1,14 @@
 /**
  * One bot room: its transcript, the owner's composer, stop, and thread switching.
- * `bots.groups.read` returns turns without the saved reply text, so a finished turn shows
- * its name and state only; the reply text itself is not part of this page's contract.
+ * Local members' turns carry the saved reply text, and remote members' asks carry the answer
+ * that came back over mail; both render inline under the owner's message.
  */
 import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { ConnectionService } from '../../orca/app/ConnectionService';
 import {
-  BotGroupInfo, BotGroupMessageInfo, BotGroupReading, BotGroupStopResult, BotGroupThreadInfo,
-  BotGroupTurnInfo, newGroupMessageId, newGroupThread, readBotGroup, renameGroupThread,
-  sendToBotGroup, stopBotGroup
+  BotGroupInfo, BotGroupMessageInfo, BotGroupReading, BotGroupRemoteAskInfo, BotGroupStopResult,
+  BotGroupThreadInfo, BotGroupTurnInfo, newGroupMessageId, newGroupThread, readBotGroup,
+  renameGroupThread, sendToBotGroup, stopBotGroup
 } from '../../orca/app/botGroupsApi';
 import { hostErrorText } from '../../orca/app/hostErrors';
 import { relativeTime } from '../../orca/app/WorkspaceModels';
@@ -278,6 +278,89 @@ export struct BotGroupRoomPage {
     .backgroundColor($r('app.color.subtle'))
   }
 
+  /** One local member's turn: its state line plus the reply text the host stored on the turn. */
+  @Builder
+  turnBlock(turn: BotGroupTurnInfo) {
+    Column({ space: 6 }) {
+      this.turnChip(turn)
+      if (turn.reply.length > 0) {
+        Text(turn.reply)
+          .fontSize(14)
+          .lineHeight(20)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+      }
+      if (turn.error.length > 0) {
+        Text(turn.error)
+          .fontSize(12)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor($r('app.color.subtle'))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** One bot on another computer: its remote ask and the answer that came back over mail. */
+  @Builder
+  remoteAskBlock(ask: BotGroupRemoteAskInfo) {
+    Column({ space: 6 }) {
+      Row({ space: 6 }) {
+        Text(ask.name.length > 0 ? ask.name : ask.botId)
+          .fontSize(11)
+          .fontColor($r('app.color.muted'))
+        if (ask.computer.length > 0) {
+          Text(ask.computer)
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        if (ask.state === 'failed' || ask.error.length > 0) {
+          Text('失败')
+            .fontSize(11)
+            .fontColor($r('app.color.error_text'))
+        } else if (ask.replyKind === 'answer') {
+          Text('已回复')
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+        } else if (ask.state === 'sent') {
+          Text('已送达')
+            .fontSize(11)
+            .fontColor($r('app.color.faint'))
+        } else {
+          Text('正在等待回复…')
+            .fontSize(11)
+            .fontColor($r('app.color.primary_action'))
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      if (ask.replyKind === 'answer' && ask.replyText.length > 0) {
+        Text(ask.replyText)
+          .fontSize(14)
+          .lineHeight(20)
+          .fontColor($r('app.color.ink'))
+          .width('100%')
+      }
+      if (ask.error.length > 0) {
+        Text(ask.error)
+          .fontSize(12)
+          .fontColor($r('app.color.error_text'))
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor($r('app.color.subtle'))
+    .alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   messageCard(message: BotGroupMessageInfo) {
     Column({ space: 8 }) {
@@ -299,13 +382,21 @@ export struct BotGroupRoomPage {
         .width('100%')
 
       if (message.turns.length > 0) {
-        Flex({ wrap: FlexWrap.Wrap }) {
+        Column({ space: 6 }) {
           ForEach(message.turns, (turn: BotGroupTurnInfo): void => {
-            Row() {
-              this.turnChip(turn)
-            }
-            .margin({ right: 6, bottom: 6 })
-          }, (turn: BotGroupTurnInfo): string => 't|' + message.id + '|' + turn.operationId)
+            this.turnBlock(turn)
+          }, (turn: BotGroupTurnInfo): string => 't|' + message.id + '|' + turn.operationId
+            + '|' + turn.running + '|' + turn.hasReply + '|' + turn.reply.length + '|' + turn.error)
+        }
+        .width('100%')
+      }
+
+      if (message.remoteAsks.length > 0) {
+        Column({ space: 6 }) {
+          ForEach(message.remoteAsks, (ask: BotGroupRemoteAskInfo): void => {
+            this.remoteAskBlock(ask)
+          }, (ask: BotGroupRemoteAskInfo): string => 'r|' + message.id + '|' + ask.requestId
+            + '|' + ask.state + '|' + ask.replyKind + '|' + ask.replyText.length + '|' + ask.error)
         }
         .width('100%')
       }
