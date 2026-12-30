@@ -390,11 +390,13 @@ export class OrcaRpcClient {
   }
 
   /** Any frame from the host proves it is alive; the next probe waits for a fresh idle. */
-  private noteInbound(): void {
+  private noteInbound(probeReply: boolean = false): void {
     if (this.state !== 'ready') {
       return
     }
     this.missedProbes = 0
+    const decisive = this.probingDecisively
+    const callback = decisive ? this.decisiveProbeCallback : undefined
     if (this.probeTimer !== -1) {
       clearTimeout(this.probeTimer)
       this.probeTimer = -1
@@ -402,6 +404,12 @@ export class OrcaRpcClient {
     this.probeId = ''
     this.probingDecisively = false
     this.armIdle()
+    // The foreground probe's own reply runs the callback in handleSealedResponse; any other
+    // inbound frame also proves the link live, so fire the callback here rather than losing it.
+    if (decisive && !probeReply && callback !== undefined) {
+      this.decisiveProbeCallback = undefined
+      callback()
+    }
   }
 
   private sendProbe(decisive: boolean): void {
@@ -602,11 +610,12 @@ export class OrcaRpcClient {
         preEnvelope = null
       }
     }
-    const wasDecisiveProbe = preEnvelope !== null && this.probingDecisively
+    const isProbeReply = preEnvelope !== null && this.probeId.length > 0
       && preEnvelope.id === this.probeId
+    const wasDecisiveProbe = isProbeReply && this.probingDecisively
     const probeOk = wasDecisiveProbe && preEnvelope !== null && preEnvelope.ok
     const callback = this.decisiveProbeCallback
-    this.noteInbound()
+    this.noteInbound(isProbeReply)
     const plaintext = plaintextPre
     if (plaintext === null) {
       this.log('warn', 'dropped a frame that failed to open (rx#' + this.session.receivedCount +
@@ -624,9 +633,11 @@ export class OrcaRpcClient {
         return
       }
     }
-    if (probeOk && callback !== undefined) {
+    if (wasDecisiveProbe) {
       this.decisiveProbeCallback = undefined
-      callback()
+      if (probeOk && callback !== undefined) {
+        callback()
+      }
     }
     // Read the pending entry before deleting it: delete-then-get made every reply look unsolicited.
     const settle = this.pending.get(envelope.id)

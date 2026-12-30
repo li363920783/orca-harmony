@@ -330,6 +330,8 @@ struct Index {
   private settledTab: number = 0;
   private tabClickAt: number = 0;
   private lastAutoRefreshAt: number = 0;
+  /** Debounces home-visible reloads so a pop firing didShow + popHome only refreshes once. */
+  private homeVisibleAt: number = 0;
   /** Guards the todo fetch against overlap; writes bump `homeItemsEpoch` to drop stale answers. */
   private homeItemsInFlight: boolean = false;
   private homeItemsQueued: boolean = false;
@@ -378,11 +380,49 @@ struct Index {
     this.refreshHomeAfterReturn();
   }
 
+  /** Page re-shown (app foreground resume or returning to the tabs): re-read home data. */
+  onPageShow(): void {
+    if (this.demoMode || this.status !== STATUS_CONNECTED) {
+      return;
+    }
+    this.refreshHomeAfterReturn();
+  }
+
+  /** Restart the home timers after a background pause without stacking a second interval. */
+  private ensureHomeTimers(): void {
+    this.startHomePoll();
+    this.startHomeItemsPoll();
+    this.startHomeBotsPoll();
+  }
+
+  /** Backgrounding may leave interval ids alive with their callbacks suspended; rebuild them. */
+  private restartHomeTimers(): void {
+    if (this.pollTimer !== -1) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+    if (this.homeItemsTimer !== -1) {
+      clearInterval(this.homeItemsTimer);
+      this.homeItemsTimer = -1;
+    }
+    if (this.botsTimer !== -1) {
+      clearInterval(this.botsTimer);
+      this.botsTimer = -1;
+    }
+    this.ensureHomeTimers();
+  }
+
   /**
    * Tries once as the destination closes, then once after the pop settles. The quiet-refresh
    * throttle skips the retry when the first attempt already fired.
    */
   private refreshHomeAfterReturn(): void {
+    this.ensureHomeTimers();
+    const now = Date.now();
+    if (this.activeTab >= 3 && now - this.homeVisibleAt >= 500) {
+      this.homeVisibleAt = now;
+      this.tabRefreshTick++;
+    }
     this.lastAutoRefreshAt = 0;
     this.refreshHome(true);
     setTimeout((): void => {
@@ -817,9 +857,7 @@ struct Index {
           result.rows.length, result.bots.bots.length);
         hilog.info(DOMAIN, TAG, 'timing connect_ms=%{public}d since_page_ms=%{public}d rows=%{public}d bots=%{public}d',
           connectMs, Date.now() - this.appearedAt, result.rows.length, result.bots.bots.length);
-        this.startHomePoll();
-        this.startHomeItemsPoll();
-        this.startHomeBotsPoll();
+        this.ensureHomeTimers();
         this.loadHomeItems(false);
         this.loadAvatars();
         this.loadAutomationCount();
@@ -976,15 +1014,18 @@ struct Index {
     if (this.demoMode || !this.wantConnection) {
       return;
     }
+    this.restartHomeTimers();
     if (this.service.isConnected()) {
       // onBackground released the wake lock; the live screen gets it back.
       setKeepScreenOn(true);
+      // Refresh immediately on resume instead of waiting for the liveness probe's reply:
+      // the home must not keep a pre-background active list if a frozen socket must rebind.
+      this.refreshHomeAfterReturn();
       const probeStartedAt = Date.now();
       this.service.probeNow((): void => {
         hilog.info(DOMAIN, TAG, 'foreground decisive probe ok in %{public}dms',
           Date.now() - probeStartedAt);
-        this.lastAutoRefreshAt = 0;
-        this.refreshHome(true);
+        this.refreshHomeAfterReturn();
       });
       return;
     }
@@ -1298,8 +1339,9 @@ struct Index {
   }
 
   /**
-   * Short poll for 动态/Bots tabs: working/needsYou bots and previews change often. Skipped while a
-   * refresh is already in flight, so a slow host never stacks overlapping refreshAll calls.
+   * Short poll for 动态/Bots/智能体 tabs: working/needsYou bots, active agents and previews
+   * change fast. Skipped while a refresh is already in flight, so a slow host never stacks
+   * overlapping refreshAll calls.
    */
   private startHomeBotsPoll(): void {
     if (this.botsTimer !== -1) {
@@ -1307,7 +1349,7 @@ struct Index {
     }
     this.botsTimer = setInterval((): void => {
       if (this.demoMode || !this.wantConnection || this.status !== STATUS_CONNECTED || this.restoring
-        || this.paths.size() > 0 || (this.activeTab !== 0 && this.activeTab !== 1)) {
+        || this.paths.size() > 0 || this.activeTab > 2) {
         return;
       }
       if (this.refreshInFlight) {

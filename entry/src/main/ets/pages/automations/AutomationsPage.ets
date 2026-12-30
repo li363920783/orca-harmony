@@ -494,8 +494,9 @@ export struct AutomationsPage {
           onSecondaryAction: (): void => { this.openCreate(); }
         })
       }
-      Scroll() {
-        Column({ space: 12 }) {
+      Refresh({ refreshing: this.loading }) {
+        Scroll() {
+          Column({ space: 12 }) {
           if (this.embedded) {
             Row() {
               Blank()
@@ -564,12 +565,16 @@ export struct AutomationsPage {
         }
         .width('100%')
         .padding({ left: 12, right: 12, bottom: this.embedded ? 150 : 40 })
+        }
+        .align(Alignment.Top)
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
       }
-      .align(Alignment.Top)
+      .onRefreshing((): void => { this.load(); })
       .width('100%')
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')

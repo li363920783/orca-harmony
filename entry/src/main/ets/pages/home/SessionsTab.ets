@@ -441,42 +441,47 @@ export struct SessionsTab {
         onFilter: (): void => { this.showFilter = true; }
       })
       if (this.filtered().length > 0) {
-        List() {
-          ForEach(this.entries(), (entry: SessionEntry, index: number): void => {
-            ListItem() {
-              if (entry.kind === 'header') {
-                this.sectionHeader(entry);
-              } else if (entry.kind === 'idle') {
-                this.idleRow(entry);
-              } else if (entry.kind === 'more') {
-                this.moreRow(entry);
-              } else {
-                this.sessionRow(entry.ref);
+        Refresh({ refreshing: this.refreshing }) {
+          List() {
+            ForEach(this.entries(), (entry: SessionEntry, index: number): void => {
+              ListItem() {
+                if (entry.kind === 'header') {
+                  this.sectionHeader(entry);
+                } else if (entry.kind === 'idle') {
+                  this.idleRow(entry);
+                } else if (entry.kind === 'more') {
+                  this.moreRow(entry);
+                } else {
+                  this.sessionRow(entry.ref);
+                }
               }
-            }
-          }, (entry: SessionEntry, index: number): string => entry.kind + '|' + entry.title + '|'
-            + entry.ref.agent.paneKey + '|' + index)
+            }, (entry: SessionEntry, index: number): string => entry.kind + '|' + entry.title + '|'
+              + entry.ref.agent.paneKey + '|' + index)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScroll((offset: number): void => { this.onScrollY(offset); })
+          .divider({
+            strokeWidth: 1,
+            color: $r('app.color.divider'),
+            startMargin: 52,
+            endMargin: 0
+          })
+          .padding({ bottom: 150 })
+          .margin({ left: 16, right: 16, top: 4 })
+          .backgroundColor($r('app.color.raised'))
+          .borderRadius(16)
+          .clip(true)
+          .border({ width: 1, color: $r('app.color.divider') })
+          .opacity(this.appear ? 1 : 0)
+          .translate({ y: this.appear ? 0 : 12 })
+          .animation({ duration: 260, curve: SPRING_SOFT })
         }
+        .onRefreshing((): void => { this.onRefresh(); })
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .onScroll((offset: number): void => { this.onScrollY(offset); })
-        .divider({
-          strokeWidth: 1,
-          color: $r('app.color.divider'),
-          startMargin: 52,
-          endMargin: 0
-        })
-        .padding({ bottom: 150 })
-        .margin({ left: 16, right: 16, top: 4 })
-        .backgroundColor($r('app.color.raised'))
-        .borderRadius(16)
-        .clip(true)
-        .border({ width: 1, color: $r('app.color.divider') })
-        .opacity(this.appear ? 1 : 0)
-        .translate({ y: this.appear ? 0 : 12 })
-        .animation({ duration: 260, curve: SPRING_SOFT })
       } else {
         Column({ space: 6 }) {
           Text('没有符合条件的会话')

@@ -140,6 +140,24 @@ function liveState(state: string): boolean {
   return state === 'working' || state === 'waiting' || needsState(state);
 }
 
+/**
+ * Live agents on one workspace row. Host `isActive` also marks unread/recent idle rows,
+ * so a host card must count real agent states instead (older hosts without agents fall back
+ * to the row's own status).
+ */
+function liveAgentsOf(row: WorkspaceRow): number {
+  if (row.agents.length === 0) {
+    return liveState(row.status) ? 1 : 0;
+  }
+  let live = 0;
+  for (let i = 0; i < row.agents.length; i++) {
+    if (liveState(row.agents[i].state)) {
+      live++;
+    }
+  }
+  return live;
+}
+
 @ComponentV2
 export struct OverviewTab {
   @Param bots: BotRow[] = [];
@@ -231,9 +249,7 @@ export struct OverviewTab {
         out.push(card);
       }
       card.workspaces++;
-      if (liveState(row.status) || row.isActive) {
-        card.active++;
-      }
+      card.active += liveAgentsOf(row);
     }
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
@@ -610,13 +626,16 @@ export struct OverviewTab {
           title: '动态',
           syncLabel: this.syncLabel,
           syncStale: this.syncStale,
-          showRefresh: false,
+          refreshing: this.refreshing,
+          showRefresh: true,
           showSettings: true,
           reedSrcId: BACKDROP_ID,
           reedKey: this.reedKey,
+          onRefresh: this.onRefresh,
           onSettings: this.onSettings
         })
-        Scroll() {
+        Refresh({ refreshing: this.refreshing }) {
+          Scroll() {
           Column({ space: 0 }) {
             if (this.bots.length > 0) {
               this.sectionHeading('Bots', this.bots.length, true, '查看全部 bots', this.onOpenInbox)
@@ -746,14 +765,18 @@ export struct OverviewTab {
           .opacity(this.appear ? 1 : 0)
           .translate({ y: this.appear ? 0 : 12 })
           .animation({ duration: 240, curve: SPRING_SOFT })
+          }
+          .align(Alignment.Top)
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScroll((offset: number): void => { this.onScrollY(-offset); })
+          .onScrollStop((): void => { this.reedKey++; })
         }
-        .align(Alignment.Top)
+        .onRefreshing((): void => { this.onRefresh(); })
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .onScroll((offset: number): void => { this.onScrollY(-offset); })
-        .onScrollStop((): void => { this.reedKey++; })
       }
       .width('100%')
       .height('100%')

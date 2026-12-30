@@ -460,37 +460,42 @@ export struct WorkspacesTab {
           onSettings: this.onSettings
         })
       }
-      List({ space: 0 }) {
-        ForEach(hostLabelsOf(this.rows), (label: string): void => {
-          // One ListItemGroup per computer so its header pins while that computer's rows scroll.
-          ListItemGroup({ header: this.hostHeader(label), space: 0 }) {
-            ForEach(groupProjects(rowsOn(this.rows, label)), (group: ProjectGroup): void => {
-              this.groupItems(group);
-            }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
-              + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
-          }
-          .divider({
-            strokeWidth: 1,
-            color: $r('app.color.divider'),
-            startMargin: 14,
-            endMargin: 14
-          })
-        }, (label: string): string => 'host|' + label + '|' + this.rows.length)
+      Refresh({ refreshing: this.refreshing }) {
+        List({ space: 0 }) {
+          ForEach(hostLabelsOf(this.rows), (label: string): void => {
+            // One ListItemGroup per computer so its header pins while that computer's rows scroll.
+            ListItemGroup({ header: this.hostHeader(label), space: 0 }) {
+              ForEach(groupProjects(rowsOn(this.rows, label)), (group: ProjectGroup): void => {
+                this.groupItems(group);
+              }, (group: ProjectGroup): string => 'grp|' + group.repo + '|'
+                + group.rows.length + '|' + group.children.length + '|' + this.isCollapsed(group.repo))
+            }
+            .divider({
+              strokeWidth: 1,
+              color: $r('app.color.divider'),
+              startMargin: 14,
+              endMargin: 14
+            })
+          }, (label: string): string => 'host|' + label + '|' + this.rows.length)
+        }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .onScroll((offset: number): void => { this.onScrollY(offset); })
+        .sticky(StickyStyle.Header)
+        .padding({ bottom: 150 })
+        .margin({ left: 12, right: 12 })
+        .borderRadius(22)
+        .backgroundBlurStyle(GLASS_BLUR_THIN)
+        .systemMaterial(glassThin())
+        .opacity(this.appear ? 1 : 0)
+        .translate({ y: this.appear ? 0 : 14 })
+        .animation({ duration: 320, curve: SPRING_SOFT })
       }
+      .onRefreshing((): void => { this.onRefresh(); })
       .width('100%')
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-        .onScroll((offset: number): void => { this.onScrollY(offset); })
-      .sticky(StickyStyle.Header)
-      .padding({ bottom: 150 })
-      .margin({ left: 12, right: 12 })
-      .borderRadius(22)
-      .backgroundBlurStyle(GLASS_BLUR_THIN)
-      .systemMaterial(glassThin())
-      .opacity(this.appear ? 1 : 0)
-      .translate({ y: this.appear ? 0 : 14 })
-      .animation({ duration: 320, curve: SPRING_SOFT })
     }
     .width('100%')
     .height('100%')
