@@ -27,6 +27,15 @@ export class PendingChatImage {
   previewUri: string = '';
 }
 
+/** One picked document uploaded to the host, waiting as an attachment chip in the composer. */
+export class PendingChatFile {
+  id: string = '';
+  /** The picked name shown on the chip; the host temp path keeps the same basename. */
+  name: string = '';
+  /** Host temp path; the send body references it as an `@path` token. */
+  path: string = '';
+}
+
 class StartParams {
   expectedBase64Length: number = 0;
   /** Older hosts drop the key and name the temp file .png; newer ones keep the picked name. */

@@ -11,7 +11,7 @@ import {
 import { hostErrorText } from '../orca/app/hostErrors';
 import { filterFilePaths, listWorkspaceFilePaths, readChatImageDataUri } from '../orca/app/filesApi';
 import {
-  PickedDocument, PendingChatImage, pickCameraPhotoUri, pickDocuments, pickPhotoUris,
+  PickedDocument, PendingChatFile, PendingChatImage, pickCameraPhotoUri, pickDocuments, pickPhotoUris,
   readUriBase64, uploadClipboardImage
 } from '../orca/app/clipboardImageApi';
 import {
@@ -26,6 +26,7 @@ import { Haptics } from '../orca/platform/Haptics';
 import { WindowInsets, windowInsets } from '../orca/platform/WindowInsets';
 import { CHAT_BACKDROP_ID, GLASS_BLUR, GLASS_BLUR_THIN, glassSurface, glassThin, PRESS_SCALE, SPRING, SPRING_SOFT } from '../orca/ui/Chrome';
 import { ComposerSheet } from './chat/ComposerSheet';
+import { FileChips } from './chat/FileChips';
 import { ImageChips } from './chat/ImageChips';
 import { SessionTabsBar } from './chat/SessionTabsBar';
 import { IconButton } from '../orca/ui/HomeHeader';
@@ -171,6 +172,8 @@ export struct ChatPage {
   @Local pressedAction: string = '';
   /** Uploaded images waiting inside the composer; cleared on a successful send. */
   @Local images: PendingChatImage[] = [];
+  /** Uploaded files waiting as attachment chips; sent as `@path` tokens. */
+  @Local files: PendingChatFile[] = [];
   @Local imageBusy: boolean = false;
   /** agentSession.options verified image blocks; false makes sends fall back to path text. */
   @Local acceptsImages: boolean = false;
@@ -195,6 +198,7 @@ export struct ChatPage {
   /** A restore event that arrived mid-load/mid-refresh; replayed once the read settles. */
   private restorePending: boolean = false;
   private imageSeq: number = 0;
+  private fileSeq: number = 0;
   /** Host image path → phone preview URI, so an echoed transcript image still renders locally. */
   private imagePreviews: Map<string, string> = new Map();
   /** Host image path → data URI fetched back from the host after a restart; oldest evicted first. */
@@ -339,7 +343,7 @@ export struct ChatPage {
   }
 
   private canSend(): boolean {
-    return (this.input.trim().length > 0 || this.images.length > 0) &&
+    return (this.input.trim().length > 0 || this.images.length > 0 || this.files.length > 0) &&
       !this.sending && !this.imageBusy && this.canType();
   }
 
@@ -1624,7 +1628,9 @@ export struct ChatPage {
   private async send(): Promise<void> {
     const text = this.input.trim();
     const attached = this.images;
-    if ((text.length === 0 && attached.length === 0) || this.sending || this.imageBusy || !this.canType()) {
+    const attachedFiles = this.files;
+    if ((text.length === 0 && attached.length === 0 && attachedFiles.length === 0)
+      || this.sending || this.imageBusy || !this.canType()) {
       return;
     }
     const paths: string[] = [];
@@ -1635,7 +1641,8 @@ export struct ChatPage {
     }
     this.input = '';
     this.images = [];
-    await this.emit(text, paths, previews, text, attached);
+    this.files = [];
+    await this.emit(text, paths, previews, text, attached, attachedFiles, attachedFiles);
   }
 
   /** Resend a prompt (retry): the draft stays put and comes back untouched if the host refuses. */
@@ -1666,15 +1673,17 @@ export struct ChatPage {
       this.toast('找不到可重发的提问');
       return;
     }
-    await this.emit(prompt, [], [], this.input, this.images);
+    await this.emit(prompt, [], [], this.input, this.images, [], this.files);
   }
 
   /** The one send path: optimistic row, fenced send, rollback on refusal. */
   private async emit(text: string, paths: string[], previews: string[],
-    failText: string, failImages: PendingChatImage[]): Promise<void> {
+    failText: string, failImages: PendingChatImage[], files: PendingChatFile[],
+    failFiles: PendingChatFile[]): Promise<void> {
     // Older/incapable hosts take no image blocks; the path still reaches the agent as text.
+    const withFiles = this.withFileTokens(text, files);
     const usesBlocks = this.acceptsImages || paths.length === 0;
-    const wireText = usesBlocks ? text : this.withImagePaths(text, paths);
+    const wireText = usesBlocks ? withFiles : this.withImagePaths(withFiles, paths);
     const local = new ChatMessageView();
     local.id = 'local-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
     local.role = 'user';
@@ -1722,7 +1731,20 @@ export struct ChatPage {
     this.pending = kept;
     this.input = failText;
     this.images = failImages;
+    this.files = failFiles;
     this.sendError = '发送失败：' + outcome.message;
+  }
+
+  /** Attaches pending files to the outgoing body as the desktop's `@path` references. */
+  private withFileTokens(text: string, files: PendingChatFile[]): string {
+    let out = text;
+    for (let i = 0; i < files.length; i++) {
+      const token = this.fileToken(files[i].path);
+      const tail = out.slice(-1);
+      const lead = out.length === 0 || tail === ' ' || tail === '\n' ? '' : ' ';
+      out = out + lead + token;
+    }
+    return out;
   }
 
   /** Fallback body for hosts without image blocks: one raw path per line after the prompt. */
@@ -1796,8 +1818,8 @@ export struct ChatPage {
 
   /**
    * 文件：the picked document goes through the same clipboard temp-file RPC (which keeps the
-   * picked name) and lands in the composer as an `@path` token — the desktop composer's own way
-   * of pointing an agent at a file. Non-images cannot ride in an image block, so no chip.
+   * picked name) and waits as a desktop-style attachment chip. Sending turns each chip into an
+   * `@path` token in the body; tapping a chip moves that reference into the text field instead.
    */
   private async pickFiles(): Promise<void> {
     if (this.imageBusy || this.sending || !this.canType()) {
@@ -1809,16 +1831,19 @@ export struct ChatPage {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const picked = await pickDocuments(context, 5);
       const client = this.service.rpcClient(this.executionHost);
-      const tokens: string[] = [];
+      const added: PendingChatFile[] = [];
       for (let i = 0; i < picked.length; i++) {
         const doc: PickedDocument = picked[i];
         const path = await uploadClipboardImage(client, doc.base64, this.executionHost, doc.name);
-        tokens.push(this.fileToken(path));
+        const file = new PendingChatFile();
+        this.fileSeq++;
+        file.id = 'file-' + this.fileSeq;
+        file.name = doc.name.length > 0 ? doc.name : this.fileNameFromPath(path);
+        file.path = path;
+        added.push(file);
       }
-      for (let i = 0; i < tokens.length; i++) {
-        this.insertToken(tokens[i]);
-      }
-      if (tokens.length > 0) {
+      if (added.length > 0) {
+        this.files = this.files.concat(added);
         Haptics.soft();
       }
     } catch (err) {
@@ -1826,6 +1851,43 @@ export struct ChatPage {
       hilog.error(DOMAIN, TAG, 'composer file upload failed');
     }
     this.imageBusy = false;
+  }
+
+  private fileNameFromPath(path: string): string {
+    const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    return slash >= 0 && slash < path.length - 1 ? path.substring(slash + 1) : path;
+  }
+
+  private removeFile(id: string): void {
+    const kept: PendingChatFile[] = [];
+    for (let i = 0; i < this.files.length; i++) {
+      if (this.files[i].id !== id) {
+        kept.push(this.files[i]);
+      }
+    }
+    this.files = kept;
+  }
+
+  /** Tap on a chip: drop it and put its `@path` reference in the text field for editing. */
+  private attachFileToken(id: string): void {
+    if (this.imageBusy || this.sending) {
+      return;
+    }
+    let picked: PendingChatFile | undefined = undefined;
+    const kept: PendingChatFile[] = [];
+    for (let i = 0; i < this.files.length; i++) {
+      if (this.files[i].id === id) {
+        picked = this.files[i];
+      } else {
+        kept.push(this.files[i]);
+      }
+    }
+    if (picked === undefined) {
+      return;
+    }
+    this.files = kept;
+    this.insertToken(this.fileToken(picked.path));
+    Haptics.soft();
   }
 
   private removeImage(id: string): void {
@@ -2596,20 +2658,31 @@ export struct ChatPage {
         })
       }
 
-      if (this.images.length > 0 || this.imageBusy) {
-        Column() {
-          ImageChips({
-            images: this.images,
-            busy: this.imageBusy,
-            onRemove: (id: string): void => { this.removeImage(id); }
-          })
+      if (this.files.length > 0 || this.images.length > 0 || this.imageBusy) {
+        Column({ space: 8 }) {
+          if (this.files.length > 0) {
+            FileChips({
+              files: this.files,
+              onTap: (id: string): void => { this.attachFileToken(id); },
+              onRemove: (id: string): void => { this.removeFile(id); }
+            })
+          }
+          if (this.images.length > 0 || this.imageBusy) {
+            ImageChips({
+              images: this.images,
+              busy: this.imageBusy,
+              onRemove: (id: string): void => { this.removeImage(id); }
+            })
+          }
         }
         .width('100%')
+        .constraintSize({ maxWidth: 780 })
         .padding({ left: 14, right: 14, bottom: 8 })
       }
 
       Column() {
         TextArea({ text: $$this.input, placeholder: this.placeholder() })
+          .width('100%')
           .fontSize(15)
           .lineHeight(21)
           .fontColor($r('app.color.ink'))
@@ -2627,25 +2700,28 @@ export struct ChatPage {
 
         Row({ space: 6 }) {
           // One attachment button for 拍照 / 相册 / 文件; @ and / open their panels from the text field.
-          SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(18)
+          Stack() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(19)
               .fontColor([this.imageBusy ? $r('app.color.faint') : $r('app.color.ink_soft')])
-              .width(36)
-              .height(36)
-              .borderRadius(18)
-              .backgroundColor($r('app.color.subtle'))
-              .scale({ x: this.pressedAction === 'attach' ? PRESS_SCALE : 1,
-                y: this.pressedAction === 'attach' ? PRESS_SCALE : 1 })
-              .animation({ curve: SPRING_SOFT })
-              .enabled(this.canType() && !this.imageBusy)
-              .onTouch((event: TouchEvent): void => {
-                if (event.type === TouchType.Down) {
-                  this.pressedAction = 'attach';
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.pressedAction = '';
-                }
-              })
-              .bindMenu(this.attachMenu())
+          }
+          .width(44)
+          .height(44)
+          .borderRadius(22)
+          .backgroundColor($r('app.color.subtle'))
+          .alignContent(Alignment.Center)
+          .scale({ x: this.pressedAction === 'attach' ? PRESS_SCALE : 1,
+            y: this.pressedAction === 'attach' ? PRESS_SCALE : 1 })
+          .animation({ curve: SPRING_SOFT })
+          .enabled(this.canType() && !this.imageBusy)
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) {
+              this.pressedAction = 'attach';
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.pressedAction = '';
+            }
+          })
+          .bindMenu(this.attachMenu())
             // The chip keeps to the tool row; the send/stop button owns the right edge.
             Text(this.modelLabel.length > 0 ? this.modelLabel : '模型')
               .fontSize(11)
@@ -2677,7 +2753,8 @@ export struct ChatPage {
             // One button, two states: send while idle, stop while the agent is mid-turn.
             // 液态胶囊分离：两个字形常驻同一 Stack，靠透明度+缩放交接而不是整块换图标；
             // 轮廓圆角跟随状态在圆形/方胶囊之间弹性过渡，弹簧的回弹就是「表面张力」那一下。
-            if (this.input.trim().length === 0 && this.images.length === 0 && !this.showStop() && !this.sending) {
+            if (this.input.trim().length === 0 && this.images.length === 0 && this.files.length === 0
+              && !this.showStop() && !this.sending) {
               Stack() {
                 SymbolGlyph($r('sys.symbol.mic'))
                   .fontSize(19)
@@ -2734,10 +2811,11 @@ export struct ChatPage {
             }
           }
           .width('100%')
-          .padding({ left: 10, right: 8, bottom: 7 })
+          .padding({ left: 8, right: 8, top: 2, bottom: 8 })
           .alignItems(VerticalAlign.Center)
       }
       .width('100%')
+      .constraintSize({ maxWidth: 780 })
       .backgroundColor($r('app.color.raised'))
       // 空态是细边横条；聚焦时弹性变圆，并换上半透明玻璃边。
       .borderRadius(this.composerFocused ? 24 : 20)
@@ -2749,6 +2827,7 @@ export struct ChatPage {
       .animation({ curve: SPRING_SOFT })
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Center)
     .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 10 })
     .backgroundBlurStyle(GLASS_BLUR)
     .systemMaterial(glassSurface())
