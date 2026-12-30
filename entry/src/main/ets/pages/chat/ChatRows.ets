@@ -413,11 +413,19 @@ export struct AgentRow {
 export struct ReasoningRow {
   @Param message: ChatMessageView = new ChatMessageView();
   @Param thinkMs: number = 0;
+  /** Opened directly when the enclosing process card expands. */
+  @Param startOpen: boolean = false;
   @Local open: boolean = false;
   /** 0 = 完全清晰；撑开瞬间先给一个模糊量，再随高度落位淡掉。 */
   @Local fluidBlur: number = 0;
   @Local fluidAlpha: number = 1;
   private collapseTimer: number = -1;
+
+  aboutToAppear(): void {
+    if (this.startOpen) {
+      this.open = true;
+    }
+  }
 
   aboutToDisappear(): void {
     if (this.collapseTimer !== -1) {
@@ -824,6 +832,88 @@ export struct ToolGroupRow {
         .width('100%')
         .constraintSize({ maxHeight: 288 })
         .background($r('app.color.subtle'))
+        .borderRadius(10)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 120, curve: SPRING }))
+      }
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.subtle'))
+    .borderRadius(12)
+    .margin({ top: 2, bottom: 2 })
+    .animation({ curve: SPRING })
+  }
+}
+
+@ComponentV2
+export struct ProcessGroupRow {
+  @Param message: ChatMessageView = new ChatMessageView();
+  /** Default collapsed: one status line for adjacent thinking + tool steps. */
+  @Local open: boolean = false;
+
+  private label(): string {
+    return this.message.groupLabel.length > 0 ? this.message.groupLabel : '处理过程';
+  }
+
+  build() {
+    Column() {
+      Row({ space: 8 }) {
+        Stack() {
+          Text('✦')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.muted'))
+        }
+        .width(24)
+        .height(24)
+        .alignContent(Alignment.Center)
+
+        Text(this.label())
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.muted'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('app.color.faint')])
+          .rotate({ angle: this.open ? 90 : 0 })
+          .animation({ curve: SPRING })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 32 })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        Haptics.soft();
+        this.open = !this.open;
+      })
+
+      if (this.open) {
+        Scroll() {
+          Column({ space: 2 }) {
+            ForEach(this.message.groupMembers, (member: ChatMessageView, index: number): void => {
+              Column() {
+                if (member.isTool) {
+                  ToolRow({ message: member })
+                } else if (member.role === 'reasoning') {
+                  ReasoningRow({ message: member, thinkMs: member.thinkMs, startOpen: true })
+                }
+              }
+              .width('100%')
+              .transition(TransitionEffect.OPACITY
+                .animation({ duration: 160, curve: SPRING, delay: index * TOOL_STAGGER_MS }))
+            }, (member: ChatMessageView): string => member.id + '|' + member.role)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2, bottom: 6 })
+        }
+        .scrollable(ScrollDirection.Vertical)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .width('100%')
+        .constraintSize({ maxHeight: 360 })
         .borderRadius(10)
         .transition(TransitionEffect.OPACITY.animation({ duration: 120, curve: SPRING }))
       }

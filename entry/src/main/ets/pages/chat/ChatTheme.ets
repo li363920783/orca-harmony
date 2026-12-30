@@ -8,7 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { UIContext } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ChatMessageView } from '../../orca/app/chatApi';
-import { ToolRunEntry, flattenLine as layoutLine, toolRunSentence } from '../../orca/app/androidLayout';
+import { ToolRunEntry, flattenLine as layoutLine, formatToolDuration, toolRunSentence } from '../../orca/app/androidLayout';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
@@ -26,6 +26,8 @@ export const ROW_GAP: number = 9;
 
 /** Synthetic role for a collapsed run of consecutive tool rows. */
 export const TOOL_GROUP_ROLE: string = 'tool-group';
+/** Synthetic role for a collapsed run of thinking + tool process rows. */
+export const PROCESS_GROUP_ROLE: string = 'process-group';
 
 /** One Chinese headline for a run, Android ToolRun style: 已运行 3 条命令 · 16 秒. */
 function toolGroupLabel(members: ChatMessageView[]): string {
@@ -177,9 +179,99 @@ function reasoningDuration(rows: ChatMessageView[], index: number): number {
   return 0;
 }
 
+function isProcessRow(row: ChatMessageView): boolean {
+  return row.role === 'reasoning' || row.isTool;
+}
+
+/** One headline for a mixed thinking + tool run: 思考 · 已运行 2 条命令 · 8 秒. */
+function processGroupLabel(members: ChatMessageView[]): string {
+  let reasoningCount = 0;
+  const entries: ToolRunEntry[] = [];
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i];
+    if (member.role === 'reasoning') {
+      reasoningCount++;
+      continue;
+    }
+    if (!member.isTool) {
+      continue;
+    }
+    const entry = new ToolRunEntry();
+    entry.name = member.toolName;
+    entry.failed = member.role === 'tool-error' || member.toolFailed
+      || (member.hasExitCode && member.exitCode !== 0);
+    entries.push(entry);
+  }
+  const parts: string[] = [];
+  if (reasoningCount > 0) {
+    parts.push(reasoningCount === 1 ? '思考' : '思考 ' + reasoningCount + ' 段');
+  }
+  if (entries.length > 0) {
+    const sentence = toolRunSentence(entries, runLive(members), runDuration(members));
+    if (sentence.length > 0) {
+      parts.push(sentence);
+    }
+  }
+  if (parts.length === 0) {
+    return '处理过程';
+  }
+  if (entries.length === 0) {
+    const duration = formatToolDuration(runDuration(members));
+    if (duration.length > 0) {
+      parts.push(duration);
+    }
+  }
+  return parts.join(' · ');
+}
+
+/** Fold thinking and tool rows that sit next to each other into one process card. */
+function groupProcessRows(rows: ChatMessageView[]): ChatMessageView[] {
+  const out: ChatMessageView[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (!isProcessRow(row)) {
+      out.push(row);
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < rows.length && isProcessRow(rows[end])) {
+      end++;
+    }
+    if (end - i === 1) {
+      out.push(row);
+      i = end;
+      continue;
+    }
+    const members: ChatMessageView[] = [];
+    for (let k = i; k < end; k++) {
+      const member = rows[k];
+      if (member.role === TOOL_GROUP_ROLE) {
+        for (let j = 0; j < member.groupMembers.length; j++) {
+          members.push(member.groupMembers[j]);
+        }
+      } else {
+        members.push(member);
+      }
+    }
+    const group = new ChatMessageView();
+    group.id = rows[i].id + '-process';
+    group.role = PROCESS_GROUP_ROLE;
+    group.isTool = true;
+    group.groupMembers = members;
+    group.groupLabel = processGroupLabel(members);
+    group.timeMs = rows[i].timeMs;
+    out.push(group);
+    i = end;
+  }
+  return out;
+}
+
 /**
- * Display transform: collapses runs of 2+ tool calls into one summary row and
- * stamps reasoning rows with a derived duration. Rows without either stay as-is.
+ * Display transform: pairs tool calls with results, collapses runs of 2+ tool
+ * calls into one summary row, stamps reasoning durations and folds adjacent
+ * thinking + tool rows into one process card. Ordinary rows stay as-is.
  */
 export function prepareChatRows(input: ChatMessageView[]): ChatMessageView[] {
   const rows: ChatMessageView[] = pairToolRows(input);
@@ -235,7 +327,7 @@ export function prepareChatRows(input: ChatMessageView[]): ChatMessageView[] {
     out.push(row);
     i++;
   }
-  return out;
+  return groupProcessRows(out);
 }
 
 /** One display line of a structured mail body; quoted lines came from a `<<< >>>` block. */
@@ -471,6 +563,9 @@ export function withQuote(draft: string, text: string): string {
  * its row; tool rows are final, so a stable key keeps their expand state.
  */
 export function rowKey(m: ChatMessageView): string {
+  if (m.role === PROCESS_GROUP_ROLE) {
+    return m.id + '|p|' + m.groupMembers.length + '|' + m.groupLabel;
+  }
   if (m.role === TOOL_GROUP_ROLE) {
     return m.id + '|g|' + m.groupMembers.length + '|' + m.groupLabel;
   }

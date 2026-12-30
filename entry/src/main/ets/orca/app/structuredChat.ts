@@ -37,6 +37,9 @@ export function historyTimeoutMs(executionHost?: string): number {
 /** Only a host that takes a Stop naming no turn can cancel a chat whose turn this client cannot see. */
 export const CONVERSATION_STOP_CAPABILITY: string = 'agent-session.conversation-stop.v1';
 
+/** Host takes a message sent while a turn is running: agentSession.send delivery=queue-if-active. */
+export const QUEUED_FOLLOW_UP_CAPABILITY: string = 'agent-session.queued-messages.v2';
+
 /** One answer offered on an approval card. */
 export class ApprovalOption {
   id: string = '';

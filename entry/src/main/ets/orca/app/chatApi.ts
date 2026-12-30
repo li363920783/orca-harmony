@@ -15,6 +15,8 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'OrcaNative';
 const MAX_TOOL_SUMMARY: number = 160;
 const FENCE_TIMEOUT_MS: number = 6000;
+/** `agentSession.send#delivery`: queue the message as a follow-up if a turn is active. */
+export const QUEUE_IF_ACTIVE_DELIVERY: string = 'queue-if-active';
 
 export class ChatMessageView {
   id: string = '';
@@ -173,6 +175,8 @@ class SendEnvelope {
 class SendParams {
   envelope: SendEnvelope = new SendEnvelope();
   selection: SelectionPayload | undefined = undefined;
+  /** `queue-if-active`: deliver as a follow-up when a turn is already running. */
+  delivery: string | undefined = undefined;
   body: SendBody = new SendBody();
 }
 
@@ -185,6 +189,7 @@ class FingerprintInput {
 class SendFields {
   body: SendBody = new SendBody();
   selection: SelectionPayload | undefined = undefined;
+  delivery: string | undefined = undefined;
 }
 
 /** Android holds a structured model pick and sends it with the next message (`agentSession.send#selection`). */
@@ -478,13 +483,17 @@ export function payloadFingerprint(sessionId: string, method: string, fields: Ob
   return hex;
 }
 
-function fingerprint(sessionId: string, body: SendBody, selectionModel: string): string {
+function fingerprint(sessionId: string, body: SendBody, selectionModel: string,
+  delivery: string): string {
   const fields = new SendFields();
   fields.body = body;
   if (selectionModel.length > 0) {
     const selection = new SelectionPayload();
     selection.model = selectionModel;
     fields.selection = selection;
+  }
+  if (delivery.length > 0) {
+    fields.delivery = delivery;
   }
   return payloadFingerprint(sessionId, 'agentSession.send', fields);
 }
@@ -506,7 +515,8 @@ export function newOperationId(): string {
 /** Continue the session: reuse the read path's snapshot fence, else read one before the mutation. */
 export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   text: string, cachedFence: number = 0, executionHost?: string,
-  selectionModel: string = '', imagePaths: string[] = []): Promise<SendOutcome> {
+  selectionModel: string = '', imagePaths: string[] = [],
+  delivery: string = ''): Promise<SendOutcome> {
   const outcome = new SendOutcome();
   let fence: number = cachedFence;
   if (fence <= 0) {
@@ -536,11 +546,14 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
   params.envelope.sessionId = sessionId;
   params.envelope.clientOperationId = newOperationId();
   params.envelope.expectedRuntimeFence = fence;
-  params.envelope.payloadFingerprint = fingerprint(sessionId, body, selectionModel);
+  params.envelope.payloadFingerprint = fingerprint(sessionId, body, selectionModel, delivery);
   if (selectionModel.length > 0) {
     const selection = new SelectionPayload();
     selection.model = selectionModel;
     params.selection = selection;
+  }
+  if (delivery.length > 0) {
+    params.delivery = delivery;
   }
   params.body = body;
   try {
@@ -559,8 +572,8 @@ export async function sendAgentMessage(client: OrcaRpcClient, sessionId: string,
       return outcome;
     }
     outcome.ok = true;
-    hilog.info(DOMAIN, TAG, 'agentSession.send ok session=%{public}s fence=%{public}d',
-      sessionId, fence);
+    hilog.info(DOMAIN, TAG, 'agentSession.send ok session=%{public}s fence=%{public}d delivery=%{public}s',
+      sessionId, fence, delivery);
     return outcome;
   } catch (err) {
     outcome.message = hostErrorText(err);

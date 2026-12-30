@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentSession, ChatLine, ChatSnapshot, ConnectionService, isNotConnectedError, SessionTab } from '../orca/app/ConnectionService';
 import { readCachedSnapshot, writeCachedSnapshot } from '../orca/app/chatSnapshotCache';
 import {
-  ChatFrame, ChatMessageView, ModelChoice, readModelCatalog, readModelOptions,
+  ChatFrame, ChatMessageView, ModelChoice, QUEUE_IF_ACTIVE_DELIVERY, readModelCatalog, readModelOptions,
   readSlashCommands, saveModelPreference, SendOutcome, sendAgentMessage, setSessionModel,
   SlashCommand, subscribeNativeChat, unsubscribeNativeChat
 } from '../orca/app/chatApi';
@@ -32,10 +32,11 @@ import { SessionTabsBar } from './chat/SessionTabsBar';
 import { IconButton } from '../orca/ui/HomeHeader';
 import { AgentMark } from '../orca/ui/AgentMark';
 import { stateColor } from '../orca/ui/StatusDot';
-import { AgentRow, ReasoningRow, SystemRow, ToolGroupRow, ToolRow, UserRow } from './chat/ChatRows';
+import { AgentRow, ProcessGroupRow, ReasoningRow, SystemRow, ToolGroupRow, ToolRow, UserRow } from './chat/ChatRows';
 import {
   prepareChatRows,
   previewLine,
+  PROCESS_GROUP_ROLE,
   ROW_GAP,
   rowKey,
   sameMessageText,
@@ -342,17 +343,20 @@ export struct ChatPage {
     return this.connected() && this.session.sessionId.length > 0;
   }
 
-  private canSend(): boolean {
-    return (this.input.trim().length > 0 || this.images.length > 0 || this.files.length > 0) &&
-      !this.sending && !this.imageBusy && this.canType();
+  private hasDraft(): boolean {
+    return this.input.trim().length > 0 || this.images.length > 0 || this.files.length > 0;
   }
 
-  /** Send button state: the agent is mid-turn, so the same button stops instead. */
+  private canSend(): boolean {
+    return this.hasDraft() && !this.sending && !this.imageBusy && this.canType();
+  }
+
+  /** The agent is mid-turn, so Stop stays reachable beside any typed follow-up. */
   private showStop(): boolean {
     return this.isStructured() && this.session.sessionId.length > 0 && this.isWorking();
   }
 
-  /** Send button state: idle with something to send. */
+  /** Send button state: idle with something to send, or a follow-up while stopped. */
   private sendReady(): boolean {
     return this.canSend();
   }
@@ -366,6 +370,9 @@ export struct ChatPage {
     }
     if (this.sending) {
       return '等待 Agent 回应…';
+    }
+    if (this.isWorking()) {
+      return '任务进行中，可继续发消息…';
     }
     return '继续这个会话…';
   }
@@ -1578,6 +1585,11 @@ export struct ChatPage {
       this.session.state === 'working' || this.session.state === 'active';
   }
 
+  /** Mid-turn sends are queued as follow-ups when the host advertises the capability. */
+  private supportsQueuedFollowUp(): boolean {
+    return this.service.supportsQueuedFollowUps(this.executionHost);
+  }
+
   /** The newest assistant prose row: retrying anything older would re-ask a stale prompt. */
   private retryRowId(): string {
     const rows = this.groupedMessages();
@@ -1701,7 +1713,7 @@ export struct ChatPage {
 
     const outcome: SendOutcome = await sendAgentMessage(this.service.rpcClient(this.executionHost),
       this.session.sessionId, wireText, this.fence, this.executionHost, this.sendSelection(),
-      usesBlocks ? paths : []);
+      usesBlocks ? paths : [], this.supportsQueuedFollowUp() ? QUEUE_IF_ACTIVE_DELIVERY : '');
     this.sending = false;
     if (outcome.ok) {
       const next: ChatMessageView[] = [];
@@ -2177,7 +2189,9 @@ export struct ChatPage {
       // 列表钉在最新一行：真行一落就在眼前，下方不再留占位；空会话的骨架走 build 里的单独分支。
       ForEach(this.groupedMessages(), (row: ChatMessageView, index: number): void => {
         ListItem() {
-          if (row.role === TOOL_GROUP_ROLE) {
+          if (row.role === PROCESS_GROUP_ROLE) {
+            ProcessGroupRow({ message: row })
+          } else if (row.role === TOOL_GROUP_ROLE) {
             ToolGroupRow({ message: row })
           } else if (row.isTool) {
             ToolRow({ message: row })
@@ -2616,6 +2630,67 @@ export struct ChatPage {
     .border({ width: 1, color: $r('app.color.card_border') })
   }
 
+  /** Send button: outline when empty, filled when ready; spinner while the send RPC runs. */
+  @Builder
+  sendButton() {
+    Stack() {
+      SymbolGlyph($r('sys.symbol.arrow_up'))
+        .fontSize(20)
+        .fontColor([this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint')])
+        .opacity(this.sending ? 0 : 1)
+        .scale({ x: this.sending ? 0.55 : 1, y: this.sending ? 0.55 : 1 })
+
+      if (this.sending) {
+        LoadingProgress()
+          .width(20)
+          .height(20)
+          .color(this.sendReady()
+            ? $r('app.color.on_primary_action') : $r('app.color.primary_action'))
+      }
+    }
+    .width(44)
+    .height(44)
+    .borderRadius(22)
+    // 空心圆 → 实心发送：只靠底色和描边交接，形状本身在 SPRING 里保持连续。
+    .backgroundColor(this.sendReady() ? $r('app.color.primary_action') : Color.Transparent)
+    .border({ width: this.sendReady() ? 0 : 1.5, color: $r('app.color.input_border') })
+    .scale({ x: this.sendReady() ? 1.04 : 1, y: this.sendReady() ? 1.04 : 1 })
+    .animation({ curve: SPRING })
+    .enabled(this.sendReady())
+    .onClick((): void => {
+      this.send();
+    })
+  }
+
+  /** Stop button: always reachable while the agent works, also when a follow-up is typed. */
+  @Builder
+  stopButton() {
+    Stack() {
+      SymbolGlyph($r('sys.symbol.stop_circle_fill'))
+        .fontSize(18)
+        .fontColor([$r('app.color.on_primary_action')])
+        .opacity(this.stopping ? 0 : 1)
+        .scale({ x: this.stopping ? 0.55 : 1, y: this.stopping ? 0.55 : 1 })
+
+      if (this.stopping) {
+        LoadingProgress()
+          .width(20)
+          .height(20)
+          .color($r('app.color.on_primary_action'))
+      }
+    }
+    .width(44)
+    .height(44)
+    .borderRadius(22)
+    .backgroundColor($r('app.color.primary_action'))
+    .scale({ x: this.stopping ? 0.94 : 1, y: this.stopping ? 0.94 : 1 })
+    .animation({ curve: SPRING })
+    .enabled(!this.stopping && this.canType())
+    .onClick((): void => {
+      this.stopSession();
+    })
+  }
+
   @Builder
   composer() {
     Column() {
@@ -2750,11 +2825,17 @@ export struct ChatPage {
 
             Blank()
 
-            // One button, two states: send while idle, stop while the agent is mid-turn.
-            // 液态胶囊分离：两个字形常驻同一 Stack，靠透明度+缩放交接而不是整块换图标；
-            // 轮廓圆角跟随状态在圆形/方胶囊之间弹性过渡，弹簧的回弹就是「表面张力」那一下。
-            if (this.input.trim().length === 0 && this.images.length === 0 && this.files.length === 0
-              && !this.showStop() && !this.sending) {
+            // While the agent works, Stop stays rightmost and a typed follow-up
+            // slides in beside it as a send button — mid-turn sends are queued
+            // by the host instead of replacing the stop control.
+            if (this.showStop()) {
+              if (this.hasDraft()) {
+                this.sendButton()
+              }
+              this.stopButton()
+            } else if (this.hasDraft() || this.sending) {
+              this.sendButton()
+            } else {
               Stack() {
                 SymbolGlyph($r('sys.symbol.mic'))
                   .fontSize(19)
@@ -2766,48 +2847,6 @@ export struct ChatPage {
               .backgroundColor($r('app.color.subtle'))
               .alignContent(Alignment.Center)
               .onClick((): void => { this.toast('语音输入暂不支持'); })
-            } else {
-            Stack() {
-              SymbolGlyph($r('sys.symbol.arrow_up'))
-                .fontSize(20)
-                .fontColor([this.sendReady() ? $r('app.color.on_primary_action') : $r('app.color.faint')])
-                .opacity(this.showStop() || this.sending ? 0 : 1)
-                .scale({ x: this.showStop() || this.sending ? 0.55 : 1,
-                  y: this.showStop() || this.sending ? 0.55 : 1 })
-
-              SymbolGlyph($r('sys.symbol.stop_circle_fill'))
-                .fontSize(18)
-                .fontColor([$r('app.color.on_primary_action')])
-                .opacity(this.showStop() && !this.stopping ? 1 : 0)
-                .scale({ x: this.showStop() && !this.stopping ? 1 : 0.55,
-                  y: this.showStop() && !this.stopping ? 1 : 0.55 })
-
-              if (this.stopping || this.sending) {
-                LoadingProgress()
-                  .width(20)
-                  .height(20)
-                  .color(this.showStop()
-                    ? $r('app.color.on_primary_action') : $r('app.color.primary_action'))
-              }
-            }
-            .width(44)
-            .height(44)
-            .borderRadius(22)
-            // 空心圆 → 实心发送：只靠底色和描边交接，形状本身在 SPRING 里保持连续。
-            .backgroundColor(this.showStop() || this.sendReady()
-              ? $r('app.color.primary_action') : Color.Transparent)
-            .border({ width: this.showStop() || this.sendReady() ? 0 : 1.5, color: $r('app.color.input_border') })
-            .scale({ x: this.stopping ? 0.94 : (this.sendReady() ? 1.04 : 1),
-              y: this.stopping ? 0.94 : (this.sendReady() ? 1.04 : 1) })
-            .animation({ curve: SPRING })
-            .enabled(this.showStop() ? !this.stopping && this.canType() : this.sendReady())
-            .onClick((): void => {
-              if (this.showStop()) {
-                this.stopSession();
-              } else {
-                this.send();
-              }
-            })
             }
           }
           .width('100%')

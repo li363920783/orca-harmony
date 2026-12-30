@@ -1,7 +1,7 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { declareClientCapabilities } from './Capabilities';
-import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, StructuredItem } from './structuredChat';
+import { CONVERSATION_STOP_CAPABILITY, historyTimeoutMs, nextHolderId, openStructuredSession, QUEUED_FOLLOW_UP_CAPABILITY, StructuredItem } from './structuredChat';
 import { parsePairingInput } from '../protocol/pairing';
 import type { PairingOffer } from '../protocol/pairing';
 import { OrcaRpcClient, RpcCallResult, RpcEnvelope } from '../protocol/rpc';
@@ -1374,6 +1374,11 @@ export class ConnectionService {
   /** True when the host takes a Stop naming no turn, so a chat can be stopped from here. */
   stopsWholeConversation(executionHost?: string): boolean {
     return this.hostCapabilities(executionHost).indexOf(CONVERSATION_STOP_CAPABILITY) >= 0;
+  }
+
+  /** True when the host queues a follow-up sent mid-turn instead of refusing it. */
+  supportsQueuedFollowUps(executionHost?: string): boolean {
+    return this.hostCapabilities(executionHost).indexOf(QUEUED_FOLLOW_UP_CAPABILITY) >= 0;
   }
 
   /** A `upload:<revision>` avatar's PNG bytes, base64; empty when the host has none. */
